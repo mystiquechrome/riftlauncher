@@ -72,7 +72,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run tauri -- build --target x86_64-pc-windows-msvc --no-bundle
       - name: Verify frontend assets embedded in rift-launcher.exe
-        run: node -e "const b = require('fs').readFileSync('target/x86_64-pc-windows-msvc/release/rift-launcher.exe'); if (!b.includes('assets/index-')) { console.error('ERROR: frontend assets not embedded in rift-launcher.exe'); process.exit(1); } console.log('Verified embedded frontend assets (' + (b.length / 1048576).toFixed(2) + ' MB)');"
+        run: |
+          node -e "const b = require('fs').readFileSync('target/x86_64-pc-windows-msvc/release/rift-launcher.exe'); if (!b.includes('assets/index-')) { console.error('ERROR: frontend assets not embedded in rift-launcher.exe'); process.exit(1); } console.log('Verified embedded frontend assets (' + (b.length / 1048576).toFixed(2) + ' MB)');"
       - name: Build branded Rift-Setup installer
         run: cargo build --release --manifest-path installer/Cargo.toml --target x86_64-pc-windows-msvc
       - name: Upload Windows x64 artifacts
