@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowDown,
   ArrowUpRight,
-  Check,
-  CheckCheck,
   Copy,
   Image as ImageIcon,
   ImagePlus,
@@ -25,7 +23,8 @@ import {
 } from "@/shared/ui/icons";
 import { riftApi } from "@/shared/api/rift";
 import type { Account, Instance } from "@/shared/types";
-import { getFixedMenuCoords } from "@/shared/zoom";
+import { formatFileSize } from "@/shared/i18n";
+import { ChatMessageList, type MsgContextMenu } from "./ChatMessageList";
 import { useLauncherStore, useT } from "@/app/store";
 import { ImageLightbox, type LightboxImageItem } from "@/shared/ui/ImageLightbox";
 import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
@@ -48,8 +47,6 @@ import {
 import { processUploadedImage } from "@/features/players/demoArt";
 import { useSocialStore } from "@/features/players/socialStore";
 import {
-  formatClockTime,
-  formatDayDivider,
   formatShortRelativeTime,
 } from "@/features/players/time";
 import type {
@@ -58,25 +55,12 @@ import type {
   SharedModpack,
 } from "@/features/players/types";
 
-function formatSizeMb(bytes: number): string {
-  if (!bytes || bytes <= 0) return "";
-  const mb = bytes / (1024 * 1024);
-  if (mb >= 1) return `${mb.toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
-
 interface PlayerChatPanelProps {
   peerId: string;
   activeAccount: Account | null;
   localInstances: Instance[];
   attachmentsOpen: boolean;
   onAttachmentsOpenChange: (open: boolean) => void;
-}
-
-interface MsgContextMenu {
-  msg: DirectMessage;
-  x: number;
-  y: number;
 }
 
 export function PlayerChatPanel({
@@ -91,10 +75,8 @@ export function PlayerChatPanel({
   const authToken = useSocialStore((s) => s.authToken);
   const players = useSocialStore((s) => s.players);
   const packs = useSocialStore((s) => s.packs);
-  const posts = useSocialStore((s) => s.posts);
   const messages = useSocialStore((s) => s.messages);
   const pinnedMessageByPeer = useSocialStore((s) => s.pinnedMessageByPeer);
-  const typingPeerIds = useSocialStore((s) => s.typingPeerIds);
 
   const markConversationRead = useSocialStore((s) => s.markConversationRead);
   const sendTyping = useSocialStore((s) => s.sendTyping);
@@ -111,13 +93,9 @@ export function PlayerChatPanel({
   );
 
   const peer = players.find((p) => p.id === peerId) ?? null;
-  const isTyping = Boolean(typingPeerIds[peerId]);
 
   const thread = useMemo(
-    () =>
-      messages
-        .filter((m) => m.peerId === peerId)
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    () => messages.filter((m) => m.peerId === peerId),
     [messages, peerId]
   );
 
@@ -135,12 +113,16 @@ export function PlayerChatPanel({
   const [packPickerOpen, setPackPickerOpen] = useState(false);
   const [attachmentsTab, setAttachmentsTab] = useState<"packs" | "media">("packs");
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
-  const [contextMenu, setContextMenu] = useState<MsgContextMenu | null>(null);
+  const [menuPosition, setContextMenu] = useState<MsgContextMenu | null>(null);
   const [lightbox, setLightbox] = useState<{
     images: LightboxImageItem[];
     index: number;
   } | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+
+  const menuMessage = menuPosition && thread.find((m) => (m.clientKey ?? m.id) === menuPosition.key);
+  const contextMenu = menuPosition && menuMessage ? { ...menuPosition, msg: menuMessage } : null;
+  const menuPending = menuMessage && menuMessage.id === menuMessage.clientKey;
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -148,27 +130,11 @@ export function PlayerChatPanel({
   const menuRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
-  const messageElsRef = useRef<Record<string, HTMLDivElement | null>>({});
   const stickToBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const pendingJumpRef = useRef(false);
   const lastTypingSentAtRef = useRef(0);
   const typingStopTimerRef = useRef<number | null>(null);
-
-  const scrollToBottomNow = useCallback(() => {
-    const vp = viewportRef.current;
-    if (!vp) return;
-    vp.scrollTop = vp.scrollHeight;
-    lastScrollTopRef.current = vp.scrollTop;
-    setShowScrollBottom(false);
-    window.requestAnimationFrame(() => {
-      const cur = viewportRef.current;
-      if (!cur || !stickToBottomRef.current) return;
-      cur.scrollTop = cur.scrollHeight;
-      lastScrollTopRef.current = cur.scrollTop;
-      setShowScrollBottom(false);
-    });
-  }, []);
 
   useEffect(() => {
     markConversationRead(peerId);
@@ -205,35 +171,20 @@ export function PlayerChatPanel({
     }
   }, [thread, peerId, markConversationRead]);
 
-  // Keep viewport pinned to bottom whenever new messages/typing arrive or layout grows
-  const lastMsg = thread[thread.length - 1];
   useLayoutEffect(() => {
-    if (attachmentsOpen) return;
-    if (stickToBottomRef.current) {
-      scrollToBottomNow();
-    }
-  }, [
-    thread.length,
-    lastMsg?.id,
-    lastMsg?.text,
-    isTyping,
-    peerId,
-    attachmentsOpen,
-    scrollToBottomNow,
-  ]);
-
-  useEffect(() => {
     if (attachmentsOpen) return;
     const vp = viewportRef.current;
     if (!vp) return;
 
     if (pendingJumpRef.current) {
       pendingJumpRef.current = false;
-      stickToBottomRef.current = false;
     } else {
       stickToBottomRef.current = true;
-      scrollToBottomNow();
+      vp.scrollTop = vp.scrollHeight;
     }
+    lastScrollTopRef.current = vp.scrollTop;
+    let lastBottom = vp.scrollHeight - vp.clientHeight;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
     const onScroll = () => {
       const dist = vp.scrollHeight - vp.scrollTop - vp.clientHeight;
@@ -250,11 +201,11 @@ export function PlayerChatPanel({
     };
 
     const ro = new ResizeObserver(() => {
-      if (stickToBottomRef.current) {
-        vp.scrollTop = vp.scrollHeight;
-        lastScrollTopRef.current = vp.scrollTop;
-        setShowScrollBottom(false);
+      const bottom = vp.scrollHeight - vp.clientHeight;
+      if (stickToBottomRef.current && bottom !== lastBottom) {
+        vp.scrollTo({ top: bottom, behavior: reducedMotion.matches ? "instant" : "smooth" });
       }
+      lastBottom = bottom;
     });
     ro.observe(vp);
     if (vp.firstElementChild) {
@@ -266,10 +217,10 @@ export function PlayerChatPanel({
       vp.removeEventListener("scroll", onScroll);
       ro.disconnect();
     };
-  }, [peerId, attachmentsOpen, scrollToBottomNow]);
+  }, [peerId, attachmentsOpen]);
 
   useEffect(() => {
-    if (!attachMenuOpen && !packPickerOpen && !contextMenu) return;
+    if (!attachMenuOpen && !packPickerOpen && !menuPosition) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (attachRef.current && !attachRef.current.contains(target)) {
@@ -293,7 +244,7 @@ export function PlayerChatPanel({
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [attachMenuOpen, packPickerOpen, contextMenu]);
+  }, [attachMenuOpen, packPickerOpen, menuPosition]);
 
   // Allow Ctrl+V / Cmd+V screenshot paste anywhere while viewing an active chat
   useEffect(() => {
@@ -378,11 +329,13 @@ export function PlayerChatPanel({
 
   const jumpToMessage = (messageId: string) => {
     stickToBottomRef.current = false;
-    pendingJumpRef.current = true;
+    pendingJumpRef.current = attachmentsOpen;
     onAttachmentsOpenChange(false);
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => {
-        const el = messageElsRef.current[messageId];
+        const el = viewportRef.current?.querySelector(
+          `[data-message-id="${CSS.escape(messageId)}"]`
+        );
         if (el) {
           el.scrollIntoView({ behavior: "smooth", block: "center" });
           setHighlightedMsgId(messageId);
@@ -393,38 +346,6 @@ export function PlayerChatPanel({
       });
     });
   };
-
-  // Group messages with day dividers
-  const renderedItems = useMemo(() => {
-    const out: Array<
-      | { kind: "day"; key: string; label: string }
-      | { kind: "msg"; msg: DirectMessage; grouped: boolean }
-    > = [];
-    let lastDay = "";
-    let prevMsg: DirectMessage | null = null;
-
-    for (const msg of thread) {
-      const dayKey = new Date(msg.createdAt).toDateString();
-      if (dayKey !== lastDay) {
-        out.push({
-          kind: "day",
-          key: `day-${dayKey}`,
-          label: formatDayDivider(msg.createdAt, lang),
-        });
-        lastDay = dayKey;
-        prevMsg = null;
-      }
-      const grouped =
-        Boolean(prevMsg) &&
-        prevMsg!.senderId === msg.senderId &&
-        new Date(msg.createdAt).getTime() -
-          new Date(prevMsg!.createdAt).getTime() <
-          5 * 60 * 1000;
-      out.push({ kind: "msg", msg, grouped });
-      prevMsg = msg;
-    }
-    return out;
-  }, [thread, lang]);
 
   if (!peer) return null;
 
@@ -495,6 +416,9 @@ export function PlayerChatPanel({
       if (saved) resolvedPackId = saved.id;
     }
 
+    if (!stickToBottomRef.current && viewportRef.current) {
+      viewportRef.current.scrollTop = viewportRef.current.scrollHeight;
+    }
     stickToBottomRef.current = true;
     sendMessage({
       peerId,
@@ -514,7 +438,6 @@ export function PlayerChatPanel({
     setVideoUploadProgress(null);
     setReplyToId(null);
     onAttachmentsOpenChange(false);
-    scrollToBottomNow();
   };
 
   const stageImageFile = async (file: File) => {
@@ -768,7 +691,7 @@ export function PlayerChatPanel({
 
                   return (
                     <div
-                      key={msg.id}
+                      key={msg.clientKey ?? msg.id}
                       className="rounded-2xl bg-white/[0.025] border border-white/[0.07] p-3 flex flex-wrap items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -836,6 +759,7 @@ export function PlayerChatPanel({
                         </button>
                         <button
                           type="button"
+                          disabled={msg.clientKey === msg.id}
                           onClick={() => togglePinMessage(peerId, msg.id)}
                           title={
                             isPinned ? t("playersChatUnpin") : t("playersChatPin")
@@ -866,7 +790,7 @@ export function PlayerChatPanel({
                 {chatMediaAttachments.map((item) =>
                   item.kind === "video" ? (
                     <div
-                      key={item.msg.id}
+                      key={item.msg.clientKey ?? item.msg.id}
                       className="relative aspect-square rounded-xl overflow-hidden border border-white/[0.08] bg-black"
                     >
                       <video
@@ -879,7 +803,7 @@ export function PlayerChatPanel({
                     </div>
                   ) : (
                     <button
-                      key={item.msg.id}
+                      key={item.msg.clientKey ?? item.msg.id}
                       type="button"
                       onClick={() => {
                         const imgs = chatMediaAttachments
@@ -915,7 +839,7 @@ export function PlayerChatPanel({
           contentClassName="gap-1.5 py-2"
           fadeEdges
         >
-          {thread.length === 0 ? (
+          {thread.length === 0 && (
             <div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-12">
               <div className="max-w-[320px] w-full rounded-2xl bg-white/[0.025] border border-(--border-subtle) px-5 py-6 flex flex-col items-center">
                 <PlayerAvatar
@@ -945,275 +869,14 @@ export function PlayerChatPanel({
                 </button>
               </div>
             </div>
-          ) : (
-            renderedItems.map((entry) => {
-              if (entry.kind === "day") {
-                return (
-                  <div
-                    key={entry.key}
-                    className="my-2 flex items-center justify-center"
-                  >
-                    <span className="px-2.5 py-0.5 rounded-full bg-white/[0.045] border border-white/[0.06] text-[10.5px] text-(color:--text-muted)">
-                      {entry.label}
-                    </span>
-                  </div>
-                );
-              }
-
-              const { msg, grouped } = entry;
-              const isOwn = msg.senderId === "me";
-              const quoted = msg.replyToId
-                ? thread.find((m) => m.id === msg.replyToId) ?? null
-                : null;
-              const sharedPack = msg.sharedPackId
-                ? packs.find((p) => p.id === msg.sharedPackId) ?? null
-                : null;
-              const sharedPost = msg.sharedPostId
-                ? posts.find((p) => p.id === msg.sharedPostId) ?? null
-                : null;
-              const sharedPostAuthor = sharedPost
-                ? sharedPost.authorId === "me"
-                  ? lang === "ru"
-                    ? "вы"
-                    : "you"
-                  : players.find((p) => p.id === sharedPost.authorId)?.username ??
-                    sharedPost.authorId
-                : null;
-
-              const packNeedsSync = Boolean(
-                sharedPack &&
-                  sharedPack.syncedLocalInstanceId &&
-                  sharedPack.syncEnabled &&
-                  sharedPack.syncedRevision &&
-                  sharedPack.syncedRevision !== sharedPack.revision
-              );
-
-              return (
-                <div
-                  key={msg.id}
-                  ref={(el) => {
-                    messageElsRef.current[msg.id] = el;
-                  }}
-                  className={`flex flex-col ${
-                    isOwn ? "items-end" : "items-start"
-                  } ${grouped ? "mt-0.5" : "mt-2"}`}
-                >
-                  <div
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      const { x, y } = getFixedMenuCoords(e, 172, 196);
-                      setContextMenu({ msg, x, y });
-                    }}
-                    className={`max-w-[min(460px,84%)] rounded-2xl px-3 py-2 border space-y-2 transition-shadow duration-300 ${
-                      highlightedMsgId === msg.id
-                        ? "ring-2 ring-accent/70"
-                        : ""
-                    } ${
-                      isOwn
-                        ? "bg-accent/[0.13] border-accent/25 text-(color:--text-primary) rounded-br-[6px]"
-                        : "bg-(--bg-recessed) border-white/[0.075] text-(color:--text-primary) rounded-bl-[6px]"
-                    }`}
-                  >
-                    {/* Quoted reply */}
-                    {quoted && (
-                      <div className="pl-2.5 border-l-2 border-accent/60 text-[11.5px] text-(color:--text-muted) truncate">
-                        <span className="font-medium text-(color:--text-secondary) mr-1.5">
-                          {quoted.senderId === "me"
-                            ? lang === "ru"
-                              ? "вы"
-                              : "you"
-                            : peer.username}
-                        </span>
-                        <span>
-                          {quoted.text ||
-                            (quoted.sharedPackId
-                              ? packs.find((p) => p.id === quoted.sharedPackId)
-                                  ?.name
-                              : t("playersWallAttachImage"))}
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Message text */}
-                    {msg.text && (
-                      <p className="text-[13px] leading-relaxed whitespace-pre-wrap break-words select-text">
-                        {msg.text}
-                      </p>
-                    )}
-
-                    {/* Attached image */}
-                    {msg.imageData && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setLightbox({
-                            images: [{ url: msg.imageData! }],
-                            index: 0,
-                          })
-                        }
-                        className="block rounded-xl overflow-hidden border border-white/[0.1] cursor-pointer"
-                      >
-                        <img
-                          src={msg.imageData}
-                          alt=""
-                          onLoad={() => {
-                            if (stickToBottomRef.current) {
-                              scrollToBottomNow();
-                            }
-                          }}
-                          className="max-h-[220px] max-w-full object-cover"
-                        />
-                      </button>
-                    )}
-
-                    {/* Attached video (up to 100 MB) */}
-                    {msg.videoUrl && (
-                      <div className="rounded-xl overflow-hidden border border-white/[0.1] bg-black max-w-[340px]">
-                        <video
-                          src={resolveRiftMediaUrl(msg.videoUrl)}
-                          controls
-                          playsInline
-                          preload="metadata"
-                          onLoadedMetadata={() => {
-                            if (stickToBottomRef.current) {
-                              scrollToBottomNow();
-                            }
-                          }}
-                          className="w-full max-h-[240px] block bg-black"
-                        />
-                        {msg.videoMeta && (msg.videoMeta.fileName || msg.videoMeta.sizeBytes > 0) && (
-                          <div className="px-2.5 py-1 bg-(--bg-panel)/90 border-t border-white/[0.07] flex items-center justify-between gap-2 text-[10.5px] text-(color:--text-muted)">
-                            <span className="inline-flex items-center gap-1 min-w-0 truncate">
-                              <Video className="w-3 h-3 text-accent-text shrink-0" />
-                              <span className="truncate">
-                                {msg.videoMeta.fileName || t("playersChatVideoLabel")}
-                              </span>
-                            </span>
-                            {msg.videoMeta.sizeBytes > 0 && (
-                              <span className="font-mono shrink-0 text-white/45">
-                                {formatSizeMb(msg.videoMeta.sizeBytes)}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Rich Interactive Modpack Card right inside chat */}
-                    {sharedPack ? (
-                      <div className="rounded-xl bg-(--bg-panel)/90 border border-white/[0.09] p-2.5 space-y-2 min-w-[min(240px,100%)]">
-                        <div className="flex items-center gap-2.5">
-                          <InstanceAvatar
-                            instance={{
-                              name: sharedPack.name,
-                              loader: sharedPack.loader,
-                              iconAccent: sharedPack.iconAccent,
-                              iconData: sharedPack.iconData,
-                            }}
-                            size="sm"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[12.5px] font-semibold text-(color:--text-primary) truncate">
-                                {sharedPack.name}
-                              </span>
-                              <span className="text-[10.5px] font-mono text-white/50 shrink-0">
-                                v{sharedPack.revision}
-                              </span>
-                            </div>
-                            <div className="text-[11px] font-mono text-(color:--text-muted) truncate">
-                              {sharedPack.mcVersion} · {sharedPack.loader} ·{" "}
-                              {sharedPack.modCount} {t("mods")}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          {packNeedsSync ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                syncInstalledPack(sharedPack.id);
-                                pushToast(
-                                  `${t("playersPackSyncedToast")} v${sharedPack.revision}`
-                                );
-                              }}
-                              className="flex-1 h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent btn-bevel text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                            >
-                              <RefreshCw className="w-3 h-3" />
-                              <span>
-                                {t("playersPackSyncNow")} v{sharedPack.revision}
-                              </span>
-                            </button>
-                          ) : sharedPack.syncedLocalInstanceId ? (
-                            <span className="flex-1 h-7 px-2.5 rounded-lg bg-emerald-400/12 border border-emerald-400/20 text-emerald-300 text-[11.5px] font-medium flex items-center justify-center gap-1">
-                              <Check className="w-3 h-3" />
-                              <span>{t("playersPackSynced")}</span>
-                            </span>
-                          ) : null}
-
-                          <button
-                            type="button"
-                            onClick={() => openPackDetail(sharedPack.id)}
-                            className={`h-7 px-2.5 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer ${
-                              sharedPack.syncedLocalInstanceId
-                                ? "bg-white/[0.06] hover:bg-white/[0.12] text-(color:--text-primary)"
-                                : "flex-1 bg-accent hover:bg-accent-hover text-on-accent btn-bevel font-semibold"
-                            }`}
-                          >
-                            {t("open")}
-                          </button>
-                        </div>
-                      </div>
-                    ) : msg.sharedPackId ? (
-                      <div className="rounded-xl bg-(--bg-panel)/75 border border-white/[0.08] px-3 py-2 flex items-center gap-2 text-[12px] text-(color:--text-muted)">
-                        <Layers className="w-3.5 h-3.5 text-accent-text shrink-0" />
-                        <span>{t("playersPacksSection")}</span>
-                      </div>
-                    ) : null}
-
-                    {/* Forwarded wall post */}
-                    {sharedPost && (
-                      <button
-                        type="button"
-                        onClick={() => openPlayerProfile(sharedPost.authorId)}
-                        className="w-full rounded-xl bg-(--bg-panel)/85 hover:bg-(--bg-panel) border border-white/[0.08] p-2.5 text-left space-y-1 transition-colors cursor-pointer"
-                      >
-                        <div className="text-[10.5px] font-medium text-accent-text">
-                          {t("playersWallSharedPost")} · {sharedPostAuthor}
-                        </div>
-                        <p className="text-[12px] text-(color:--text-secondary) line-clamp-2 leading-snug">
-                          {sharedPost.text}
-                        </p>
-                      </button>
-                    )}
-
-                    {/* Timestamp & read receipt */}
-                    <div className="flex items-center justify-end gap-1.5 text-[10px] text-white/40 tabular-nums -mt-0.5">
-                      {msg.edited && <span>{t("playersChatEdited")}</span>}
-                      <span>{formatClockTime(msg.createdAt, lang)}</span>
-                      {isOwn &&
-                        (msg.read ? (
-                          <CheckCheck className="w-3 h-3 text-accent-text" />
-                        ) : (
-                          <Check className="w-3 h-3 text-white/40" />
-                        ))}
-                    </div>
-                  </div>
-                </div>
-              );
-            })
           )}
-
-          {/* Typing indicator */}
-          {isTyping && (
-            <div className="flex items-start mt-1.5">
-              <div className="rounded-2xl rounded-bl-[6px] bg-(--bg-recessed) border border-white/[0.075] px-3 py-2 flex items-center gap-1.5 text-[11.5px] text-(color:--text-muted)">
-                <span>{peer.username}</span>
-                <span>{t("playersTyping")}</span>
-              </div>
-            </div>
-          )}
+          <ChatMessageList
+            thread={thread}
+            peer={peer}
+            highlightedMsgId={highlightedMsgId}
+            onContextMenu={setContextMenu}
+            onLightbox={setLightbox}
+          />
         </ScrollArea>
 
         {/* Scroll-to-bottom floating pill reusing Rift's console blur aesthetic */}
@@ -1364,7 +1027,7 @@ export function PlayerChatPanel({
                       {stagedVideo.fileName || t("playersChatVideoLabel")}
                     </div>
                     <div className="text-[10.5px] font-mono text-(color:--text-muted)">
-                      {formatSizeMb(stagedVideo.sizeBytes)}
+                      {formatFileSize(stagedVideo.sizeBytes)}
                     </div>
                   </div>
                   <button
@@ -1581,6 +1244,7 @@ export function PlayerChatPanel({
           >
             <button
               type="button"
+              disabled={Boolean(menuPending)}
               onClick={() => {
                 togglePinMessage(peerId, contextMenu.msg.id);
                 setContextMenu(null);
@@ -1601,6 +1265,7 @@ export function PlayerChatPanel({
             </button>
             <button
               type="button"
+              disabled={Boolean(menuPending)}
               onClick={() => {
                 setReplyToId(contextMenu.msg.id);
                 setEditingId(null);
@@ -1629,6 +1294,7 @@ export function PlayerChatPanel({
             {contextMenu.msg.senderId === "me" && contextMenu.msg.text && (
               <button
                 type="button"
+                disabled={Boolean(menuPending)}
                 onClick={() => {
                   setEditingId(contextMenu.msg.id);
                   setReplyToId(null);
@@ -1647,6 +1313,7 @@ export function PlayerChatPanel({
                 <div className={MENU_DIVIDER} />
                 <button
                   type="button"
+                  disabled={Boolean(menuPending)}
                   onClick={() => {
                     deleteMessage(contextMenu.msg.id);
                     setContextMenu(null);

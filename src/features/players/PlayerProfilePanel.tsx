@@ -152,6 +152,16 @@ export function PlayerProfilePanel({
     [players]
   );
 
+  const railFriends = useMemo(() => {
+    if (isMe) return friends;
+    const mutualIds = remotePlayer?.mutualFriendIds;
+    if (!mutualIds || mutualIds.length === 0) return [];
+    const allowed = new Set(mutualIds);
+    return players.filter(
+      (p) => p.id !== playerId && p.id !== "me" && allowed.has(p.id)
+    );
+  }, [isMe, friends, remotePlayer?.mutualFriendIds, players, playerId]);
+
   const profilePacks = useMemo(
     () =>
       packs.filter((p) => {
@@ -1269,7 +1279,92 @@ export function PlayerProfilePanel({
 
         {/* Variant 2 Tab Content */}
         {activeTab === "wall" && (
-          <div className="grid grid-cols-1 @[680px]:grid-cols-[1fr_232px] gap-4 items-start">
+          <div className="grid grid-cols-1 @[680px]:grid-cols-[232px_1fr] gap-4 items-start">
+            {/* Left Mini-Rail: Profile Info + Friends / Mutual Friends */}
+            <aside className="space-y-3 min-w-0">
+              {/* 1. Compact Profile Info Card */}
+              <div className="rounded-2xl bg-(--bg-recessed) border border-white/[0.07] p-3.5 space-y-2 text-[11.5px] text-(color:--text-muted)">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-white/35" />
+                    <span>{t("playersStatHours")}</span>
+                  </span>
+                  <span className="font-mono tabular-nums text-(color:--text-primary)">
+                    {displayedPlaytime}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-white/35" />
+                    <span>{t("playersStatPacks")}</span>
+                  </span>
+                  <span className="font-mono tabular-nums text-(color:--text-primary)">
+                    {profilePacks.length}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-white/35" />
+                    <span>{t("playersStatFriends")}</span>
+                  </span>
+                  <span className="font-mono tabular-nums text-(color:--text-primary)">
+                    {displayedFriendsCount}
+                  </span>
+                </div>
+              </div>
+
+              {/* 2. Friends / Mutual Friends Block */}
+              <div className="rounded-2xl bg-(--bg-recessed) border border-white/[0.07] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-[12px]">
+                  <span className="font-semibold text-(color:--text-primary)">
+                    {isMe
+                      ? t("playersStatFriends")
+                      : lang === "ru"
+                        ? "Общие друзья"
+                        : "Mutual friends"}
+                  </span>
+                  <span className="font-mono text-[11px] text-(color:--text-muted) tabular-nums">
+                    {railFriends.length}
+                  </span>
+                </div>
+
+                {railFriends.length === 0 ? (
+                  <p className="text-[11.5px] text-(color:--text-muted)">
+                    {isMe
+                      ? t("playersNoFriendsTitle")
+                      : lang === "ru"
+                        ? "Общих друзей пока нет"
+                        : "No mutual friends yet"}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-3 gap-2">
+                    {railFriends.slice(0, 6).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => openPlayerProfile(f.id)}
+                        className="group flex flex-col items-center gap-1 min-w-0 cursor-pointer"
+                      >
+                        <PlayerAvatar
+                          username={f.username}
+                          skinHeadData={f.skinHeadData}
+                          customAvatarData={f.customAvatarData}
+                          size="md"
+                          presence={f.presence}
+                          showPresenceDot
+                          ringClass="ring-(color:--bg-recessed)"
+                          className="group-hover:border-white/30 transition-colors"
+                        />
+                        <span className="text-[10.5px] text-(color:--text-secondary) group-hover:text-(color:--text-primary) truncate max-w-full leading-tight">
+                          {f.username}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </aside>
+
             {/* Main Feed Column */}
             <div className="space-y-3 min-w-0">
               {renderComposer()}
@@ -1316,87 +1411,6 @@ export function PlayerProfilePanel({
                 </div>
               )}
             </div>
-
-            {/* Right Mini-Rail: FRIENDS FIRST (above Reputation Log), then Reputation Log, then Stats */}
-            <aside className="space-y-3 min-w-0">
-              {/* 1. Friends Block (top of rail as requested) */}
-              <div className="rounded-2xl bg-(--bg-recessed) border border-white/[0.07] p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 text-[12px]">
-                  <span className="font-semibold text-(color:--text-primary)">
-                    {isMe
-                      ? t("playersStatFriends")
-                      : lang === "ru"
-                        ? "Общие друзья"
-                        : "Mutual friends"}
-                  </span>
-                  <span className="font-mono text-[11px] text-(color:--text-muted) tabular-nums">
-                    {displayedFriendsCount}
-                  </span>
-                </div>
-
-                {friends.length === 0 ? (
-                  <p className="text-[11.5px] text-(color:--text-muted)">
-                    {t("playersNoFriendsTitle")}
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-3 gap-2">
-                    {friends.slice(0, 6).map((f) => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => openPlayerProfile(f.id)}
-                        className="group flex flex-col items-center gap-1 min-w-0 cursor-pointer"
-                      >
-                        <PlayerAvatar
-                          username={f.username}
-                          skinHeadData={f.skinHeadData}
-                          customAvatarData={f.customAvatarData}
-                          size="md"
-                          presence={f.presence}
-                          showPresenceDot
-                          ringClass="ring-(color:--bg-recessed)"
-                          className="group-hover:border-white/30 transition-colors"
-                        />
-                        <span className="text-[10.5px] text-(color:--text-secondary) group-hover:text-(color:--text-primary) truncate max-w-full leading-tight">
-                          {f.username}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* 2. Compact Profile Info Card */}
-              <div className="rounded-2xl bg-(--bg-recessed) border border-white/[0.07] p-3.5 space-y-2 text-[11.5px] text-(color:--text-muted)">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-white/35" />
-                    <span>{t("playersStatHours")}</span>
-                  </span>
-                  <span className="font-mono tabular-nums text-(color:--text-primary)">
-                    {displayedPlaytime}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-white/35" />
-                    <span>{t("playersStatPacks")}</span>
-                  </span>
-                  <span className="font-mono tabular-nums text-(color:--text-primary)">
-                    {profilePacks.length}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 text-white/35" />
-                    <span>{t("playersStatFriends")}</span>
-                  </span>
-                  <span className="font-mono tabular-nums text-(color:--text-primary)">
-                    {displayedFriendsCount}
-                  </span>
-                </div>
-              </div>
-            </aside>
           </div>
         )}
 

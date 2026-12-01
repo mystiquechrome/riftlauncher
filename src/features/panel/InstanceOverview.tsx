@@ -81,9 +81,9 @@ import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
 import { useConfirmShortcuts } from "@/shared/useConfirmShortcuts";
 import { getFixedMenuCoords } from "@/shared/zoom";
+import { toggleContentSelection } from "@/features/panel/contentSelection";
 import {
-  ResourcePacksTab,
-  ShadersTab,
+  InstalledPacksTab,
   WorldsTab,
 } from "@/features/panel/InstanceContentTabs";
 
@@ -143,7 +143,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   );
   const openContentCatalog = useLauncherStore((s) => s.openContentCatalog);
   const openInstanceSettings = useLauncherStore((s) => s.openInstanceSettings);
-  const openModInCatalog = useLauncherStore((s) => s.openModInCatalog);
+  const openProjectInCatalog = useLauncherStore((s) => s.openProjectInCatalog);
   const openConsole = useLauncherStore((s) => s.openConsole);
   const dismissCrashBanner = useLauncherStore((s) => s.dismissCrashBanner);
   const clearOfflineFallbackOffer = useLauncherStore(
@@ -725,57 +725,23 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
 
   const toggleModSelection = (fileName: string, shiftKey = false) => {
     setConfirmDeleteSelected(false);
-    const list = filteredModsRef.current;
-    const next = new Set(selectedModFilesRef.current);
-
-    if (shiftKey && lastClickedModRef.current) {
-      const startIdx = list.findIndex(
-        (m) => m.fileName === lastClickedModRef.current
-      );
-      const endIdx = list.findIndex((m) => m.fileName === fileName);
-      if (startIdx !== -1 && endIdx !== -1) {
-        const [from, to] =
-          startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
-        let allSelectedInRange = true;
-        let anySelectedInRange = false;
-        for (let i = from; i <= to; i++) {
-          if (next.has(list[i].fileName)) {
-            anySelectedInRange = true;
-          } else {
-            allSelectedInRange = false;
-          }
-        }
-        const shouldDeselect =
-          allSelectedInRange ||
-          (lastSelectionActionRef.current === "deselect" && anySelectedInRange);
-
-        for (let i = from; i <= to; i++) {
-          if (shouldDeselect) {
-            next.delete(list[i].fileName);
-          } else {
-            next.add(list[i].fileName);
-          }
-        }
-        lastSelectionActionRef.current = shouldDeselect ? "deselect" : "select";
-        lastClickedModRef.current = fileName;
-        setSelectedModFiles(next);
-        return;
-      }
-    }
-
-    if (next.has(fileName)) {
-      next.delete(fileName);
-      lastSelectionActionRef.current = "deselect";
-    } else {
-      next.add(fileName);
-      lastSelectionActionRef.current = "select";
-    }
-    lastClickedModRef.current = fileName;
-    setSelectedModFiles(next);
+    const next = toggleContentSelection(
+      {
+        files: selectedModFilesRef.current,
+        anchor: lastClickedModRef.current,
+        action: lastSelectionActionRef.current,
+      },
+      filteredModsRef.current,
+      fileName,
+      shiftKey
+    );
+    lastSelectionActionRef.current = next.action;
+    lastClickedModRef.current = next.anchor;
+    setSelectedModFiles(next.files);
   };
 
   const openModDescription = (mod: InstalledMod) => {
-    openModInCatalog({
+    openProjectInCatalog("mod", {
       instanceId: instance.id,
       projectId: mod.projectId,
       modId: mod.modId,
@@ -1502,9 +1468,19 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
 
       {/* Main content area */}
       {activeTab === "resourcepacks" ? (
-        <ResourcePacksTab instance={instance} />
+        <InstalledPacksTab
+          key={`${instance.id}:resourcepack`}
+          instance={instance}
+          kind="resourcepack"
+          mods={mods}
+        />
       ) : activeTab === "shaderpacks" ? (
-        <ShadersTab instance={instance} mods={mods} />
+        <InstalledPacksTab
+          key={`${instance.id}:shader`}
+          instance={instance}
+          kind="shader"
+          mods={mods}
+        />
       ) : activeTab === "worlds" ? (
         <WorldsTab
           instance={instance}

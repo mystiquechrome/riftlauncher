@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
@@ -127,10 +127,15 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
 
   const accountId = activeAccount?.id ?? null;
 
-  const { data: profileState, isFetching: isSyncingQuery } = useQuery({
+  const {
+    data: profileState,
+    isPending: profilePending,
+    isFetching: isSyncingQuery,
+  } = useQuery({
     queryKey: ["skins-profile", accountId],
     queryFn: () => riftApi.syncAccountSkins(accountId!),
     enabled: Boolean(accountId),
+    networkMode: "always",
     staleTime: 1000 * 60 * 5,
   });
 
@@ -151,8 +156,8 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
     [capes]
   );
 
-  // Sync draft state when switching selected skin
-  useEffect(() => {
+  // Sync the controls and rig before painting the newly selected skin.
+  useLayoutEffect(() => {
     if (selectedSkin) {
       setDraftName(selectedSkin.name);
       setDraftVariant(selectedSkin.variant);
@@ -446,7 +451,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
 
   const isMicrosoft = activeAccount?.kind === "microsoft";
   const isSyncing = syncMutation.isPending || isSyncingQuery;
-  const previewTexture =
+  const previewTexture = profilePending ? null :
     selectedSkin?.textureData ?? activeAccount?.skinUrl ?? null;
   const variantChangedOnActive =
     Boolean(selectedSkin?.isActive) &&
@@ -473,7 +478,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
             />
           ) : undefined
         }
-        title={selectedSkin ? selectedSkin.name : t("skinsDefaultName")}
+        title={selectedSkin?.name ?? t(profilePending ? "skinsTitle" : "skinsDefaultName")}
         titleBadge={
           selectedSkin?.isActive ? (
             <span className="h-5 px-2 rounded-md bg-accent/14 border border-accent/30 text-accent-text text-[11px] font-medium inline-flex items-center gap-1 shrink-0">
@@ -890,14 +895,17 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
           className="relative flex-1 min-h-0"
           onDoubleClick={() => setCameraResetTick((n) => n + 1)}
         >
-          <SkinViewer3D
-            skinSource={previewTexture}
-            capeSource={activeCape?.textureData ?? activeCape?.url ?? null}
-            variant={draftVariant}
-            pose={pose}
-            showOuterLayer={showOuterLayer}
-            resetSignal={cameraResetTick}
-          />
+          {accountId && !profilePending && (
+            <SkinViewer3D
+              key={accountId}
+              skinSource={previewTexture}
+              capeSource={activeCape?.textureData ?? activeCape?.url ?? null}
+              variant={draftVariant}
+              pose={pose}
+              showOuterLayer={showOuterLayer}
+              resetSignal={cameraResetTick}
+            />
+          )}
         </div>
 
         {/* Bottom floating studio bar: Name · Classic/Slim · Reset Camera */}
@@ -925,7 +933,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
               />
             ) : (
               <span className="h-7.5 px-2.5 text-[12.5px] text-(color:--text-muted) flex items-center truncate max-w-[140px]">
-                {t("skinsDefaultName")}
+                {profilePending ? "…" : t("skinsDefaultName")}
               </span>
             )}
 

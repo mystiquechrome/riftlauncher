@@ -328,8 +328,8 @@ export function ModCatalogView({ instance }: ModCatalogViewProps) {
   const catalogKind = useLauncherStore((s) => s.catalogKind);
   const openContentCatalog = useLauncherStore((s) => s.openContentCatalog);
   const setPanelMode = useLauncherStore((s) => s.setPanelMode);
-  const modCatalogTarget = useLauncherStore((s) => s.modCatalogTarget);
-  const clearModCatalogTarget = useLauncherStore((s) => s.clearModCatalogTarget);
+  const catalogTarget = useLauncherStore((s) => s.catalogTarget);
+  const clearCatalogTarget = useLauncherStore((s) => s.clearCatalogTarget);
   const activeInstalls = useLauncherStore((s) => s.modInstalls[instance.id]);
   const pushToast = useLauncherStore((s) => s.pushToast);
   const queryClient = useQueryClient();
@@ -396,14 +396,13 @@ export function ModCatalogView({ instance }: ModCatalogViewProps) {
     setCatalogContextMenu(null);
   }, [instance.id, catalogKind]);
 
-  // Open a specific installed mod's Modrinth page when navigated from InstanceOverview
+  // Open the catalog detail from the instance's installed content tab.
   useEffect(() => {
-    if (!modCatalogTarget || modCatalogTarget.instanceId !== instance.id) {
+    if (!catalogTarget || catalogTarget.instanceId !== instance.id) {
       return;
     }
-    const target = modCatalogTarget;
-    clearModCatalogTarget();
-
+    const target = catalogTarget;
+    clearCatalogTarget();
     if (target.projectId) {
       setResolvingTarget(false);
       setOpenedFromOverview(true);
@@ -509,11 +508,11 @@ export function ModCatalogView({ instance }: ModCatalogViewProps) {
       cancelled = true;
     };
   }, [
-    modCatalogTarget,
+    catalogTarget,
     instance.id,
     instance.mcVersion,
     instance.loader,
-    clearModCatalogTarget,
+    clearCatalogTarget,
     queryClient,
   ]);
 

@@ -48,6 +48,9 @@ const DEFAULT_MY_PROFILE: MyProfileSettings = {
 let activeSocket: WebSocket | null = null;
 let reconnectTimer: number | null = null;
 let pingTimer: number | null = null;
+let backgroundSyncTimer: number | null = null;
+let lastBootstrapRefreshAt = 0;
+let lifecycleCleanup: (() => void) | null = null;
 const typingClearTimers = new Map<string, number>();
 
 function closeActiveSocket() {
@@ -58,6 +61,14 @@ function closeActiveSocket() {
   if (pingTimer !== null) {
     window.clearInterval(pingTimer);
     pingTimer = null;
+  }
+  if (backgroundSyncTimer !== null) {
+    window.clearInterval(backgroundSyncTimer);
+    backgroundSyncTimer = null;
+  }
+  if (lifecycleCleanup) {
+    lifecycleCleanup();
+    lifecycleCleanup = null;
   }
   if (activeSocket) {
     const ws = activeSocket;
@@ -111,6 +122,71 @@ function normalizeBootstrap(data: BootstrapResponse): {
     pinnedMessageByPeer: data.pinnedMessageByPeer ?? {},
     equippedAccessories: data.equippedAccessories ?? [],
   };
+}
+
+function confirmMessage(local: DirectMessage, saved: DirectMessage): DirectMessage {
+  return {
+    ...saved,
+    senderId: "me",
+    clientKey: local.clientKey,
+    createdAt: local.createdAt,
+    serverCreatedAt: saved.createdAt,
+  };
+}
+
+function insertReceivedMessage(messages: DirectMessage[], incoming: DirectMessage) {
+  // The API emits UTC timestamps with variable fractional precision. Removing
+  // the trailing Z keeps their chronological order down to database precision.
+  const timestamp = incoming.createdAt.replace(/Z$/, "");
+  let index = messages.length;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const previous = messages[i];
+    if (previous.peerId !== incoming.peerId || previous.clientKey === previous.id) continue;
+    const serverTime = previous.serverCreatedAt ?? previous.createdAt;
+    if (serverTime.replace(/Z$/, "") <= timestamp) break;
+    index = i;
+  }
+  const next = messages.slice();
+  next.splice(index, 0, incoming);
+  return next;
+}
+
+// Keep visible rows in place across a history refresh. Insert missed history just
+// before its next known neighbour, and keep changes received during the request.
+function reconcileMessageHistory(
+  before: DirectMessage[],
+  live: DirectMessage[],
+  history: DirectMessage[]
+) {
+  const snapshot = new Map(before.map((m) => [m.id, m]));
+  const current = new Set(live.map((m) => m.id));
+  const saved = new Map(history.map((m) => [m.id, m]));
+  const merged: DirectMessage[] = [];
+  let missing: DirectMessage[] = [];
+  let lastKnownId: string | undefined;
+  const insertBefore = new Map<string, DirectMessage[]>();
+  for (const msg of history) {
+    if (current.has(msg.id)) {
+      lastKnownId = msg.id;
+      if (missing.length) insertBefore.set(msg.id, missing);
+      missing = [];
+    } else if (!snapshot.has(msg.id)) {
+      missing.push(msg);
+    }
+  }
+  if (!lastKnownId) merged.push(...missing);
+  for (const msg of live) {
+    const earlier = insertBefore.get(msg.id);
+    if (earlier) merged.push(...earlier);
+    const remote = saved.get(msg.id);
+    if (snapshot.get(msg.id) !== msg || msg.id === msg.clientKey) {
+      merged.push(msg);
+    } else if (remote) {
+      merged.push(msg.clientKey ? confirmMessage(msg, remote) : remote);
+    }
+    if (msg.id === lastKnownId) merged.push(...missing);
+  }
+  return merged;
 }
 
 function bumpMinorRevision(rev: string): string {
@@ -222,7 +298,11 @@ interface SocialStoreState {
   }) => void;
   deleteWallPost: (postId: string) => void;
   togglePostLike: (postId: string) => void;
-  addPostComment: (postId: string, text: string) => void;
+  addPostComment: (
+    postId: string,
+    text: string,
+    reply?: { parentId?: string | null; replyToId?: string | null }
+  ) => void;
   toggleCommentLike: (postId: string, commentId: string) => void;
 
   // Messages 1-on-1
@@ -255,13 +335,50 @@ interface SocialStoreState {
 }
 
 export const useSocialStore = create<SocialStoreState>((set, get) => {
-  const openSocket = (token: string) => {
+  // Serialize delivery within each conversation. Other conversations send independently.
+  let nextLocalId = 0;
+  const sendQueues = new Map<string, Promise<void>>();
+  const activeSends = new Map<string, Promise<void>>();
+
+  const openSocket = (token: string, isReconnect = false) => {
     closeActiveSocket();
     const ws = new WebSocket(getRiftWsUrl(token));
     activeSocket = ws;
 
+    const triggerSoftRefresh = () => {
+      const now = Date.now();
+      if (now - lastBootstrapRefreshAt < 5_000) return;
+      if (document.visibilityState === "hidden") return;
+      void get().refreshBootstrap();
+    };
+
+    const onWindowFocus = () => triggerSoftRefresh();
+    const onOnline = () => triggerSoftRefresh();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") triggerSoftRefresh();
+    };
+    window.addEventListener("focus", onWindowFocus);
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    lifecycleCleanup = () => {
+      window.removeEventListener("focus", onWindowFocus);
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+
+    // Safety-net periodic sync while visible so posts, comments, likes, and DMs
+    // stay fresh even across proxies or before a backend rollout.
+    backgroundSyncTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && get().authToken === token) {
+        void get().refreshBootstrap();
+      }
+    }, 20_000);
+
     ws.onopen = () => {
       set({ connectionStatus: "connected", connectionError: null });
+      if (isReconnect) {
+        void get().refreshBootstrap();
+      }
       pingTimer = window.setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: "ping", payload: {} }));
@@ -269,9 +386,20 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       }, 25_000);
     };
 
-    ws.onmessage = (ev) => {
+    ws.onmessage = async (ev) => {
       try {
         const event = JSON.parse(String(ev.data)) as WsServerEvent;
+        // The sender receives both a socket echo and the POST response. Only the
+        // response identifies the exact local bubble, including for identical texts.
+        if (
+          (event.type === "message:new" && event.payload.senderId === get().myUserId) ||
+          event.type === "message:updated" || event.type === "message:deleted" ||
+          event.type === "message:read"
+        ) {
+          const send = activeSends.get(event.payload.peerId);
+          if (send) await send;
+        }
+        if (activeSocket !== ws) return;
         const state = get();
         const myId = state.myUserId;
 
@@ -308,35 +436,13 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             set((s) => {
               if (s.messages.some((m) => m.id === incoming.id)) return s;
               const nextTyping = { ...s.typingPeerIds };
-              delete nextTyping[incoming.peerId];
-
-              // Replace optimistic temp message in-place when server echoes our own send
-              if (!isFromPeer) {
-                const tempIdx = s.messages.findIndex(
-                  (m) =>
-                    m.id.startsWith("msg_tmp_") &&
-                    m.peerId === incoming.peerId &&
-                    m.senderId === "me" &&
-                    m.text === incoming.text &&
-                    (m.sharedPackId ?? null) === (incoming.sharedPackId ?? null) &&
-                    (m.sharedPostId ?? null) === (incoming.sharedPostId ?? null) &&
-                    (m.imageData ?? null) === (incoming.imageData ?? null) &&
-                    (m.videoUrl ?? null) === (incoming.videoUrl ?? null)
-                );
-                if (tempIdx !== -1) {
-                  const nextMessages = s.messages.slice();
-                  nextMessages[tempIdx] = incoming;
-                  return { messages: nextMessages, typingPeerIds: nextTyping };
-                }
-              }
+              if (isFromPeer) delete nextTyping[incoming.peerId];
 
               return {
-                messages: [
-                  ...s.messages,
-                  isViewing && isFromPeer
-                    ? { ...incoming, read: true }
-                    : incoming,
-                ],
+                messages: insertReceivedMessage(
+                  s.messages,
+                  isViewing && isFromPeer ? { ...incoming, read: true } : incoming
+                ),
                 typingPeerIds: nextTyping,
               };
             });
@@ -373,7 +479,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             const { peerId } = event.payload;
             set((s) => ({
               messages: s.messages.map((m) =>
-                m.peerId === peerId && m.senderId === "me"
+                m.peerId === peerId && m.senderId === "me" && m.id !== m.clientKey
                   ? { ...m, read: true }
                   : m
               ),
@@ -453,6 +559,115 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             });
             break;
           }
+          case "post:created": {
+            const raw = event.payload;
+            const incomingPost: WallPost = {
+              ...raw,
+              authorId: normalizeOwner(raw.authorId, myId),
+              wallOwnerId: normalizeOwner(raw.wallOwnerId ?? raw.authorId, myId),
+              videos: raw.videos ?? [],
+              comments: (raw.comments ?? []).map((c) => ({
+                ...c,
+                authorId: normalizeOwner(c.authorId, myId),
+                likes: c.likes ?? 0,
+                likedByMe: c.likedByMe ?? false,
+              })),
+            };
+            set((s) => {
+              if (s.posts.some((p) => p.id === incomingPost.id)) return s;
+              if (incomingPost.authorId === "me") {
+                const tmpIdx = s.posts.findIndex(
+                  (p) =>
+                    p.id.startsWith("post_tmp_") &&
+                    p.text === incomingPost.text &&
+                    p.wallOwnerId === incomingPost.wallOwnerId
+                );
+                if (tmpIdx !== -1) {
+                  const next = s.posts.slice();
+                  next[tmpIdx] = incomingPost;
+                  return { posts: next };
+                }
+              }
+              return { posts: [incomingPost, ...s.posts] };
+            });
+            break;
+          }
+          case "post:deleted": {
+            const { postId } = event.payload;
+            set((s) => ({
+              posts: s.posts.filter((p) => p.id !== postId),
+            }));
+            break;
+          }
+          case "post:liked": {
+            const { postId, likes, actorId, liked } = event.payload;
+            const isActorMe = Boolean(myId && actorId === myId);
+            set((s) => ({
+              posts: s.posts.map((p) =>
+                p.id === postId
+                  ? {
+                      ...p,
+                      likes,
+                      likedByMe: isActorMe ? liked : p.likedByMe,
+                    }
+                  : p
+              ),
+            }));
+            break;
+          }
+          case "comment:created": {
+            const { postId, comment: rawCmt } = event.payload;
+            const incomingComment = {
+              ...rawCmt,
+              authorId: normalizeOwner(rawCmt.authorId, myId),
+              likes: rawCmt.likes ?? 0,
+              likedByMe: rawCmt.likedByMe ?? false,
+            };
+            set((s) => ({
+              posts: s.posts.map((p) => {
+                if (p.id !== postId) return p;
+                if (p.comments.some((c) => c.id === incomingComment.id)) return p;
+                if (incomingComment.authorId === "me") {
+                  const tmpIdx = p.comments.findIndex(
+                    (c) =>
+                      c.id.startsWith("cmt_tmp_") &&
+                      c.text === incomingComment.text &&
+                      (c.parentId ?? null) === (incomingComment.parentId ?? null)
+                  );
+                  if (tmpIdx !== -1) {
+                    const next = p.comments.slice();
+                    next[tmpIdx] = incomingComment;
+                    return { ...p, comments: next };
+                  }
+                }
+                return { ...p, comments: [...p.comments, incomingComment] };
+              }),
+            }));
+            break;
+          }
+          case "comment:liked": {
+            const { postId, commentId, likes, actorId, liked } = event.payload;
+            const isActorMe = Boolean(myId && actorId === myId);
+            set((s) => ({
+              posts: s.posts.map((p) =>
+                p.id === postId
+                  ? {
+                      ...p,
+                      comments: p.comments.map((c) =>
+                        c.id === commentId
+                          ? {
+                              ...c,
+                              likes,
+                              likedByMe: isActorMe ? liked : c.likedByMe,
+                            }
+                          : c
+                      ),
+                    }
+                  : p
+              ),
+            }));
+            break;
+          }
           case "pong":
             break;
         }
@@ -473,7 +688,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       set({ connectionStatus: "connecting" });
       reconnectTimer = window.setTimeout(() => {
         const latestToken = get().authToken;
-        if (latestToken) openSocket(latestToken);
+        if (latestToken) openSocket(latestToken, true);
       }, 3000);
     };
 
@@ -515,6 +730,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       }
 
       closeActiveSocket();
+      activeSends.clear();
+      sendQueues.clear();
       set({
         connectionStatus: "connecting",
         connectionError: null,
@@ -576,10 +793,16 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     refreshBootstrap: async () => {
       const token = get().authToken;
       if (!token) return;
+      lastBootstrapRefreshAt = Date.now();
       try {
-        const boot = await riftBackendApi.bootstrap(token);
-        const hydrated = normalizeBootstrap(boot);
-        set({ ...hydrated });
+        const before = get().messages;
+        const hydrated = normalizeBootstrap(await riftBackendApi.bootstrap(token));
+        await Promise.all(sendQueues.values());
+        if (get().authToken !== token) return;
+        set((state) => ({
+          ...hydrated,
+          messages: reconcileMessageHistory(before, state.messages, hydrated.messages),
+        }));
       } catch {
         // ignore transient refresh failure
       }
@@ -599,6 +822,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
 
     disconnect: () => {
       closeActiveSocket();
+      activeSends.clear();
+      sendQueues.clear();
       set({
         connectionStatus: "idle",
         connectionError: null,
@@ -636,6 +861,10 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
                     isFavorite: existing.isFavorite,
                     isMuted: existing.isMuted,
                     friendsCount: Math.max(pl.friendsCount, existing.friendsCount),
+                    mutualFriendIds:
+                      pl.mutualFriendIds && pl.mutualFriendIds.length > 0
+                        ? pl.mutualFriendIds
+                        : existing.mutualFriendIds,
                   }
                 : pl
             );
@@ -1190,21 +1419,23 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             wallOwnerId: ownerId === "me" ? null : ownerId,
           })
           .then((saved) => {
-            set((state) => ({
-              posts: state.posts.map((p) =>
-                p.id === tempId
-                  ? {
-                      ...saved,
-                      authorId: "me",
-                      wallOwnerId: normalizeOwner(
-                        saved.wallOwnerId ?? saved.authorId,
-                        myId
-                      ),
-                      videos: saved.videos ?? [],
-                    }
-                  : p
-              ),
-            }));
+            set((state) => {
+              const normalized: WallPost = {
+                ...saved,
+                authorId: "me",
+                wallOwnerId: normalizeOwner(
+                  saved.wallOwnerId ?? saved.authorId,
+                  myId
+                ),
+                videos: saved.videos ?? [],
+              };
+              const alreadyAdded = state.posts.some((p) => p.id === normalized.id);
+              return {
+                posts: alreadyAdded
+                  ? state.posts.filter((p) => p.id !== tempId)
+                  : state.posts.map((p) => (p.id === tempId ? normalized : p)),
+              };
+            });
           })
           .catch(() => {});
       }
@@ -1249,10 +1480,12 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       }
     },
 
-    addPostComment: (postId, text) => {
+    addPostComment: (postId, text, reply) => {
       const trimmed = text.trim();
       if (!trimmed) return;
       const tempId = `cmt_tmp_${Date.now().toString(36)}`;
+      const parentId = reply?.parentId ?? null;
+      const replyToId = reply?.replyToId ?? null;
       const optimistic = {
         id: tempId,
         authorId: "me",
@@ -1260,6 +1493,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         createdAt: new Date().toISOString(),
         likes: 0,
         likedByMe: false,
+        parentId,
+        replyToId,
       };
       set((state) => ({
         posts: state.posts.map((p) =>
@@ -1269,26 +1504,27 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       const token = get().authToken;
       if (token) {
         void riftBackendApi
-          .addPostComment(token, postId, trimmed)
+          .addPostComment(token, postId, trimmed, { parentId, replyToId })
           .then((saved) => {
             set((state) => ({
-              posts: state.posts.map((p) =>
-                p.id === postId
-                  ? {
-                      ...p,
-                      comments: p.comments.map((c) =>
-                        c.id === tempId
-                          ? {
-                              ...saved,
-                              authorId: "me",
-                              likes: saved.likes ?? 0,
-                              likedByMe: saved.likedByMe ?? false,
-                            }
-                          : c
-                      ),
-                    }
-                  : p
-              ),
+              posts: state.posts.map((p) => {
+                if (p.id !== postId) return p;
+                const normalized = {
+                  ...saved,
+                  authorId: "me",
+                  likes: saved.likes ?? 0,
+                  likedByMe: saved.likedByMe ?? false,
+                  parentId: saved.parentId ?? parentId,
+                  replyToId: saved.replyToId ?? replyToId,
+                };
+                const alreadyAdded = p.comments.some((c) => c.id === normalized.id);
+                return {
+                  ...p,
+                  comments: alreadyAdded
+                    ? p.comments.filter((c) => c.id !== tempId)
+                    : p.comments.map((c) => (c.id === tempId ? normalized : c)),
+                };
+              }),
             }));
           })
           .catch(() => {});
@@ -1382,9 +1618,11 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         return;
       }
 
-      const tempId = `msg_tmp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      const tempId = `msg_tmp_${++nextLocalId}`;
+      const token = get().authToken;
       const optimistic: DirectMessage = {
         id: tempId,
+        clientKey: token ? tempId : undefined,
         peerId,
         senderId: "me",
         text: trimmed,
@@ -1400,10 +1638,11 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
 
       set((state) => ({ messages: [...state.messages, optimistic] }));
 
-      const token = get().authToken;
-      if (token) {
-        void riftBackendApi
-          .sendMessage(token, {
+      if (!token) return;
+
+      const deliver = async () => {
+        try {
+          const saved = await riftBackendApi.sendMessage(token, {
             peerId,
             text: trimmed,
             replyToId,
@@ -1412,22 +1651,31 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             imageData,
             videoUrl,
             videoMeta,
-          })
-          .then((saved) => {
-            set((state) => {
-              const normalized: DirectMessage = { ...saved, senderId: "me" };
-              // Remove temp copy (and avoid duplicate if WS message:new arrived first)
-              const alreadySaved = state.messages.some(
-                (m) => m.id === normalized.id
-              );
-              const messages = alreadySaved
-                ? state.messages.filter((m) => m.id !== tempId)
-                : state.messages.map((m) => (m.id === tempId ? normalized : m));
-              return { messages };
-            });
-          })
-          .catch(() => {});
-      }
+          });
+          if (get().authToken !== token) return;
+          set((state) => ({
+            messages: state.messages.map((m) =>
+              m.id === tempId ? confirmMessage(m, saved) : m
+            ),
+          }));
+        } catch (error) {
+          if (get().authToken !== token) return;
+          set((state) => ({ messages: state.messages.filter((m) => m.id !== tempId) }));
+          useLauncherStore.getState().pushToast(error, "error");
+        }
+      };
+      const previous = sendQueues.get(peerId) ?? Promise.resolve();
+      const queued = previous.then(async () => {
+        if (get().authToken !== token) return;
+        const request = deliver();
+        activeSends.set(peerId, request);
+        await request;
+        if (activeSends.get(peerId) === request) activeSends.delete(peerId);
+      });
+      sendQueues.set(peerId, queued);
+      void queued.then(() => {
+        if (sendQueues.get(peerId) === queued) sendQueues.delete(peerId);
+      });
     },
 
     editMessage: (messageId, nextText) => {

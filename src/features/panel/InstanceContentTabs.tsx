@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   Archive,
@@ -13,6 +13,7 @@ import {
   Image as ImageIcon,
   Layers,
   Loader2,
+  Minus,
   Play,
   Plus,
   Search,
@@ -49,1035 +50,765 @@ import {
   SolarWorldsIcon,
 } from "@/shared/ui/SolarMenuIcons";
 import { Switch } from "@/shared/ui/Switch";
+import { PanelHeader } from "@/shared/ui/PanelHeader";
+import { usePackSelection } from "@/features/panel/contentSelection";
 
-// Deterministic atmospheric gradient pair for shader cards without external artwork
-const SHADER_THEMES = [
+// Fallback banner palettes for installed packs.
+const PACK_THEMES = [
   {
     bg: "linear-gradient(135deg, rgba(251, 191, 36, 0.22) 0%, rgba(249, 115, 22, 0.10) 48%, rgba(24, 24, 27, 0.4) 100%)",
-    glow: "rgba(251, 191, 36, 0.34)",
     icon: "text-amber-300",
   },
   {
     bg: "linear-gradient(135deg, rgba(56, 189, 248, 0.22) 0%, rgba(99, 102, 241, 0.12) 48%, rgba(24, 24, 27, 0.4) 100%)",
-    glow: "rgba(56, 189, 248, 0.34)",
     icon: "text-sky-300",
   },
   {
     bg: "linear-gradient(135deg, rgba(167, 139, 250, 0.22) 0%, rgba(236, 72, 153, 0.10) 48%, rgba(24, 24, 27, 0.4) 100%)",
-    glow: "rgba(167, 139, 250, 0.34)",
     icon: "text-violet-300",
   },
   {
     bg: "linear-gradient(135deg, rgba(52, 211, 153, 0.20) 0%, rgba(20, 184, 166, 0.10) 48%, rgba(24, 24, 27, 0.4) 100%)",
-    glow: "rgba(52, 211, 153, 0.32)",
     icon: "text-emerald-300",
   },
   {
     bg: "linear-gradient(135deg, rgba(251, 113, 133, 0.20) 0%, rgba(192, 132, 252, 0.10) 48%, rgba(24, 24, 27, 0.4) 100%)",
-    glow: "rgba(251, 113, 133, 0.32)",
     icon: "text-rose-300",
   },
 ];
 
-function pickShaderTheme(seed: string) {
+function pickPackTheme(seed: string) {
   let hash = 0;
   for (let i = 0; i < seed.length; i++) {
     hash = (hash * 31 + seed.charCodeAt(i)) | 0;
   }
-  return SHADER_THEMES[Math.abs(hash) % SHADER_THEMES.length];
+  return PACK_THEMES[Math.abs(hash) % PACK_THEMES.length];
 }
 
-function PackThumb({
-  iconData,
-  iconUrl,
-  alt,
-  pixelated = false,
-  sizeClass = "w-13 h-13",
-  fallback,
+type InstalledPack = InstalledResourcePack | InstalledShaderPack;
+type PackKind = "resourcepack" | "shader";
+
+const emptyPacks: InstalledPack[] = [];
+
+const PACK_ACTIONS = {
+  resourcepack: {
+    folder: "resourcepacks",
+    key: "instance-resourcepacks",
+    tab: "tabResourcepacks",
+    empty: "resourcepacksEmpty",
+    search: "resourcepacksSearchPlaceholder",
+    drop: "resourcepacksDropHint",
+    import: "resourcepacksImportZip",
+    delete: "resourcepacksDeleteTitle",
+    icon: SolarResourcePacksIcon,
+    list: riftApi.listInstanceResourcepacks,
+    toggle: riftApi.toggleInstanceResourcepack,
+    remove: riftApi.deleteInstanceResourcepack,
+    install: riftApi.installLocalResourcepacks,
+  },
+  shader: {
+    folder: "shaderpacks",
+    key: "instance-shaderpacks",
+    tab: "tabShaders",
+    empty: "shadersEmpty",
+    search: "shadersSearchPlaceholder",
+    drop: "shadersDropHint",
+    import: "shadersImportZip",
+    delete: "shadersDeleteTitle",
+    icon: SolarShadersIcon,
+    list: riftApi.listInstanceShaderpacks,
+    toggle: riftApi.toggleInstanceShaderpack,
+    remove: riftApi.deleteInstanceShaderpack,
+    install: riftApi.installLocalShaderpacks,
+  },
+} as const;
+
+const PACK_BUTTON = "h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] font-medium text-white/85 transition-colors cursor-pointer disabled:opacity-50";
+const PACK_DELETE_BUTTON = "h-7 px-2.5 rounded-lg bg-danger hover:bg-danger-hover text-[11.5px] font-medium text-white transition-colors cursor-pointer disabled:opacity-50";
+
+function getPackIcon(pack: InstalledPack) {
+  return "iconData" in pack ? pack.iconData ?? pack.iconUrl : pack.iconUrl;
+}
+
+function PackBanner({
+  pack,
+  className,
+  children,
 }: {
-  iconData?: string | null;
-  iconUrl?: string | null;
-  alt: string;
-  pixelated?: boolean;
-  sizeClass?: string;
-  fallback: React.ReactNode;
+  pack: InstalledPack;
+  className: string;
+  children?: React.ReactNode;
 }) {
-  const [failed, setFailed] = useState(false);
-  const src = iconData ?? iconUrl ?? null;
+  const resource = "iconData" in pack;
+  const theme = pickPackTheme(pack.displayName);
+  const icon = getPackIcon(pack);
 
-  useEffect(() => {
-    setFailed(false);
-  }, [src]);
+  return (
+    <div className={`relative overflow-hidden ${className}`} style={{ backgroundImage: theme.bg }}>
+      {icon && (
+        <img
+          key={icon}
+          src={icon}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className={`pointer-events-none absolute inset-0 w-full h-full object-cover scale-125 ${
+            resource ? "opacity-30 blur-[10px]" : "opacity-[0.26] blur-[18px]"
+          }`}
+          onError={(event) => { event.currentTarget.hidden = true; }}
+        />
+      )}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/5 via-transparent to-(--bg-panel)/95"
+      />
+      {children}
+    </div>
+  );
+}
 
-  if (src && !failed) {
+function PackMetadata({ pack }: { pack: InstalledPack }) {
+  const { t } = useT();
+  return (
+    <div className="flex items-center flex-wrap gap-1.5 min-w-0">
+      {pack.source === "modrinth" && (
+        <span
+          title="Modrinth"
+          className="h-5 px-1.5 rounded-md bg-[#1bd96a]/10 border border-[#1bd96a]/20 text-[#1bd96a] inline-flex items-center"
+        >
+          <ModrinthMark className="w-2.5 h-2.5" />
+        </span>
+      )}
+      {"packFormat" in pack && pack.packFormat !== null && (
+        <span className="h-5 px-1.5 rounded-md bg-white/[0.045] border border-white/[0.06] text-[10.5px] font-mono tabular-nums text-white/50 inline-flex items-center">
+          {t("resourcepacksFormatLabel")} {pack.packFormat}
+        </span>
+      )}
+      {"hasConfig" in pack && pack.hasConfig && (
+        <span className="h-5 px-1.5 rounded-md bg-accent/14 border border-accent-text/22 text-accent-text text-[10.5px] font-medium inline-flex items-center gap-1">
+          <SlidersHorizontal className="w-2.5 h-2.5" />
+          {t("shadersConfiguredBadge")}
+        </span>
+      )}
+      <span className="text-[10.5px] font-mono tabular-nums text-white/38">
+        {formatFileSize(pack.sizeBytes)}
+      </span>
+      {"packFormat" in pack && pack.isDirectory && (
+        <span className="h-5 px-1.5 rounded-md bg-white/[0.04] text-[10px] text-white/40 inline-flex items-center">
+          {t("folder")}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function PackThumbnail({ pack, sizeClass }: { pack: InstalledPack; sizeClass: string }) {
+  const resource = "iconData" in pack;
+  const theme = pickPackTheme(pack.displayName);
+  const src = getPackIcon(pack);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  if (src && failedSrc !== src) {
     return (
       <img
         src={src}
-        alt={alt}
-        onError={() => setFailed(true)}
-        style={
-          pixelated && iconData ? { imageRendering: "pixelated" } : undefined
-        }
+        alt=""
+        draggable={false}
+        onError={() => setFailedSrc(src)}
         className={`${sizeClass} rounded-xl object-cover border border-white/[0.10] bg-black/30 shadow-[0_6px_18px_rgba(0,0,0,0.35)] shrink-0`}
+        style={resource && pack.iconData ? { imageRendering: "pixelated" } : undefined}
       />
     );
   }
 
   return (
-    <div
-      className={`${sizeClass} rounded-xl bg-white/[0.045] border border-white/[0.075] flex items-center justify-center shrink-0`}
-    >
-      {fallback}
+    <div className={`${sizeClass} rounded-xl bg-white/[0.045] border border-white/[0.075] flex items-center justify-center shrink-0`}>
+      {resource
+        ? <ImageIcon className="w-5 h-5 text-white/30" />
+        : <Sparkles className={`w-4.5 h-4.5 ${theme.icon}`} />}
     </div>
   );
 }
 
-// ============================================================================
-// RESOURCE PACKS TAB
-// ============================================================================
+type PackOperation =
+  | { type: "install"; paths: string[] }
+  | { type: "toggle" | "delete"; packs: InstalledPack[] };
 
-interface ResourcePacksTabProps {
+interface InstalledPacksTabProps {
   instance: Instance;
-}
-
-export function ResourcePacksTab({ instance }: ResourcePacksTabProps) {
-  const { t } = useT();
-  const openContentCatalog = useLauncherStore((s) => s.openContentCatalog);
-  const pushToast = useLauncherStore((s) => s.pushToast);
-  const queryClient = useQueryClient();
-
-  const [search, setSearch] = useState("");
-  const [confirmDeleteFile, setConfirmDeleteFile] = useState<string | null>(
-    null
-  );
-  const [isDragging, setIsDragging] = useState(false);
-
-  useEffect(() => {
-    setSearch("");
-    setConfirmDeleteFile(null);
-  }, [instance.id]);
-
-  const { data: packs = [], refetch } = useQuery({
-    queryKey: ["instance-resourcepacks", instance.id],
-    queryFn: () => riftApi.listInstanceResourcepacks(instance.id),
-  });
-
-  useEffect(() => {
-    const onFocus = () => void refetch();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [refetch]);
-
-  const toggleMutation = useMutation({
-    mutationFn: (fileName: string) =>
-      riftApi.toggleInstanceResourcepack(instance.id, fileName),
-    onMutate: async (fileName) => {
-      await queryClient.cancelQueries({
-        queryKey: ["instance-resourcepacks", instance.id],
-      });
-      const previous = queryClient.getQueryData<InstalledResourcePack[]>([
-        "instance-resourcepacks",
-        instance.id,
-      ]);
-      if (previous) {
-        queryClient.setQueryData<InstalledResourcePack[]>(
-          ["instance-resourcepacks", instance.id],
-          previous.map((p) => {
-            if (p.fileName !== fileName) return p;
-            const nextEnabled = !p.enabled;
-            return {
-              ...p,
-              enabled: nextEnabled,
-              fileName: nextEnabled
-                ? p.fileName.replace(/\.disabled$/, "")
-                : `${p.fileName}.disabled`,
-            };
-          })
-        );
-      }
-      return { previous };
-    },
-    onSuccess: (updated) => {
-      queryClient.setQueryData(["instance-resourcepacks", instance.id], updated);
-    },
-    onError: (err, _fileName, ctx) => {
-      if (ctx?.previous) {
-        queryClient.setQueryData(
-          ["instance-resourcepacks", instance.id],
-          ctx.previous
-        );
-      }
-      pushToast(err, "error");
-    },
-  });
-
-  const installLocalMutation = useMutation({
-    mutationFn: (filePaths: string[]) =>
-      riftApi.installLocalResourcepacks(instance.id, filePaths),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(["instance-resourcepacks", instance.id], updated);
-      pushToast(t("saved"));
-    },
-    onError: (err) => pushToast(err, "error"),
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: (fileName: string) =>
-      riftApi.deleteInstanceResourcepack(instance.id, fileName),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(["instance-resourcepacks", instance.id], updated);
-      setConfirmDeleteFile(null);
-    },
-    onError: (err) => pushToast(err, "error"),
-  });
-
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    let unlisten: (() => void) | undefined;
-    let mounted = true;
-    getCurrentWebview()
-      .onDragDropEvent((event) => {
-        if (!mounted) return;
-        const payload = event.payload;
-        if (payload.type === "enter" || payload.type === "over") {
-          setIsDragging(true);
-        } else if (payload.type === "leave") {
-          setIsDragging(false);
-        } else if (payload.type === "drop") {
-          setIsDragging(false);
-          const zipPaths = payload.paths.filter((p) => {
-            const lower = p.toLowerCase();
-            return lower.endsWith(".zip") || lower.endsWith(".zip.disabled");
-          });
-          if (zipPaths.length > 0) {
-            installLocalMutation.mutate(zipPaths);
-          }
-        }
-      })
-      .then((fn) => {
-        if (mounted) unlisten = fn;
-        else fn();
-      })
-      .catch(() => {});
-
-    return () => {
-      mounted = false;
-      unlisten?.();
-    };
-  }, [instance.id]);
-
-  const handleImportZip = async () => {
-    try {
-      const paths = await riftApi.pickZipFiles(t("resourcepacksImportZip"));
-      if (paths.length > 0) {
-        installLocalMutation.mutate(paths);
-      }
-    } catch (err) {
-      pushToast(err, "error");
-    }
-  };
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return packs;
-    return packs.filter(
-      (p) =>
-        p.displayName.toLowerCase().includes(q) ||
-        p.fileName.toLowerCase().includes(q) ||
-        (p.description?.toLowerCase().includes(q) ?? false)
-    );
-  }, [packs, search]);
-
-  const enabledCount = useMemo(
-    () => packs.filter((p) => p.enabled).length,
-    [packs]
-  );
-
-  return (
-    <div
-      onDragOver={(e) => {
-        e.preventDefault();
-        setIsDragging(true);
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setIsDragging(false);
-      }}
-      onDrop={(e) => {
-        e.preventDefault();
-        setIsDragging(false);
-        const paths = Array.from(e.dataTransfer.files)
-          .map((f) => (f as File & { path?: string }).path ?? f.name)
-          .filter((p) => {
-            const lower = p.toLowerCase();
-            return lower.endsWith(".zip") || lower.endsWith(".zip.disabled");
-          });
-        if (paths.length > 0) {
-          installLocalMutation.mutate(paths);
-        }
-      }}
-      className="relative flex-1 min-h-0 flex flex-col pt-3 view-enter"
-    >
-      {isDragging && (
-        <div className="pointer-events-none absolute inset-0 z-30 rounded-xl border-2 border-dashed border-accent-text/60 bg-(--bg-panel)/95 flex flex-col items-center justify-center gap-2 text-accent-text">
-          <Upload className="w-6 h-6" />
-          <span className="text-[13px] font-medium">
-            {t("resourcepacksDropHint")}
-          </span>
-        </div>
-      )}
-
-      {/* Toolbar */}
-      {packs.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pb-2.5 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[12.5px] font-medium text-white/70">
-              {t("tabResourcepacks")}
-            </span>
-            <span className="text-[11.5px] text-white/32 font-mono tabular-nums">
-              {enabledCount}/{packs.length}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 justify-end ml-auto">
-            {(packs.length >= 3 || search.length > 0) && (
-              <div className="relative w-[132px] @[460px]:w-[176px]">
-                <Search className="w-3 h-3 text-white/28 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t("resourcepacksSearchPlaceholder")}
-                  className="w-full h-7 pl-7 pr-6 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[12px] text-(color:--text-primary) placeholder:text-white/28 focus:outline-none focus:border-(--border-strong) transition-colors"
-                />
-                {search && (
-                  <button
-                    type="button"
-                    onClick={() => setSearch("")}
-                    aria-label={t("clear")}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-white/35 hover:text-white cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() =>
-                void riftApi.openFolder(`${instance.path}/resourcepacks`)
-              }
-              title={t("folder")}
-              aria-label={t("folder")}
-              className="w-7 h-7 rounded-lg bg-white/[0.045] hover:bg-white/[0.1] text-white/50 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            >
-              <SolarFolderOpenIcon size={14} />
-            </button>
-
-            {isTauriRuntime() && (
-              <button
-                type="button"
-                onClick={() => void handleImportZip()}
-                disabled={installLocalMutation.isPending}
-                title={t("importLocal")}
-                aria-label={t("importLocal")}
-                className="w-7 h-7 rounded-lg bg-white/[0.045] hover:bg-white/[0.1] text-white/55 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45"
-              >
-                <SolarUploadIcon size={14} />
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => openContentCatalog("resourcepack")}
-              className="h-7 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-[12px] font-medium text-white/90 hover:text-white flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{t("addShort")}</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Content */}
-      <ScrollArea
-        className="flex-1 min-h-0 -mr-3"
-        viewportClassName="pr-3 pb-2"
-        trackInset={4}
-        fadeEdges
-      >
-        {packs.length === 0 ? (
-          <ContentEmptyState
-            icon={<SolarResourcePacksIcon active size={28} />}
-            title={t("resourcepacksEmpty")}
-            primaryLabel={t("browseCatalog")}
-            onPrimaryAction={() => openContentCatalog("resourcepack")}
-            onImportLocal={
-              isTauriRuntime() ? () => void handleImportZip() : undefined
-            }
-            importLocalLabel={t("importLocal")}
-            importLocalPending={installLocalMutation.isPending}
-          />
-        ) : filtered.length === 0 ? (
-          <div className="min-h-[160px] flex flex-col items-center justify-center gap-2 text-[12px] text-white/40 py-6">
-            <span>{t("nothingFound")}</span>
-            <button
-              type="button"
-              onClick={() => setSearch("")}
-              className="h-7 px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-[11.5px] text-white/75 hover:text-white transition-colors cursor-pointer"
-            >
-              {t("resetFilter")}
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 @[600px]:grid-cols-2 gap-2.5">
-            {filtered.map((pack) => {
-              const isConfirming = confirmDeleteFile === pack.fileName;
-              const modrinthUrl = pack.projectId
-                ? `https://modrinth.com/resourcepack/${pack.projectId}`
-                : null;
-
-              return (
-                <div
-                  key={pack.fileName}
-                  className={`group relative overflow-hidden rounded-2xl border p-3 flex flex-col justify-between gap-2.5 transition-all duration-150 ${
-                    pack.enabled
-                      ? "bg-white/[0.032] border-white/[0.08] hover:border-white/[0.15] hover:bg-white/[0.048]"
-                      : "bg-white/[0.018] border-white/[0.05] opacity-60 hover:opacity-85"
-                  }`}
-                >
-                  {/* Subtle ambient icon bleed when enabled */}
-                  {pack.enabled && (pack.iconData || pack.iconUrl) && (
-                    <img
-                      src={pack.iconData ?? pack.iconUrl ?? undefined}
-                      alt=""
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -top-10 -left-8 w-36 h-36 object-cover opacity-[0.12] blur-2xl scale-125"
-                    />
-                  )}
-
-                  <div className="relative flex items-start gap-3 min-w-0">
-                    <PackThumb
-                      iconData={pack.iconData}
-                      iconUrl={pack.iconUrl}
-                      alt={pack.displayName}
-                      pixelated
-                      sizeClass="w-[54px] h-[54px]"
-                      fallback={<ImageIcon className="w-5 h-5 text-white/30" />}
-                    />
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          {modrinthUrl ? (
-                            <button
-                              type="button"
-                              onClick={() => void riftApi.openUrl(modrinthUrl)}
-                              className="text-left text-[13.5px] font-semibold text-(color:--text-primary) hover:text-white hover:underline decoration-white/30 underline-offset-2 truncate max-w-full block cursor-pointer"
-                            >
-                              {pack.displayName}
-                            </button>
-                          ) : (
-                            <h3 className="text-[13.5px] font-semibold text-(color:--text-primary) truncate">
-                              {pack.displayName}
-                            </h3>
-                          )}
-                        </div>
-
-                        <Switch
-                          checked={pack.enabled}
-                          tone="subtle"
-                          onChange={() => toggleMutation.mutate(pack.fileName)}
-                          ariaLabel={`Toggle ${pack.displayName}`}
-                        />
-                      </div>
-
-                      {pack.description ? (
-                        <p className="text-[11.5px] leading-[1.45] text-white/52 line-clamp-2 mt-1">
-                          {pack.description}
-                        </p>
-                      ) : (
-                        <p className="text-[11px] font-mono text-white/30 truncate mt-1">
-                          {pack.fileName}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Metadata & actions footer */}
-                  <div className="relative pt-2 border-t border-white/[0.055] flex items-center justify-between gap-2">
-                    <div className="flex items-center flex-wrap gap-1.5 min-w-0">
-                      {pack.source === "modrinth" && (
-                        <span
-                          title="Modrinth"
-                          className="h-5 px-1.5 rounded-md bg-[#1bd96a]/10 border border-[#1bd96a]/20 text-[#1bd96a] inline-flex items-center gap-1 text-[10px] font-medium"
-                        >
-                          <ModrinthMark className="w-2.5 h-2.5" />
-                        </span>
-                      )}
-                      {pack.packFormat !== null && (
-                        <span className="h-5 px-1.5 rounded-md bg-white/[0.045] border border-white/[0.06] text-[10.5px] font-mono tabular-nums text-white/50 inline-flex items-center">
-                          {t("resourcepacksFormatLabel")} {pack.packFormat}
-                        </span>
-                      )}
-                      <span className="text-[10.5px] font-mono tabular-nums text-white/35">
-                        {formatFileSize(pack.sizeBytes)}
-                      </span>
-                      {pack.isDirectory && (
-                        <span className="h-5 px-1.5 rounded-md bg-white/[0.04] text-[10px] text-white/40 inline-flex items-center">
-                          dir
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      {isConfirming ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteFile(null)}
-                            className="h-6 px-2 rounded-md bg-white/[0.07] hover:bg-white/[0.12] text-[11px] text-white/80 cursor-pointer"
-                          >
-                            {t("cancel")}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={deleteMutation.isPending}
-                            onClick={() => deleteMutation.mutate(pack.fileName)}
-                            className="h-6 px-2 rounded-md bg-danger hover:bg-danger-hover text-[11px] font-medium text-white cursor-pointer disabled:opacity-50"
-                          >
-                            {t("delete")}
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          {modrinthUrl && (
-                            <button
-                              type="button"
-                              onClick={() => void riftApi.openUrl(modrinthUrl)}
-                              title={t("catalogOpenModrinth")}
-                              className="w-6 h-6 rounded-md text-white/30 hover:text-white/80 hover:bg-white/[0.07] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center transition-all cursor-pointer"
-                            >
-                              <ExternalLink className="w-3 h-3" />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteFile(pack.fileName)}
-                            title={t("resourcepacksDeleteTitle")}
-                            aria-label={t("resourcepacksDeleteTitle")}
-                            className="w-6 h-6 rounded-md text-white/30 hover:text-red-400 hover:bg-red-500/12 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center transition-all cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </ScrollArea>
-    </div>
-  );
-}
-
-// ============================================================================
-// SHADERS TAB
-// ============================================================================
-
-interface ShadersTabProps {
-  instance: Instance;
+  kind: PackKind;
   mods: InstalledMod[];
 }
 
-export function ShadersTab({ instance, mods }: ShadersTabProps) {
+export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabProps) {
   const { t } = useT();
   const openContentCatalog = useLauncherStore((s) => s.openContentCatalog);
+  const openProjectInCatalog = useLauncherStore((s) => s.openProjectInCatalog);
   const pushToast = useLauncherStore((s) => s.pushToast);
   const queryClient = useQueryClient();
+  const actions = PACK_ACTIONS[kind];
+  const queryKey = [actions.key, instance.id];
+  const mutationKey = useMemo(
+    () => ["manage-instance-packs", actions.key, instance.id],
+    [actions.key, instance.id]
+  );
+  const ListIcon = actions.icon;
+  const shader = kind === "shader";
 
   const [search, setSearch] = useState("");
-  const [confirmDeleteFile, setConfirmDeleteFile] = useState<string | null>(
-    null
-  );
+  const [confirmDeleteFile, setConfirmDeleteFile] = useState<string | null>(null);
+  const [confirmDeleteSelection, setConfirmDeleteSelection] = useState(false);
+  const [detailFile, setDetailFile] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  useEffect(() => {
-    setSearch("");
-    setConfirmDeleteFile(null);
-  }, [instance.id]);
-
-  const { data: shaders = [], refetch } = useQuery({
-    queryKey: ["instance-shaderpacks", instance.id],
-    queryFn: () => riftApi.listInstanceShaderpacks(instance.id),
+  const { data: packs = emptyPacks, refetch } = useQuery<InstalledPack[]>({
+    queryKey,
+    queryFn: () => actions.list(instance.id),
   });
+  const filtered = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return packs;
+    return packs.filter((pack) =>
+      [pack.displayName, pack.fileName, "description" in pack ? pack.description : null]
+        .some((value) => value?.toLowerCase().includes(query))
+    );
+  }, [packs, search]);
+
+  const selection = usePackSelection(filtered, () => {
+    setConfirmDeleteFile(null);
+    setConfirmDeleteSelection(false);
+  });
+  const { clear: clearSelection } = selection;
+  const selected = packs.filter((pack) => selection.files.has(pack.fileName));
+  const allVisibleSelected = filtered.length > 0 &&
+    filtered.every((pack) => selection.files.has(pack.fileName));
+  const enabledCount = packs.filter((pack) => pack.enabled).length;
+  const selectedEnabled = selected.filter((pack) => pack.enabled);
+  const selectedDisabled = selected.filter((pack) => !pack.enabled);
+  const detail = packs.find((pack) => pack.fileName === detailFile);
+
+  const needsShaderEngine = shader && packs.length > 0 && instance.loader !== "vanilla" &&
+    !mods.some((mod) => mod.enabled && /iris|oculus|optifine|optifabric/i.test(
+      `${mod.modId ?? ""} ${mod.displayName} ${mod.fileName}`
+    ));
+
+  const mutation = useMutation({
+    mutationKey,
+    onMutate: () => queryClient.cancelQueries({ queryKey, exact: true }),
+    mutationFn: async (operation: PackOperation) => {
+      const changes = new Map<string, string | null>();
+      const errors: unknown[] = [];
+      if (operation.type === "install") {
+        const updated = await actions.install(instance.id, operation.paths);
+        return { updated, changes, errors };
+      }
+
+      let updated: InstalledPack[] | undefined;
+      for (const { fileName } of operation.packs) {
+        try {
+          if (operation.type === "delete") {
+            updated = await actions.remove(instance.id, fileName);
+            changes.set(fileName, null);
+          } else {
+            updated = await actions.toggle(instance.id, fileName);
+            changes.set(fileName, fileName.endsWith(".disabled")
+              ? fileName.slice(0, -".disabled".length)
+              : `${fileName}.disabled`);
+          }
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      return { updated, changes, errors };
+    },
+    onSuccess: async ({ updated, changes, errors }, operation) => {
+      if (updated) {
+        await queryClient.cancelQueries({ queryKey, exact: true });
+        selection.applyFileChanges(changes);
+        setDetailFile((name) => name && changes.has(name) ? changes.get(name) ?? null : name);
+        queryClient.setQueryData(queryKey, updated);
+      }
+      if (operation.type === "install") pushToast(t("saved"));
+      if (operation.type === "delete") {
+        setConfirmDeleteFile(null);
+        setConfirmDeleteSelection(false);
+      }
+      if (errors.length > 0) {
+        pushToast(errors[0], "error");
+        await queryClient.invalidateQueries({ queryKey, exact: true });
+      }
+    },
+    onError: (error) => {
+      pushToast(error, "error");
+      return queryClient.invalidateQueries({ queryKey, exact: true });
+    },
+  });
+  const busy = useIsMutating({ mutationKey, exact: true }) > 0;
+
+  const { mutate } = mutation;
+  const run = useCallback((operation: PackOperation) => {
+    if (queryClient.isMutating({ mutationKey, exact: true }) === 0) {
+      mutate(operation);
+    }
+  }, [mutate, mutationKey, queryClient]);
+
+  const importDroppedFiles = useCallback((paths: string[]) => {
+    const zips = paths.filter((path) => /\.zip(?:\.disabled)?$/i.test(path));
+    if (zips.length > 0) run({ type: "install", paths: zips });
+  }, [run]);
 
   useEffect(() => {
-    const onFocus = () => void refetch();
+    const onFocus = () => {
+      if (!queryClient.isMutating({ mutationKey, exact: true })) void refetch();
+    };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [refetch]);
-
-  const hasShaderEngine = useMemo(() => {
-    return mods.some((m) => {
-      if (!m.enabled) return false;
-      const haystack = `${m.modId ?? ""} ${m.displayName} ${m.fileName}`.toLowerCase();
-      return (
-        haystack.includes("iris") ||
-        haystack.includes("oculus") ||
-        haystack.includes("optifine") ||
-        haystack.includes("optifabric")
-      );
-    });
-  }, [mods]);
-
-  const toggleMutation = useMutation({
-    mutationFn: (fileName: string) =>
-      riftApi.toggleInstanceShaderpack(instance.id, fileName),
-    onMutate: async (fileName) => {
-      await queryClient.cancelQueries({
-        queryKey: ["instance-shaderpacks", instance.id],
-      });
-      const previous = queryClient.getQueryData<InstalledShaderPack[]>([
-        "instance-shaderpacks",
-        instance.id,
-      ]);
-      if (previous) {
-        queryClient.setQueryData<InstalledShaderPack[]>(
-          ["instance-shaderpacks", instance.id],
-          previous.map((s) => {
-            if (s.fileName !== fileName) return s;
-            const nextEnabled = !s.enabled;
-            return {
-              ...s,
-              enabled: nextEnabled,
-              fileName: nextEnabled
-                ? s.fileName.replace(/\.disabled$/, "")
-                : `${s.fileName}.disabled`,
-            };
-          })
-        );
-      }
-      return { previous };
-    },
-    onSuccess: (updated) => {
-      queryClient.setQueryData(["instance-shaderpacks", instance.id], updated);
-    },
-    onError: (err, _fileName, ctx) => {
-      if (ctx?.previous) {
-        queryClient.setQueryData(
-          ["instance-shaderpacks", instance.id],
-          ctx.previous
-        );
-      }
-      pushToast(err, "error");
-    },
-  });
-
-  const installLocalMutation = useMutation({
-    mutationFn: (filePaths: string[]) =>
-      riftApi.installLocalShaderpacks(instance.id, filePaths),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(["instance-shaderpacks", instance.id], updated);
-      pushToast(t("saved"));
-    },
-    onError: (err) => pushToast(err, "error"),
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: (fileName: string) =>
-      riftApi.deleteInstanceShaderpack(instance.id, fileName),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(["instance-shaderpacks", instance.id], updated);
-      setConfirmDeleteFile(null);
-    },
-    onError: (err) => pushToast(err, "error"),
-  });
+  }, [refetch, mutationKey, queryClient]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
-    let mounted = true;
-    getCurrentWebview()
-      .onDragDropEvent((event) => {
-        if (!mounted) return;
-        const payload = event.payload;
-        if (payload.type === "enter" || payload.type === "over") {
-          setIsDragging(true);
-        } else if (payload.type === "leave") {
-          setIsDragging(false);
-        } else if (payload.type === "drop") {
-          setIsDragging(false);
-          const zipPaths = payload.paths.filter((p) => {
-            const lower = p.toLowerCase();
-            return lower.endsWith(".zip") || lower.endsWith(".zip.disabled");
-          });
-          if (zipPaths.length > 0) {
-            installLocalMutation.mutate(zipPaths);
-          }
-        }
-      })
-      .then((fn) => {
-        if (mounted) unlisten = fn;
-        else fn();
-      })
-      .catch(() => {});
+    getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (disposed) return;
+      setIsDragging(payload.type === "enter" || payload.type === "over");
+      if (payload.type === "drop") importDroppedFiles(payload.paths);
+    }).then((listener) => {
+      if (disposed) listener();
+      else unlisten = listener;
+    }).catch(() => {});
 
     return () => {
-      mounted = false;
+      disposed = true;
       unlisten?.();
     };
-  }, [instance.id]);
+  }, [importDroppedFiles]);
+
+  useEffect(() => {
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (confirmDeleteFile) setConfirmDeleteFile(null);
+      else if (confirmDeleteSelection) setConfirmDeleteSelection(false);
+      else if (detail) setDetailFile(null);
+      else if (selected.length > 0) clearSelection();
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener("keydown", onEscape, true);
+    return () => window.removeEventListener("keydown", onEscape, true);
+  }, [confirmDeleteFile, confirmDeleteSelection, detail, selected.length, clearSelection]);
 
   const handleImportZip = async () => {
     try {
-      const paths = await riftApi.pickZipFiles(t("shadersImportZip"));
-      if (paths.length > 0) {
-        installLocalMutation.mutate(paths);
-      }
-    } catch (err) {
-      pushToast(err, "error");
+      const paths = await riftApi.pickZipFiles(t(actions.import));
+      if (paths.length > 0) run({ type: "install", paths });
+    } catch (error) {
+      pushToast(error, "error");
     }
   };
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return shaders;
-    return shaders.filter(
-      (s) =>
-        s.displayName.toLowerCase().includes(q) ||
-        s.fileName.toLowerCase().includes(q)
-    );
-  }, [shaders, search]);
+  const openDetails = (pack: InstalledPack) => {
+    setConfirmDeleteFile(null);
+    setConfirmDeleteSelection(false);
+    if (!pack.projectId) {
+      setDetailFile(pack.fileName);
+      return;
+    }
+    openProjectInCatalog(kind, {
+      instanceId: instance.id,
+      projectId: pack.projectId,
+      modId: null,
+      displayName: pack.displayName,
+      description: "description" in pack ? pack.description : null,
+      iconUrl: pack.iconUrl,
+      iconData: "iconData" in pack ? pack.iconData : null,
+    });
+  };
 
-  const enabledCount = useMemo(
-    () => shaders.filter((s) => s.enabled).length,
-    [shaders]
+  const togglePack = (pack: InstalledPack) => (
+    <Switch
+      checked={pack.enabled}
+      disabled={busy}
+      tone="subtle"
+      onChange={() => run({ type: "toggle", packs: [pack] })}
+      ariaLabel={`${t(pack.enabled ? "disableMod" : "enableMod")} ${pack.displayName}`}
+    />
   );
 
   return (
     <div
-      onDragOver={(e) => {
-        e.preventDefault();
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
         setIsDragging(true);
       }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setIsDragging(false);
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsDragging(false);
       }}
-      onDrop={(e) => {
-        e.preventDefault();
+      onDrop={(event) => {
+        event.preventDefault();
         setIsDragging(false);
-        const paths = Array.from(e.dataTransfer.files)
-          .map((f) => (f as File & { path?: string }).path ?? f.name)
-          .filter((p) => {
-            const lower = p.toLowerCase();
-            return lower.endsWith(".zip") || lower.endsWith(".zip.disabled");
-          });
-        if (paths.length > 0) {
-          installLocalMutation.mutate(paths);
-        }
+        importDroppedFiles(Array.from(event.dataTransfer.files)
+          .map((file) => (file as File & { path?: string }).path ?? file.name));
       }}
       className="relative flex-1 min-h-0 flex flex-col pt-3 view-enter"
     >
       {isDragging && (
         <div className="pointer-events-none absolute inset-0 z-30 rounded-xl border-2 border-dashed border-accent-text/60 bg-(--bg-panel)/95 flex flex-col items-center justify-center gap-2 text-accent-text">
           <Upload className="w-6 h-6" />
-          <span className="text-[13px] font-medium">{t("shadersDropHint")}</span>
+          <span className="text-[13px] font-medium">{t(actions.drop)}</span>
         </div>
       )}
 
-      {/* Toolbar */}
-      {shaders.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pb-2.5 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[12.5px] font-medium text-white/70">
-              {t("tabShaders")}
-            </span>
-            <span className="text-[11.5px] text-white/32 font-mono tabular-nums">
-              {enabledCount}/{shaders.length}
-            </span>
-          </div>
+      {detail ? (
+        <>
+          <PanelHeader
+            title={detail.displayName}
+            subtitle={t(actions.tab)}
+            onBack={() => setDetailFile(null)}
+            backTitle={t("back")}
+            actions={togglePack(detail)}
+          />
+          <ScrollArea className="flex-1 min-h-0 -mr-3" viewportClassName="pr-3 pt-3 pb-2" trackInset={4} fadeEdges>
+            <div className="rounded-2xl overflow-hidden border border-white/[0.08] bg-white/[0.03]">
+              <PackBanner pack={detail} className="min-h-28 flex items-end px-4 py-3">
+                <div className="relative">
+                  <PackThumbnail pack={detail} sizeClass="w-16 h-16" />
+                </div>
+              </PackBanner>
+              <div className="px-4 pb-4 flex flex-col gap-2.5">
+                <p className="text-[12px] text-white/55 font-mono break-all">{detail.fileName}</p>
+                {"description" in detail && detail.description && (
+                  <p className="text-[13px] leading-relaxed text-(color:--text-secondary) whitespace-pre-line">{detail.description}</p>
+                )}
+                <PackMetadata pack={detail} />
+              </div>
+            </div>
+          </ScrollArea>
+        </>
+      ) : (
+        <>
+          {packs.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pb-2.5 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[12.5px] font-medium text-white/70">{t(actions.tab)}</span>
+                <span className="text-[11.5px] text-white/32 font-mono tabular-nums">{enabledCount}/{packs.length}</span>
+              </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 justify-end ml-auto">
-            {(shaders.length >= 3 || search.length > 0) && (
-              <div className="relative w-[132px] @[460px]:w-[176px]">
-                <Search className="w-3 h-3 text-white/28 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t("shadersSearchPlaceholder")}
-                  className="w-full h-7 pl-7 pr-6 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[12px] text-(color:--text-primary) placeholder:text-white/28 focus:outline-none focus:border-(--border-strong) transition-colors"
-                />
-                {search && (
+              <div className="flex flex-wrap items-center gap-1.5 justify-end ml-auto">
+                {(packs.length >= 3 || search.length > 0) && (
+                  <div className="relative w-[132px] @[460px]:w-[176px]">
+                    <Search className="w-3 h-3 text-white/28 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={search}
+                      onChange={(event) => setSearch(event.target.value)}
+                      placeholder={t(actions.search)}
+                      className="w-full h-7 pl-7 pr-6 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[12px] text-(color:--text-primary) placeholder:text-white/28 focus:outline-none focus:border-(--border-strong) transition-colors"
+                    />
+                    {search && (
+                      <button
+                        type="button"
+                        onClick={() => setSearch("")}
+                        aria-label={t("clear")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-white/35 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void riftApi.openFolder(`${instance.path}/${actions.folder}`)}
+                  title={t("folder")}
+                  aria-label={t("folder")}
+                  className="w-7 h-7 rounded-lg bg-white/[0.045] hover:bg-white/[0.1] text-white/50 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                >
+                  <SolarFolderOpenIcon size={14} />
+                </button>
+                {isTauriRuntime() && (
                   <button
                     type="button"
-                    onClick={() => setSearch("")}
-                    aria-label={t("clear")}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-white/35 hover:text-white cursor-pointer"
+                    onClick={() => void handleImportZip()}
+                    disabled={busy}
+                    title={t("importLocal")}
+                    aria-label={t("importLocal")}
+                    className="w-7 h-7 rounded-lg bg-white/[0.045] hover:bg-white/[0.1] text-white/55 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45"
                   >
-                    <X className="w-3 h-3" />
+                    <SolarUploadIcon size={14} />
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => openContentCatalog(kind)}
+                  className="h-7 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-[12px] font-medium text-white/90 hover:text-white flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t("addShort")}</span>
+                </button>
               </div>
-            )}
+            </div>
+          )}
 
-            <button
-              type="button"
-              onClick={() =>
-                void riftApi.openFolder(`${instance.path}/shaderpacks`)
-              }
-              title={t("folder")}
-              aria-label={t("folder")}
-              className="w-7 h-7 rounded-lg bg-white/[0.045] hover:bg-white/[0.1] text-white/50 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            >
-              <SolarFolderOpenIcon size={14} />
-            </button>
-
-            {isTauriRuntime() && (
+          {needsShaderEngine && (
+            <div className="mb-2.5 pb-2 border-b border-white/[0.06] flex items-center justify-between gap-2.5 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <SolarShadersIcon active size={14} className="text-amber-300/80 shrink-0" />
+                <span className="text-[11.5px] text-white/55 truncate">{t("shadersNoEngineHint")}</span>
+              </div>
               <button
                 type="button"
-                onClick={() => void handleImportZip()}
-                disabled={installLocalMutation.isPending}
-                title={t("importLocal")}
-                aria-label={t("importLocal")}
-                className="w-7 h-7 rounded-lg bg-white/[0.045] hover:bg-white/[0.1] text-white/55 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45"
+                onClick={() => openContentCatalog("mod")}
+                className="text-[11.5px] font-medium text-accent-text/85 hover:text-accent-text transition-colors cursor-pointer shrink-0"
               >
-                <SolarUploadIcon size={14} />
+                {t("browseCatalog")}
               </button>
-            )}
+            </div>
+          )}
 
-            <button
-              type="button"
-              onClick={() => openContentCatalog("shader")}
-              className="h-7 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-[12px] font-medium text-white/90 hover:text-white flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{t("addShort")}</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Quiet inline Iris / Oculus reminder only once shader packs are installed */}
-      {shaders.length > 0 && !hasShaderEngine && instance.loader !== "vanilla" && (
-        <div className="mb-2.5 pb-2 border-b border-white/[0.06] flex items-center justify-between gap-2.5 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <SolarShadersIcon
-              active
-              size={14}
-              className="text-amber-300/80 shrink-0"
-            />
-            <span className="text-[11.5px] text-white/55 truncate">
-              {t("shadersNoEngineHint")}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => openContentCatalog("mod")}
-            className="text-[11.5px] font-medium text-accent-text/85 hover:text-accent-text transition-colors cursor-pointer shrink-0"
+          <ScrollArea
+            className="flex-1 min-h-0 -mr-3"
+            viewportClassName="pr-3 pb-2"
+            viewportRef={selection.viewportRef}
+            trackInset={4}
+            fadeEdges
           >
-            {t("browseCatalog")}
-          </button>
-        </div>
-      )}
+            {packs.length === 0 ? (
+              <ContentEmptyState
+                icon={<ListIcon active size={28} />}
+                title={t(actions.empty)}
+                primaryLabel={t("browseCatalog")}
+                onPrimaryAction={() => openContentCatalog(kind)}
+                onImportLocal={isTauriRuntime() ? () => void handleImportZip() : undefined}
+                importLocalLabel={t("importLocal")}
+                importLocalPending={busy}
+              />
+            ) : filtered.length === 0 ? (
+              <div className="min-h-[160px] flex flex-col items-center justify-center gap-2 text-[12px] text-white/40 py-6">
+                <span>{t("nothingFound")}</span>
+                <button type="button" onClick={() => setSearch("")} className={PACK_BUTTON}>
+                  {t("resetFilter")}
+                </button>
+              </div>
+            ) : (
+              <div
+                onMouseDown={selection.handleMouseDown}
+                onClickCapture={selection.handleClickCapture}
+                className={`grid grid-cols-1 gap-2.5 select-none ${shader ? "@[560px]:grid-cols-2" : "@[600px]:grid-cols-2"}`}
+              >
+                {filtered.map((pack) => {
+                  const isSelected = selection.files.has(pack.fileName);
+                  const isConfirming = confirmDeleteFile === pack.fileName;
+                  const thumbnail = (
+                    <button
+                      type="button"
+                      data-pack-details
+                      onClick={() => openDetails(pack)}
+                      aria-label={`${pack.displayName} — ${t("catalogTabOverview")}`}
+                      className="rounded-xl shrink-0 cursor-pointer hover:opacity-85 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40"
+                    >
+                      <PackThumbnail pack={pack} sizeClass={shader ? "w-11 h-11" : "w-[54px] h-[54px]"} />
+                    </button>
+                  );
+                  const checkbox = (
+                    <button
+                      type="button"
+                      onClick={(event) => selection.toggle(pack.fileName, event.shiftKey)}
+                      aria-label={`${t(isSelected ? "deselectMod" : "selectMod")} ${pack.displayName}`}
+                      aria-pressed={isSelected}
+                      className={`w-4 h-4 rounded-[5px] border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                        isSelected
+                          ? "bg-accent border-accent text-on-accent"
+                          : "border-white/30 bg-black/20 text-transparent hover:border-white/60"
+                      }`}
+                    >
+                      <Check className="w-2.5 h-2.5 stroke-[3]" />
+                    </button>
+                  );
 
-      {/* Shader gallery cards */}
-      <ScrollArea
-        className="flex-1 min-h-0 -mr-3"
-        viewportClassName="pr-3 pb-2"
-        trackInset={4}
-        fadeEdges
-      >
-        {shaders.length === 0 ? (
-          <ContentEmptyState
-            icon={<SolarShadersIcon active size={28} />}
-            title={t("shadersEmpty")}
-            primaryLabel={t("browseCatalog")}
-            onPrimaryAction={() => openContentCatalog("shader")}
-            onImportLocal={
-              isTauriRuntime() ? () => void handleImportZip() : undefined
-            }
-            importLocalLabel={t("importLocal")}
-            importLocalPending={installLocalMutation.isPending}
-          />
-        ) : filtered.length === 0 ? (
-          <div className="min-h-[160px] flex flex-col items-center justify-center gap-2 text-[12px] text-white/40 py-6">
-            <span>{t("nothingFound")}</span>
-            <button
-              type="button"
-              onClick={() => setSearch("")}
-              className="h-7 px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-[11.5px] text-white/75 hover:text-white transition-colors cursor-pointer"
-            >
-              {t("resetFilter")}
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 @[560px]:grid-cols-2 gap-2.5">
-            {filtered.map((shader) => {
-              const theme = pickShaderTheme(shader.displayName);
-              const isConfirming = confirmDeleteFile === shader.fileName;
-              const modrinthUrl = shader.projectId
-                ? `https://modrinth.com/shader/${shader.projectId}`
-                : null;
-
-              return (
-                <div
-                  key={shader.fileName}
-                  className={`group relative overflow-hidden rounded-2xl border flex flex-col transition-all duration-150 ${
-                    shader.enabled
-                      ? "bg-white/[0.03] border-white/[0.085] hover:border-white/[0.16]"
-                      : "bg-white/[0.018] border-white/[0.05] opacity-60 hover:opacity-85"
-                  }`}
-                >
-                  {/* Atmospheric prism header strip */}
-                  <div
-                    className="relative h-[68px] px-3.5 pt-3 flex items-start justify-between overflow-hidden"
-                    style={{ backgroundImage: theme.bg }}
-                  >
-                    {shader.iconUrl && (
-                      <img
-                        src={shader.iconUrl}
-                        alt=""
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-[0.26] blur-[18px] scale-125"
-                      />
-                    )}
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/5 via-transparent to-(--bg-panel)/95"
-                    />
-
-                    {/* Shader emblem */}
-                    <div className="relative flex items-center gap-2.5 min-w-0">
-                      <PackThumb
-                        iconUrl={shader.iconUrl}
-                        alt={shader.displayName}
-                        sizeClass="w-11 h-11"
-                        fallback={
-                          <Sparkles className={`w-4.5 h-4.5 ${theme.icon}`} />
-                        }
-                      />
-                      {shader.enabled && (
-                        <span
-                          className="w-2 h-2 rounded-full bg-accent-text shadow-[0_0_10px_var(--accent)] shrink-0"
-                          title={t("modsFilterEnabled")}
-                        />
-                      )}
-                    </div>
-
-                    <div className="relative shrink-0">
-                      <Switch
-                        checked={shader.enabled}
-                        tone="subtle"
-                        onChange={() => toggleMutation.mutate(shader.fileName)}
-                        ariaLabel={`Toggle ${shader.displayName}`}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Body */}
-                  <div className="px-3.5 pt-1.5 pb-3 flex flex-col gap-2.5 flex-1 justify-between">
-                    <div className="min-w-0">
-                      {modrinthUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => void riftApi.openUrl(modrinthUrl)}
-                          className="text-left text-[13.5px] font-semibold text-(color:--text-primary) hover:text-white hover:underline decoration-white/30 underline-offset-2 truncate max-w-full block cursor-pointer"
-                        >
-                          {shader.displayName}
-                        </button>
-                      ) : (
-                        <h3 className="text-[13.5px] font-semibold text-(color:--text-primary) truncate">
-                          {shader.displayName}
-                        </h3>
-                      )}
-                      <div className="text-[11px] font-mono text-white/34 truncate mt-0.5">
-                        {shader.fileName}
-                      </div>
-                    </div>
-
-                    <div className="pt-2 border-t border-white/[0.055] flex items-center justify-between gap-2">
-                      <div className="flex items-center flex-wrap gap-1.5 min-w-0">
-                        {shader.source === "modrinth" && (
-                          <span
-                            title="Modrinth"
-                            className="h-5 px-1.5 rounded-md bg-[#1bd96a]/10 border border-[#1bd96a]/20 text-[#1bd96a] inline-flex items-center"
-                          >
-                            <ModrinthMark className="w-2.5 h-2.5" />
-                          </span>
+                  return (
+                    <article
+                      key={pack.fileName}
+                      data-pack-card={pack.fileName}
+                      className={`group relative overflow-hidden rounded-2xl border flex flex-col transition-colors cursor-pointer ${
+                        isSelected
+                          ? "bg-accent/8 border-accent-text/50"
+                          : pack.enabled
+                            ? "bg-white/[0.032] border-white/[0.085] hover:border-white/[0.16]"
+                            : "bg-white/[0.018] border-white/[0.05] opacity-60 hover:opacity-85"
+                      }`}
+                    >
+                      <PackBanner
+                        pack={pack}
+                        className={shader ? "h-[68px] px-3.5 pt-3" : "h-[38px] px-3.5 pt-2.5"}
+                      >
+                        {shader && (
+                          <div className="relative flex items-center gap-2.5">
+                            {thumbnail}
+                            {pack.enabled && (
+                              <span
+                                title={t("modsFilterEnabled")}
+                                className="w-2 h-2 rounded-full bg-accent-text shadow-[0_0_10px_var(--accent)]"
+                              />
+                            )}
+                          </div>
                         )}
-                        {shader.hasConfig && (
-                          <span className="h-5 px-1.5 rounded-md bg-accent/14 border border-accent-text/22 text-accent-text text-[10.5px] font-medium inline-flex items-center gap-1">
-                            <SlidersHorizontal className="w-2.5 h-2.5" />
-                            <span>{t("shadersConfiguredBadge")}</span>
-                          </span>
-                        )}
-                        <span className="text-[10.5px] font-mono tabular-nums text-white/38">
-                          {formatFileSize(shader.sizeBytes)}
-                        </span>
-                      </div>
+                        <div className="absolute top-3 right-3.5 flex items-center gap-2">
+                          {shader && togglePack(pack)}
+                          {checkbox}
+                        </div>
+                      </PackBanner>
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        {isConfirming ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteFile(null)}
-                              className="h-6 px-2 rounded-md bg-white/[0.07] hover:bg-white/[0.12] text-[11px] text-white/80 cursor-pointer"
-                            >
-                              {t("cancel")}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={deleteMutation.isPending}
-                              onClick={() =>
-                                deleteMutation.mutate(shader.fileName)
-                              }
-                              className="h-6 px-2 rounded-md bg-danger hover:bg-danger-hover text-[11px] font-medium text-white cursor-pointer disabled:opacity-50"
-                            >
-                              {t("delete")}
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            {modrinthUrl && (
+                      <div className="px-3.5 pt-1.5 pb-3 flex flex-col gap-2.5 flex-1 justify-between">
+                        <div className="flex items-start gap-3 min-w-0">
+                          {!shader && thumbnail}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-2">
                               <button
                                 type="button"
-                                onClick={() =>
-                                  void riftApi.openUrl(modrinthUrl)
-                                }
-                                title={t("catalogOpenModrinth")}
-                                className="w-6 h-6 rounded-md text-white/30 hover:text-white/80 hover:bg-white/[0.07] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center transition-all cursor-pointer"
+                                data-pack-details
+                                onClick={() => openDetails(pack)}
+                                title={pack.displayName}
+                                className="text-left text-[13.5px] font-semibold text-(color:--text-primary) hover:text-white hover:underline decoration-white/30 underline-offset-2 truncate min-w-0 cursor-pointer focus-visible:outline-none focus-visible:underline"
                               >
-                                <ExternalLink className="w-3 h-3" />
+                                {pack.displayName}
                               </button>
+                              {!shader && togglePack(pack)}
+                            </div>
+                            {"description" in pack && pack.description ? (
+                              <p className="text-[11.5px] leading-[1.45] text-white/52 line-clamp-2 mt-1">{pack.description}</p>
+                            ) : (
+                              <p className="text-[11px] font-mono text-white/34 truncate mt-0.5">{pack.fileName}</p>
                             )}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setConfirmDeleteFile(shader.fileName)
-                              }
-                              title={t("shadersDeleteTitle")}
-                              aria-label={t("shadersDeleteTitle")}
-                              className="w-6 h-6 rounded-md text-white/30 hover:text-red-400 hover:bg-red-500/12 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center transition-all cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </>
-                        )}
+                          </div>
+                        </div>
+
+                        <div className="pt-2 border-t border-white/[0.055] flex items-center justify-between gap-2">
+                          <PackMetadata pack={pack} />
+                          <div className="flex items-center gap-1 shrink-0">
+                            {isConfirming ? (
+                              <>
+                                <button type="button" className={PACK_BUTTON} onClick={() => setConfirmDeleteFile(null)}>{t("cancel")}</button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  className={PACK_DELETE_BUTTON}
+                                  onClick={() => run({ type: "delete", packs: [pack] })}
+                                >
+                                  {t("delete")}
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                {pack.projectId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void riftApi.openUrl(`https://modrinth.com/${kind}/${pack.projectId}`)}
+                                    title={t("catalogOpenModrinth")}
+                                    aria-label={t("catalogOpenModrinth")}
+                                    className="w-6 h-6 rounded-md text-white/30 hover:text-white/80 hover:bg-white/[0.07] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center transition-all cursor-pointer"
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmDeleteSelection(false);
+                                    setConfirmDeleteFile(pack.fileName);
+                                  }}
+                                  disabled={busy}
+                                  title={t(actions.delete)}
+                                  aria-label={t(actions.delete)}
+                                  className="w-6 h-6 rounded-md text-white/30 hover:text-red-400 hover:bg-red-500/12 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center transition-all cursor-pointer disabled:opacity-40"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </ScrollArea>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </ScrollArea>
+
+          {selected.length > 0 && (
+            <div className="mt-2 pt-2 border-t border-white/[0.065] flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={filtered.length === 0}
+                  aria-label={t("selectAllMods")}
+                  aria-pressed={allVisibleSelected}
+                  onClick={selection.toggleAllVisible}
+                  className={`w-4 h-4 rounded-[5px] border flex items-center justify-center cursor-pointer disabled:opacity-40 ${
+                    allVisibleSelected ? "bg-accent border-accent text-on-accent" : "border-white/30 text-white/80"
+                  }`}
+                >
+                  {allVisibleSelected ? <Check className="w-2.5 h-2.5 stroke-[3]" /> : <Minus className="w-2.5 h-2.5 stroke-[3]" />}
+                </button>
+                <span className="text-[12px] font-medium text-white/80 tabular-nums">{selected.length} {t("selectedModsLabel")}</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {confirmDeleteSelection ? (
+                  <>
+                    <button type="button" className={PACK_BUTTON} onClick={() => setConfirmDeleteSelection(false)}>
+                      {t("cancel")}
+                    </button>
+                    <button
+                      type="button"
+                      className={PACK_DELETE_BUTTON}
+                      disabled={busy}
+                      onClick={() => run({ type: "delete", packs: selected })}
+                    >
+                      {t("delete")} ({selected.length})
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {selectedDisabled.length > 0 && (
+                      <button type="button" className={PACK_BUTTON} disabled={busy} onClick={() => run({ type: "toggle", packs: selectedDisabled })}>
+                        {t("enableMod")}
+                      </button>
+                    )}
+                    {selectedEnabled.length > 0 && (
+                      <button type="button" className={PACK_BUTTON} disabled={busy} onClick={() => run({ type: "toggle", packs: selectedEnabled })}>
+                        {t("disableMod")}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setConfirmDeleteFile(null);
+                        setConfirmDeleteSelection(true);
+                      }}
+                      className={`${PACK_BUTTON} text-red-300 bg-red-500/14 hover:bg-red-500/24`}
+                    >
+                      {t("delete")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearSelection}
+                      title={t("clearSelection")}
+                      aria-label={t("clearSelection")}
+                      className="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-white/45 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

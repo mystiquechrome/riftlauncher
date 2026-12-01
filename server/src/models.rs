@@ -69,6 +69,10 @@ pub struct WallComment {
     pub likes: i64,
     #[serde(default)]
     pub liked_by_me: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -117,6 +121,8 @@ pub struct PlayerProfile {
     pub last_seen_at: DateTime<Utc>,
     pub playtime_hours: f64,
     pub friends_count: i64,
+    #[serde(default)]
+    pub mutual_friend_ids: Vec<String>,
     pub joined_at: DateTime<Utc>,
     pub is_favorite: bool,
     pub is_muted: bool,
@@ -288,6 +294,39 @@ pub enum WsServerEvent {
     },
     #[serde(rename = "pack:shared")]
     PackShared(SharedModpack),
+    #[serde(rename = "post:created")]
+    PostCreated(WallPost),
+    #[serde(rename = "post:deleted")]
+    PostDeleted {
+        #[serde(rename = "postId")]
+        post_id: String,
+    },
+    #[serde(rename = "post:liked")]
+    PostLiked {
+        #[serde(rename = "postId")]
+        post_id: String,
+        likes: i64,
+        #[serde(rename = "actorId")]
+        actor_id: String,
+        liked: bool,
+    },
+    #[serde(rename = "comment:created")]
+    CommentCreated {
+        #[serde(rename = "postId")]
+        post_id: String,
+        comment: WallComment,
+    },
+    #[serde(rename = "comment:liked")]
+    CommentLiked {
+        #[serde(rename = "postId")]
+        post_id: String,
+        #[serde(rename = "commentId")]
+        comment_id: String,
+        likes: i64,
+        #[serde(rename = "actorId")]
+        actor_id: String,
+        liked: bool,
+    },
     #[serde(rename = "pong")]
     Pong {},
 }

@@ -112,6 +112,17 @@ impl RealtimeHub {
         }
     }
 
+    pub fn broadcast_all(&self, event: &WsServerEvent) {
+        let Ok(payload) = serde_json::to_string(event) else {
+            return;
+        };
+        for entry in self.sessions.iter() {
+            for s in entry.value().iter() {
+                let _ = s.tx.send(payload.clone());
+            }
+        }
+    }
+
     /// Broadcasts an accessory change to all Companion mod / launcher sessions subscribed to `target_uuid`
     /// as well as the player's own sessions.
     pub fn broadcast_accessory_update(

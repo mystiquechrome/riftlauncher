@@ -139,6 +139,34 @@ export type WsServerEvent =
       };
     }
   | { type: "pack:shared"; payload: SharedModpack }
+  | { type: "post:created"; payload: WallPost }
+  | { type: "post:deleted"; payload: { postId: string } }
+  | {
+      type: "post:liked";
+      payload: {
+        postId: string;
+        likes: number;
+        actorId: string;
+        liked: boolean;
+      };
+    }
+  | {
+      type: "comment:created";
+      payload: {
+        postId: string;
+        comment: WallComment;
+      };
+    }
+  | {
+      type: "comment:liked";
+      payload: {
+        postId: string;
+        commentId: string;
+        likes: number;
+        actorId: string;
+        liked: boolean;
+      };
+    }
   | { type: "pong"; payload: Record<string, never> };
 
 async function apiRequest<T>(
@@ -425,10 +453,22 @@ export const riftBackendApi = {
       token
     ),
 
-  addPostComment: (token: string, postId: string, text: string) =>
+  addPostComment: (
+    token: string,
+    postId: string,
+    text: string,
+    reply?: { parentId?: string | null; replyToId?: string | null }
+  ) =>
     apiRequest<WallComment>(
       `/api/v1/posts/${encodeURIComponent(postId)}/comments`,
-      { method: "POST", body: JSON.stringify({ text }) },
+      {
+        method: "POST",
+        body: JSON.stringify({
+          text,
+          parentId: reply?.parentId ?? null,
+          replyToId: reply?.replyToId ?? null,
+        }),
+      },
       token
     ),
 

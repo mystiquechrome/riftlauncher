@@ -20,14 +20,16 @@ export function formatShortRelativeTime(iso: string, lang: Language): string {
   });
 }
 
+const clockOptions = { hour: "2-digit", minute: "2-digit", hour12: false } as const;
+const clockFormat = {
+  ru: new Intl.DateTimeFormat("ru-RU", clockOptions),
+  en: new Intl.DateTimeFormat("en-US", clockOptions),
+};
+
 export function formatClockTime(iso: string, lang: Language): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleTimeString(lang === "ru" ? "ru-RU" : "en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  return clockFormat[lang].format(d);
 }
 
 export function formatDayDivider(iso: string, lang: Language): string {

@@ -75,6 +75,10 @@ export interface WallComment {
   createdAt: string;
   likes: number;
   likedByMe: boolean;
+  /** Root comment ID when this comment is a reply in a TikTok-style 2-level thread. */
+  parentId?: string | null;
+  /** Specific comment ID being replied to (may be a subcomment inside the same thread). */
+  replyToId?: string | null;
 }
 
 export interface WallPostImage {
@@ -115,6 +119,8 @@ export interface PlayerProfile {
   lastSeenAt: string;
   playtimeHours: number;
   friendsCount: number;
+  /** IDs of friends shared between the current user and this player. */
+  mutualFriendIds?: string[];
   joinedAt: string;
   isFavorite: boolean;
   isMuted: boolean;
@@ -123,6 +129,10 @@ export interface PlayerProfile {
 
 export interface DirectMessage {
   id: string;
+  /** Stable row key for a locally sent message, including after server confirmation. */
+  clientKey?: string;
+  /** Authoritative ordering time when the bubble keeps its local send time. */
+  serverCreatedAt?: string;
   peerId: string;
   senderId: string; // "me" or peerId
   text: string;

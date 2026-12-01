@@ -130,7 +130,7 @@ export function createInitialInstanceDraft(): CreateInstanceDraft {
   };
 }
 
-export interface ModCatalogTarget {
+export interface CatalogTarget {
   instanceId: string;
   projectId: string | null;
   modId: string | null;
@@ -232,7 +232,7 @@ interface LauncherUiState {
   previousModeBeforeProfile: RightPanelMode;
   previousModeBeforeGameSettings: RightPanelMode;
   previousImportIdBeforeProfile: string | null;
-  modCatalogTarget: ModCatalogTarget | null;
+  catalogTarget: CatalogTarget | null;
   modInstalls: Partial<Record<string, Partial<Record<string, ActiveModInstall>>>>;
   createInstanceDraft: CreateInstanceDraft;
   modpackImports: Record<string, ActiveModpackImport>;
@@ -267,8 +267,8 @@ interface LauncherUiState {
   openInstanceSettings: (instanceId: string, tab?: InstanceSettingsTab) => void;
   openGameSettings: () => void;
   closeGameSettings: () => void;
-  openModInCatalog: (target: ModCatalogTarget) => void;
-  clearModCatalogTarget: () => void;
+  openProjectInCatalog: (kind: CatalogContentKind, target: CatalogTarget) => void;
+  clearCatalogTarget: () => void;
   setModInstall: (
     instanceId: string,
     projectId: string,
@@ -316,7 +316,7 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
   previousModeBeforeProfile: "overview",
   previousModeBeforeGameSettings: "overview",
   previousImportIdBeforeProfile: null,
-  modCatalogTarget: null,
+  catalogTarget: null,
   modInstalls: {},
   createInstanceDraft: createInitialInstanceDraft(),
   modpackImports: {},
@@ -386,7 +386,7 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
       selectedInstanceId: id,
       selectedImportId: null,
       panelMode: "overview",
-      modCatalogTarget: null,
+      catalogTarget: null,
     });
   },
 
@@ -404,7 +404,7 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
         return {
           selectedInstanceId,
           panelMode: "overview",
-          modCatalogTarget: null,
+          catalogTarget: null,
         };
       }
       return { selectedInstanceId };
@@ -415,7 +415,7 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
     set({
       selectedImportId: importId,
       panelMode: "modpack_import",
-      modCatalogTarget: null,
+      catalogTarget: null,
     });
   },
 
@@ -431,7 +431,7 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
   openContentCatalog: (catalogKind) =>
     set({
       catalogKind,
-      modCatalogTarget: null,
+      catalogTarget: null,
       panelMode: "add_mods",
     }),
 
@@ -453,7 +453,7 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
                 : null,
           }
         : {}),
-      ...(panelMode !== "add_mods" ? { modCatalogTarget: null } : {}),
+      ...(panelMode !== "add_mods" ? { catalogTarget: null } : {}),
       ...(panelMode !== "modpack_import" ? { selectedImportId: null } : {}),
     });
   },
@@ -466,7 +466,7 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
       selectedImportId: null,
       panelMode: "instance_settings",
       instanceSettingsTab: tab,
-      modCatalogTarget: null,
+      catalogTarget: null,
     });
   },
 
@@ -476,7 +476,7 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
     set({
       previousModeBeforeGameSettings: state.panelMode,
       panelMode: "game_settings",
-      modCatalogTarget: null,
+      catalogTarget: null,
       selectedImportId: null,
     });
   },
@@ -506,7 +506,7 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
         ? {
             selectedImportId: job.importId,
             panelMode: "modpack_import" as RightPanelMode,
-            modCatalogTarget: null,
+            catalogTarget: null,
           }
         : {}),
     })),
@@ -582,17 +582,17 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
       };
     }),
 
-  openModInCatalog: (target) => {
+  openProjectInCatalog: (catalogKind, target) => {
     set({
-      catalogKind: "mod",
-      modCatalogTarget: target,
+      catalogKind,
+      catalogTarget: target,
       panelMode: "add_mods",
     });
   },
 
-  clearModCatalogTarget: () => {
-    if (get().modCatalogTarget === null) return;
-    set({ modCatalogTarget: null });
+  clearCatalogTarget: () => {
+    if (get().catalogTarget === null) return;
+    set({ catalogTarget: null });
   },
 
   setModInstall: (instanceId, projectId, install) =>

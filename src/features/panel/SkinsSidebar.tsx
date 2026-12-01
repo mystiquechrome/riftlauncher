@@ -89,6 +89,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
     queryKey: ["skins-profile", accountId],
     queryFn: () => riftApi.syncAccountSkins(accountId!),
     enabled: Boolean(accountId),
+    networkMode: "always",
     staleTime: 1000 * 60 * 5,
   });
 
@@ -96,7 +97,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
 
   // Keep selectedSkinId valid for the current account
   useEffect(() => {
-    if (!accountId) return;
+    if (!accountId || !profileState) return;
     if (skins.length === 0) {
       if (selectedSkinId !== null) selectSkin(null);
       return;
@@ -105,7 +106,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
       const active = skins.find((s) => s.isActive) ?? skins[0];
       selectSkin(active.id);
     }
-  }, [accountId, skins, selectedSkinId, selectSkin]);
+  }, [accountId, profileState, skins, selectedSkinId, selectSkin]);
 
   const hasFavorites = skins.some((s) => s.isFavorite);
   useEffect(() => {

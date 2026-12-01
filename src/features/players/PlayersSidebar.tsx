@@ -136,10 +136,7 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
   const lastMessageByPeer = useMemo(() => {
     const map: Record<string, (typeof messages)[number]> = {};
     for (const m of messages) {
-      const prev = map[m.peerId];
-      if (!prev || m.createdAt > prev.createdAt) {
-        map[m.peerId] = m;
-      }
+      map[m.peerId] = m;
     }
     return map;
   }, [messages]);
@@ -179,10 +176,11 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
       const favDiff = Number(b.isFavorite) - Number(a.isFavorite);
       if (favDiff !== 0) return favDiff;
 
-      const ta = lastMessageByPeer[a.id]?.createdAt ?? "";
-      const tb = lastMessageByPeer[b.id]?.createdAt ?? "";
-      if (ta && tb && ta !== tb) return tb.localeCompare(ta);
-      if (ta !== tb) return ta ? -1 : 1;
+      const lastA = lastMessageByPeer[a.id];
+      const lastB = lastMessageByPeer[b.id];
+      const activity = (lastB ? Date.parse(lastB.createdAt) : 0) -
+        (lastA ? Date.parse(lastA.createdAt) : 0);
+      if (activity !== 0) return activity;
 
       const presDiff = PRESENCE_RANK[a.presence] - PRESENCE_RANK[b.presence];
       if (presDiff !== 0) return presDiff;

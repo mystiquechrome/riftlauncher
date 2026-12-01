@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SkinVariant } from "@/shared/types";
 
 export type SkinViewerPose = "idle" | "walk" | "spin";
@@ -533,6 +533,7 @@ export function SkinViewer3D({
   className = "",
 }: SkinViewer3DProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [visible, setVisible] = useState(false);
 
   // Reactive refs so WebGL render loop never has to tear down on prop toggles
   const stateRef = useRef({
@@ -561,6 +562,7 @@ export function SkinViewer3D({
     rig: RigMeshes;
     rigVariant: SkinVariant;
     rigLegacy: boolean;
+    hasSkin: boolean;
   } | null>(null);
 
   // Smooth camera reset when requested
@@ -595,7 +597,6 @@ export function SkinViewer3D({
 
     const skinTex = gl.createTexture()!;
     const capeTex = gl.createTexture()!;
-    uploadTexture(gl, skinTex, createDefaultSkinCanvas(stateRef.current.variant));
 
     const rig = buildRig(gl, stateRef.current.variant, false);
     glCtxRef.current = {
@@ -605,6 +606,7 @@ export function SkinViewer3D({
       rig,
       rigVariant: stateRef.current.variant,
       rigLegacy: false,
+      hasSkin: false,
     };
 
     const drawMesh = (
@@ -653,7 +655,7 @@ export function SkinViewer3D({
     const render = (now: number) => {
       raf = requestAnimationFrame(render);
       const ctx = glCtxRef.current;
-      if (!ctx) return;
+      if (!ctx?.hasSkin) return;
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const width = Math.max(1, Math.floor(canvas.clientWidth * dpr));
@@ -806,9 +808,15 @@ export function SkinViewer3D({
     const ctx = glCtxRef.current;
     if (!ctx) return;
 
+    const showTexture = (source: HTMLImageElement | HTMLCanvasElement) => {
+      uploadTexture(ctx.gl, ctx.skinTex, source);
+      stateRef.current.isLegacy = source.height <= 32;
+      ctx.hasSkin = true;
+      setVisible(true);
+    };
+
     if (!skinSource) {
-      stateRef.current.isLegacy = false;
-      uploadTexture(ctx.gl, ctx.skinTex, createDefaultSkinCanvas(variant));
+      showTexture(createDefaultSkinCanvas(variant));
       return;
     }
 
@@ -816,14 +824,10 @@ export function SkinViewer3D({
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
-      if (cancelled || !glCtxRef.current) return;
-      stateRef.current.isLegacy = img.height <= 32;
-      uploadTexture(glCtxRef.current.gl, glCtxRef.current.skinTex, img);
+      if (!cancelled) showTexture(img);
     };
     img.onerror = () => {
-      if (cancelled || !glCtxRef.current) return;
-      stateRef.current.isLegacy = false;
-      uploadTexture(glCtxRef.current.gl, glCtxRef.current.skinTex, createDefaultSkinCanvas(variant));
+      if (!cancelled) showTexture(createDefaultSkinCanvas(variant));
     };
     img.src = skinSource;
 
@@ -894,7 +898,7 @@ export function SkinViewer3D({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      className={`w-full h-full touch-none cursor-grab active:cursor-grabbing ${className}`}
+      className={`w-full h-full touch-none cursor-grab active:cursor-grabbing motion-safe:transition-opacity duration-150 ${visible ? "opacity-100" : "opacity-0"} ${className}`}
     />
   );
 }

@@ -252,20 +252,24 @@ pub async fn bootstrap(
     .fetch_all(&state.db)
     .await?;
 
-    // Friend counts for all loaded users
-    let count_rows = sqlx::query_as::<_, (String, i64)>(
-        r#"
-        SELECT uid, COUNT(*) FROM (
-            SELECT requester_id AS uid FROM friendships WHERE status = 'accepted'
-            UNION ALL
-            SELECT addressee_id AS uid FROM friendships WHERE status = 'accepted'
-        ) t
-        GROUP BY uid
-        "#,
+    // Friend counts & mutual friends for all loaded users
+    let accepted_edges = sqlx::query_as::<_, (String, String)>(
+        "SELECT requester_id, addressee_id FROM friendships WHERE status = 'accepted'",
     )
     .fetch_all(&state.db)
     .await?;
-    let friend_counts: HashMap<String, i64> = count_rows.into_iter().collect();
+    let mut friend_counts: HashMap<String, i64> = HashMap::new();
+    let mut mutual_friends_by_user: HashMap<String, Vec<String>> = HashMap::new();
+    for (a, b) in accepted_edges {
+        *friend_counts.entry(a.clone()).or_insert(0) += 1;
+        *friend_counts.entry(b.clone()).or_insert(0) += 1;
+        if a != auth.id && friend_ids.contains(&b) {
+            mutual_friends_by_user.entry(a.clone()).or_default().push(b.clone());
+        }
+        if b != auth.id && friend_ids.contains(&a) {
+            mutual_friends_by_user.entry(b).or_default().push(a);
+        }
+    }
 
     let players: Vec<PlayerProfile> = other_rows
         .into_iter()
@@ -283,6 +287,7 @@ pub async fn bootstrap(
             let playing_pack_id = live.as_ref().and_then(|p| p.playing_pack_id.clone());
             let playing_label = live.as_ref().and_then(|p| p.playing_label.clone());
             let last_seen_at = live.as_ref().map(|p| p.updated_at).unwrap_or(u.last_seen_at);
+            let mutual_friend_ids = mutual_friends_by_user.remove(&u.id).unwrap_or_default();
 
             PlayerProfile {
                 id: u.id.clone(),
@@ -300,6 +305,7 @@ pub async fn bootstrap(
                 last_seen_at,
                 playtime_hours: u.playtime_hours,
                 friends_count: friend_counts.get(&u.id).copied().unwrap_or(0),
+                mutual_friend_ids,
                 joined_at: u.created_at,
                 is_favorite,
                 is_muted,
@@ -463,11 +469,26 @@ pub async fn bootstrap(
     let comment_rows = if post_ids.is_empty() {
         vec![]
     } else {
-        sqlx::query_as::<_, (String, String, String, String, DateTime<Utc>, i64, bool)>(
+        sqlx::query_as::<
+            _,
+            (
+                String,
+                String,
+                String,
+                String,
+                DateTime<Utc>,
+                i64,
+                bool,
+                Option<String>,
+                Option<String>,
+            ),
+        >(
             r#"
             SELECT wc.id, wc.post_id, wc.author_id, wc.text, wc.created_at,
                    (SELECT COUNT(*) FROM wall_comment_likes cl WHERE cl.comment_id = wc.id) AS likes,
-                   EXISTS(SELECT 1 FROM wall_comment_likes cl WHERE cl.comment_id = wc.id AND cl.user_id = $2) AS liked_by_me
+                   EXISTS(SELECT 1 FROM wall_comment_likes cl WHERE cl.comment_id = wc.id AND cl.user_id = $2) AS liked_by_me,
+                   wc.parent_id,
+                   wc.reply_to_id
             FROM wall_comments wc
             WHERE wc.post_id = ANY($1)
             ORDER BY wc.created_at ASC
@@ -488,6 +509,8 @@ pub async fn bootstrap(
             created_at: c.4,
             likes: c.5,
             liked_by_me: c.6,
+            parent_id: c.7,
+            reply_to_id: c.8,
         });
     }
 
@@ -780,6 +803,7 @@ pub async fn search_players(
                 last_seen_at: live.as_ref().map(|p| p.updated_at).unwrap_or(u.last_seen_at),
                 playtime_hours: u.playtime_hours,
                 friends_count: 0,
+                mutual_friend_ids: vec![],
                 joined_at: u.created_at,
                 is_favorite: false,
                 is_muted: false,
@@ -1429,7 +1453,7 @@ pub async fn publish_pack_revision(
         .fetch_one(&state.db)
         .await?;
 
-        created_post = Some(WallPost {
+        let post = WallPost {
             id: post_id,
             author_id: auth.id.clone(),
             wall_owner_id: auth.id,
@@ -1441,7 +1465,9 @@ pub async fn publish_pack_revision(
             likes: 0,
             liked_by_me: false,
             comments: vec![],
-        });
+        };
+        state.hub.broadcast_all(&WsServerEvent::PostCreated(post.clone()));
+        created_post = Some(post);
     }
 
     Ok(Json(json!({
@@ -1568,7 +1594,7 @@ pub async fn create_wall_post(
     .fetch_one(&state.db)
     .await?;
 
-    Ok(Json(WallPost {
+    let post = WallPost {
         id,
         author_id: auth.id,
         wall_owner_id,
@@ -1580,7 +1606,11 @@ pub async fn create_wall_post(
         likes: 0,
         liked_by_me: false,
         comments: vec![],
-    }))
+    };
+
+    state.hub.broadcast_all(&WsServerEvent::PostCreated(post.clone()));
+
+    Ok(Json(post))
 }
 
 pub async fn delete_wall_post(
@@ -1588,13 +1618,18 @@ pub async fn delete_wall_post(
     auth: AuthUser,
     Path(post_id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    sqlx::query(
+    let res = sqlx::query(
         "DELETE FROM wall_posts WHERE id = $1 AND (author_id = $2 OR wall_owner_id = $2)",
     )
     .bind(&post_id)
     .bind(&auth.id)
     .execute(&state.db)
     .await?;
+
+    if res.rows_affected() > 0 {
+        state.hub.broadcast_all(&WsServerEvent::PostDeleted { post_id });
+    }
+
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -1625,12 +1660,24 @@ pub async fn toggle_post_like(
         .fetch_one(&state.db)
         .await?;
 
+    state.hub.broadcast_all(&WsServerEvent::PostLiked {
+        post_id,
+        likes,
+        actor_id: auth.id,
+        liked,
+    });
+
     Ok(Json(json!({ "likedByMe": liked, "likes": likes })))
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AddCommentRequest {
     pub text: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub reply_to_id: Option<String>,
 }
 
 pub async fn add_post_comment(
@@ -1644,25 +1691,58 @@ pub async fn add_post_comment(
         return Err(ApiError::BadRequest("Comment cannot be empty".into()));
     }
 
+    // Resolve 2-level TikTok-style thread root: if replying to a subcomment,
+    // attach under its root parent_id while preserving reply_to_id.
+    let target_id = req.reply_to_id.as_deref().or(req.parent_id.as_deref());
+    let (resolved_parent_id, resolved_reply_to_id) = if let Some(tid) = target_id {
+        let target_row = sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT id, parent_id FROM wall_comments WHERE id = $1 AND post_id = $2",
+        )
+        .bind(tid)
+        .bind(&post_id)
+        .fetch_optional(&state.db)
+        .await?;
+
+        if let Some((found_id, existing_parent)) = target_row {
+            let root_id = existing_parent.unwrap_or_else(|| found_id.clone());
+            (Some(root_id), Some(found_id))
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
+    };
+
     let id = format!("cmt_{}", uuid::Uuid::new_v4().simple());
     let created_at = sqlx::query_scalar::<_, DateTime<Utc>>(
-        "INSERT INTO wall_comments (id, post_id, author_id, text) VALUES ($1, $2, $3, $4) RETURNING created_at",
+        "INSERT INTO wall_comments (id, post_id, author_id, text, parent_id, reply_to_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING created_at",
     )
     .bind(&id)
     .bind(&post_id)
     .bind(&auth.id)
     .bind(&trimmed)
+    .bind(&resolved_parent_id)
+    .bind(&resolved_reply_to_id)
     .fetch_one(&state.db)
     .await?;
 
-    Ok(Json(WallComment {
+    let comment = WallComment {
         id,
         author_id: auth.id,
         text: trimmed,
         created_at,
         likes: 0,
         liked_by_me: false,
-    }))
+        parent_id: resolved_parent_id,
+        reply_to_id: resolved_reply_to_id,
+    };
+
+    state.hub.broadcast_all(&WsServerEvent::CommentCreated {
+        post_id,
+        comment: comment.clone(),
+    });
+
+    Ok(Json(comment))
 }
 
 pub async fn toggle_comment_like(
@@ -1695,6 +1775,21 @@ pub async fn toggle_comment_like(
             .bind(&comment_id)
             .fetch_one(&state.db)
             .await?;
+
+    if let Ok(Some(post_id)) =
+        sqlx::query_scalar::<_, String>("SELECT post_id FROM wall_comments WHERE id = $1")
+            .bind(&comment_id)
+            .fetch_optional(&state.db)
+            .await
+    {
+        state.hub.broadcast_all(&WsServerEvent::CommentLiked {
+            post_id,
+            comment_id,
+            likes,
+            actor_id: auth.id,
+            liked,
+        });
+    }
 
     Ok(Json(json!({ "likedByMe": liked, "likes": likes })))
 }
