@@ -196,7 +196,7 @@
         </a>
 
         <div class="meta">
-          <span id="version-label">v0.1.0</span>
+          <span id="version-label">v0.1.2</span>
           <span class="dot" aria-hidden="true"></span>
           <span id="os-label">macOS · Windows · Linux</span>
         </div>
@@ -206,6 +206,8 @@
     </main>
 
     <script>
+      const GITHUB_REPO = "mystiquechrome/riftlauncher";
+      const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
       const API_BASE = "https://rift-api-production.up.railway.app";
       const isRu = (navigator.language || "ru").toLowerCase().startsWith("ru");
 
@@ -225,26 +227,51 @@
         return "macos";
       }
 
-      const OS_LABELS = {
-        macos: "macOS",
-        windows: "Windows",
-        linux: "Linux",
-      };
+      function normalizeVersion(v) {
+        return String(v || "").trim().replace(/^v/i, "");
+      }
 
-      const detected = detectOsKey();
+      function compareVersions(a, b) {
+        const pa = normalizeVersion(a).split(".").map((n) => parseInt(n, 10) || 0);
+        const pb = normalizeVersion(b).split(".").map((n) => parseInt(n, 10) || 0);
+        const len = Math.max(pa.length, pb.length);
+        for (let i = 0; i < len; i += 1) {
+          const diff = (pa[i] || 0) - (pb[i] || 0);
+          if (diff !== 0) return diff;
+        }
+        return 0;
+      }
 
-      fetch(`${API_BASE}/api/v1/releases/latest`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (!data) return;
-          if (data.version) {
-            versionEl.textContent = `v${data.version.replace(/^v/, "")}`;
-          }
+      function parseGitHubRelease(rel) {
+        if (!rel || !rel.tag_name) return null;
+        const assets = Array.isArray(rel.assets) ? rel.assets : [];
+        const pick = (predicate) =>
+          assets.find((a) => a && a.name && a.browser_download_url && predicate(a.name.toLowerCase()))
+            ?.browser_download_url || null;
 
-          const downloads = data.downloads || {};
-          const platforms = data.platforms || {};
+        return {
+          version: normalizeVersion(rel.tag_name),
+          urls: {
+            macos:
+              pick((n) => n.endsWith(".dmg") && n.includes("aarch64")) ||
+              pick((n) => n.endsWith(".dmg")),
+            windows:
+              pick((n) => n.endsWith("-setup.exe")) ||
+              pick((n) => n.endsWith(".exe") && !n.endsWith(".exe.gz")),
+            linux:
+              pick((n) => n.endsWith(".appimage")) ||
+              pick((n) => n.endsWith(".deb")),
+          },
+        };
+      }
 
-          const urls = {
+      function parseApiRelease(data) {
+        if (!data || !data.version) return null;
+        const downloads = data.downloads || {};
+        const platforms = data.platforms || {};
+        return {
+          version: normalizeVersion(data.version),
+          urls: {
             macos:
               downloads.macos ||
               downloads["darwin-aarch64"] ||
@@ -261,8 +288,57 @@
               downloads["linux-x86_64"] ||
               platforms["linux-x86_64"]?.url ||
               null,
-          };
+          },
+        };
+      }
 
+      const OS_LABELS = {
+        macos: "macOS",
+        windows: "Windows",
+        linux: "Linux",
+      };
+
+      const detected = detectOsKey();
+
+      Promise.allSettled([
+        fetch(GITHUB_RELEASES_API, {
+          headers: { Accept: "application/vnd.github+json" },
+        }).then((r) => (r.ok ? r.json() : null)),
+        fetch(`${API_BASE}/api/v1/releases/latest`).then((r) =>
+          r.ok ? r.json() : null
+        ),
+      ])
+        .then(([ghRes, apiRes]) => {
+          const gh =
+            ghRes.status === "fulfilled" ? parseGitHubRelease(ghRes.value) : null;
+          const api =
+            apiRes.status === "fulfilled" ? parseApiRelease(apiRes.value) : null;
+
+          let chosen = null;
+          if (gh && api) {
+            const cmp = compareVersions(gh.version, api.version);
+            if (cmp >= 0) {
+              chosen = {
+                version: gh.version,
+                urls: {
+                  macos: gh.urls.macos || (cmp === 0 ? api.urls.macos : null),
+                  windows: gh.urls.windows || (cmp === 0 ? api.urls.windows : null),
+                  linux: gh.urls.linux || (cmp === 0 ? api.urls.linux : null),
+                },
+              };
+            } else {
+              chosen = api;
+            }
+          } else {
+            chosen = gh || api;
+          }
+
+          if (!chosen) return;
+          if (chosen.version) {
+            versionEl.textContent = `v${chosen.version}`;
+          }
+
+          const urls = chosen.urls;
           const primaryUrl = urls[detected] || urls.macos || urls.windows || urls.linux;
           if (primaryUrl) {
             btn.href = primaryUrl;
@@ -285,7 +361,7 @@
           }
         })
         .catch(() => {
-          // Keep default v0.1.0 fallback gracefully
+          // Keep default fallback gracefully
         });
     </script>
   </body>

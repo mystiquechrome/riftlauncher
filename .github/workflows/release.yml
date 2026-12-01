@@ -11,6 +11,9 @@ on:
         required: false
         default: ""
 
+permissions:
+  contents: write
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -112,6 +115,19 @@ jobs:
           else
             node scripts/publish-release.mjs --merge
           fi
+      - name: Upload Windows installer to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ github.event.inputs.notes }}
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          TAG="v${VERSION}"
+          NOTES="${RELEASE_NOTES:-Rift Launcher ${TAG}}"
+          cp installer/target/x86_64-pc-windows-msvc/release/rift-installer.exe "Rift_${VERSION}_x64-setup.exe"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "${{ github.sha }}" --title "Rift ${TAG}" --notes "$NOTES" || true
+          fi
+          gh release upload "$TAG" "Rift_${VERSION}_x64-setup.exe" --clobber
 
   publish-macos:
     name: Publish macOS Release to Rift API
@@ -141,3 +157,16 @@ jobs:
           else
             node scripts/publish-release.mjs --merge
           fi
+      - name: Upload macOS DMG to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ github.event.inputs.notes }}
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          TAG="v${VERSION}"
+          NOTES="${RELEASE_NOTES:-Rift Launcher ${TAG}}"
+          DMG_PATH="target/aarch64-apple-darwin/release/bundle/dmg/Rift_${VERSION}_aarch64.dmg"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "${{ github.sha }}" --title "Rift ${TAG}" --notes "$NOTES" || true
+          fi
+          gh release upload "$TAG" "$DMG_PATH" --clobber
