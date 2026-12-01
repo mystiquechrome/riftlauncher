@@ -167,7 +167,13 @@ pub fn normalize_forge_maven_url(raw: &str) -> String {
 pub fn resolve_maven_bracket(value: &str, libraries_dir: &Path) -> Option<PathBuf> {
     let inner = value.strip_prefix('[')?.strip_suffix(']')?;
     let (rel_path, _) = maven_coord_to_path(inner)?;
-    Some(libraries_dir.join(rel_path))
+    let mut path = libraries_dir.to_path_buf();
+    for segment in rel_path.split('/') {
+        if !segment.is_empty() {
+            path.push(segment);
+        }
+    }
+    Some(path)
 }
 
 /// Resolves a Forge processor argument/data token using `{VAR}`, `[maven:coord]`, and `'literal'` rules.
@@ -1095,9 +1101,15 @@ mod tests {
             resolve_processor_token("'literal-value'", &data, libs),
             "literal-value"
         );
+        let expected_maven = libs
+            .join("net")
+            .join("minecraft")
+            .join("client")
+            .join("1.21.1")
+            .join("client-1.21.1-srg.jar");
         assert_eq!(
             resolve_processor_token("[net.minecraft:client:1.21.1:srg@jar]", &data, libs),
-            "/tmp/rift/libraries/net/minecraft/client/1.21.1/client-1.21.1-srg.jar"
+            expected_maven.to_string_lossy()
         );
         assert_eq!(
             resolve_processor_token("--side={SIDE}", &data, libs),
