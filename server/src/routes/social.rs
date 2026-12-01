@@ -1,0 +1,1853 @@
+use std::collections::{HashMap, HashSet};
+
+use axum::{
+    extract::{Multipart, Path, Query, State},
+    http::{header, StatusCode},
+    response::IntoResponse,
+    Json,
+};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::{
+    auth::AuthUser,
+    error::{ApiError, ApiResult},
+    models::{
+        BootstrapResponse, DirectMessage, MeSummary, MediaVideo, MyProfileSettings, PlayerProfile,
+        SharedModItem, SharedModpack, WallComment, WallPost, WallPostImage, WsServerEvent,
+    },
+    routes::accessories::fetch_equipped_for_user,
+    state::AppState,
+    ws::{broadcast_presence_to_friends, get_friend_ids},
+};
+
+const MAX_MEDIA_BYTES: i64 = 100 * 1024 * 1024; // 100 MB
+
+async fn fetch_pack_by_id(
+    state: &AppState,
+    pack_id: &str,
+    viewer_id: &str,
+) -> ApiResult<Option<SharedModpack>> {
+    let row = sqlx::query_as::<_, PackRow>(
+        r#"
+        SELECT p.id, p.owner_id, p.local_instance_id, p.name, p.description, p.mc_version,
+               p.loader, p.loader_version, p.icon_accent, p.icon_data, p.revision, p.changelog,
+               p.visibility, p.allowed_friend_ids, p.mod_count, p.mods, p.mrpack_url, p.updated_at,
+               (SELECT COUNT(*) FROM pack_likes pl WHERE pl.pack_id = p.id) AS likes,
+               EXISTS(SELECT 1 FROM pack_likes pl WHERE pl.pack_id = p.id AND pl.user_id = $2) AS liked_by_me
+        FROM shared_modpacks p
+        WHERE p.id = $1
+        "#,
+    )
+    .bind(pack_id)
+    .bind(viewer_id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    Ok(row.map(|r| {
+        let allowed: Vec<String> = serde_json::from_value(r.allowed_friend_ids).unwrap_or_default();
+        let mods: Vec<SharedModItem> = serde_json::from_value(r.mods).unwrap_or_default();
+        SharedModpack {
+            id: r.id,
+            owner_id: r.owner_id,
+            local_instance_id: r.local_instance_id,
+            name: r.name,
+            description: r.description,
+            mc_version: r.mc_version,
+            loader: r.loader,
+            loader_version: r.loader_version,
+            icon_accent: r.icon_accent,
+            icon_data: r.icon_data,
+            revision: r.revision,
+            changelog: r.changelog,
+            visibility: r.visibility.clone(),
+            allowed_friend_ids: if r.visibility == "selected" {
+                Some(allowed)
+            } else {
+                None
+            },
+            mod_count: r.mod_count,
+            mods,
+            mrpack_url: r.mrpack_url,
+            updated_at: r.updated_at,
+            likes: r.likes,
+            liked_by_me: r.liked_by_me,
+        }
+    }))
+}
+
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
+
+#[derive(sqlx::FromRow)]
+struct UserRow {
+    id: String,
+    username: String,
+    uuid: String,
+    bio: String,
+    accent_color: String,
+    skin_head_data: String,
+    custom_avatar_data: Option<String>,
+    avatar_kind: String,
+    avatar_preset_id: Option<String>,
+    avatar_color: Option<String>,
+    banner_data: Option<String>,
+    banner_preset: String,
+    preferred_presence: String,
+    allow_messages_from: String,
+    playtime_hours: f64,
+    last_seen_at: DateTime<Utc>,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(sqlx::FromRow)]
+struct PackRow {
+    id: String,
+    owner_id: String,
+    local_instance_id: Option<String>,
+    name: String,
+    description: String,
+    mc_version: String,
+    loader: String,
+    loader_version: Option<String>,
+    icon_accent: String,
+    icon_data: Option<String>,
+    revision: String,
+    changelog: String,
+    visibility: String,
+    allowed_friend_ids: Value,
+    mod_count: i32,
+    mods: Value,
+    mrpack_url: Option<String>,
+    updated_at: DateTime<Utc>,
+    likes: i64,
+    liked_by_me: bool,
+}
+
+pub async fn bootstrap(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> ApiResult<Json<BootstrapResponse>> {
+    // 1. Load self
+    let me_row = sqlx::query_as::<_, UserRow>(
+        r#"
+        SELECT id, username, uuid, bio, accent_color, skin_head_data, custom_avatar_data,
+               avatar_kind, avatar_preset_id, avatar_color, banner_data, banner_preset,
+               preferred_presence, allow_messages_from, playtime_hours, last_seen_at, created_at
+        FROM users
+        WHERE id = $1
+        "#,
+    )
+    .bind(&auth.id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| ApiError::NotFound("User not found".into()))?;
+
+    let me = MeSummary {
+        id: me_row.id.clone(),
+        username: me_row.username.clone(),
+        uuid: me_row.uuid.clone(),
+        skin_head_data: me_row.skin_head_data.clone(),
+        joined_at: me_row.created_at,
+        playtime_hours: me_row.playtime_hours,
+    };
+
+    let live_self = state.hub.get_presence(&auth.id);
+    let my_profile = MyProfileSettings {
+        bio: me_row.bio,
+        accent_color: me_row.accent_color,
+        custom_avatar_data: me_row.custom_avatar_data,
+        avatar_kind: Some(me_row.avatar_kind),
+        avatar_preset_id: me_row.avatar_preset_id,
+        avatar_color: me_row.avatar_color,
+        banner_data: me_row.banner_data,
+        banner_preset: me_row.banner_preset,
+        presence: live_self
+            .as_ref()
+            .map(|p| p.status.clone())
+            .unwrap_or(me_row.preferred_presence),
+        allow_messages_from: me_row.allow_messages_from,
+    };
+
+    // 2. Load relations involving me
+    let rel_rows = sqlx::query_as::<_, (String, String, String)>(
+        r#"
+        SELECT requester_id, addressee_id, status
+        FROM friendships
+        WHERE requester_id = $1 OR addressee_id = $1
+        "#,
+    )
+    .bind(&auth.id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let mut relation_by_peer: HashMap<String, String> = HashMap::new();
+    let mut friend_ids: HashSet<String> = HashSet::new();
+    for (req_id, addr_id, status) in rel_rows {
+        let (peer, rel) = if req_id == auth.id {
+            (
+                addr_id,
+                if status == "accepted" {
+                    "friend"
+                } else {
+                    "outgoing"
+                },
+            )
+        } else {
+            (
+                req_id,
+                if status == "accepted" {
+                    "friend"
+                } else {
+                    "incoming"
+                },
+            )
+        };
+        if rel == "friend" {
+            friend_ids.insert(peer.clone());
+        }
+        relation_by_peer.insert(peer, rel.to_string());
+    }
+
+    // 3. Peer prefs (favorite, muted, pinned message)
+    let pref_rows = sqlx::query_as::<_, (String, bool, bool, Option<String>)>(
+        r#"
+        SELECT peer_id, is_favorite, is_muted, pinned_message_id
+        FROM user_peer_prefs
+        WHERE user_id = $1
+        "#,
+    )
+    .bind(&auth.id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let mut prefs_by_peer: HashMap<String, (bool, bool)> = HashMap::new();
+    let mut pinned_message_by_peer: HashMap<String, String> = HashMap::new();
+    for (peer_id, fav, muted, pinned) in pref_rows {
+        prefs_by_peer.insert(peer_id.clone(), (fav, muted));
+        if let Some(pin) = pinned {
+            pinned_message_by_peer.insert(peer_id, pin);
+        }
+    }
+
+    // 4. Load other users (friends + pending + up to 50 recent discoverable users)
+    let other_rows = sqlx::query_as::<_, UserRow>(
+        r#"
+        SELECT id, username, uuid, bio, accent_color, skin_head_data, custom_avatar_data,
+               avatar_kind, avatar_preset_id, avatar_color, banner_data, banner_preset,
+               preferred_presence, allow_messages_from, playtime_hours, last_seen_at, created_at
+        FROM users
+        WHERE id <> $1
+        ORDER BY last_seen_at DESC
+        LIMIT 100
+        "#,
+    )
+    .bind(&auth.id)
+    .fetch_all(&state.db)
+    .await?;
+
+    // Friend counts for all loaded users
+    let count_rows = sqlx::query_as::<_, (String, i64)>(
+        r#"
+        SELECT uid, COUNT(*) FROM (
+            SELECT requester_id AS uid FROM friendships WHERE status = 'accepted'
+            UNION ALL
+            SELECT addressee_id AS uid FROM friendships WHERE status = 'accepted'
+        ) t
+        GROUP BY uid
+        "#,
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let friend_counts: HashMap<String, i64> = count_rows.into_iter().collect();
+
+    let players: Vec<PlayerProfile> = other_rows
+        .into_iter()
+        .map(|u| {
+            let relation = relation_by_peer
+                .get(&u.id)
+                .cloned()
+                .unwrap_or_else(|| "none".into());
+            let (is_favorite, is_muted) = prefs_by_peer.get(&u.id).copied().unwrap_or((false, false));
+            let live = state.hub.get_presence(&u.id);
+            let presence = live
+                .as_ref()
+                .map(|p| p.status.clone())
+                .unwrap_or_else(|| "offline".into());
+            let playing_pack_id = live.as_ref().and_then(|p| p.playing_pack_id.clone());
+            let playing_label = live.as_ref().and_then(|p| p.playing_label.clone());
+            let last_seen_at = live.as_ref().map(|p| p.updated_at).unwrap_or(u.last_seen_at);
+
+            PlayerProfile {
+                id: u.id.clone(),
+                username: u.username,
+                uuid: u.uuid,
+                bio: u.bio,
+                accent_color: u.accent_color,
+                skin_head_data: u.skin_head_data,
+                custom_avatar_data: u.custom_avatar_data,
+                banner_data: u.banner_data,
+                banner_preset: u.banner_preset,
+                presence,
+                playing_pack_id,
+                playing_label,
+                last_seen_at,
+                playtime_hours: u.playtime_hours,
+                friends_count: friend_counts.get(&u.id).copied().unwrap_or(0),
+                joined_at: u.created_at,
+                is_favorite,
+                is_muted,
+                relation,
+            }
+        })
+        .collect();
+
+    // 5. Direct messages involving me (loaded first so DM-shared packs stay visible to both peers)
+    let dm_rows = sqlx::query_as::<
+        _,
+        (
+            String,
+            String,
+            String,
+            String,
+            Option<DateTime<Utc>>,
+            bool,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<Value>,
+            DateTime<Utc>,
+        ),
+    >(
+        r#"
+        SELECT id, sender_id, recipient_id, text, read_at, edited, reply_to_id,
+               shared_pack_id, shared_post_id, image_data, video_url, video_meta, created_at
+        FROM direct_messages
+        WHERE sender_id = $1 OR recipient_id = $1
+        ORDER BY created_at ASC
+        LIMIT 1000
+        "#,
+    )
+    .bind(&auth.id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let mut dm_shared_pack_ids: HashSet<String> = HashSet::new();
+    let messages: Vec<DirectMessage> = dm_rows
+        .into_iter()
+        .map(|m| {
+            if let Some(ref pid) = m.7 {
+                dm_shared_pack_ids.insert(pid.clone());
+            }
+            let peer_id = if m.1 == auth.id {
+                m.2.clone()
+            } else {
+                m.1.clone()
+            };
+            let video_meta: Option<MediaVideo> =
+                m.11.and_then(|v| serde_json::from_value(v).ok());
+            DirectMessage {
+                id: m.0,
+                peer_id,
+                sender_id: m.1.clone(),
+                text: m.3,
+                read: m.4.is_some(),
+                edited: if m.5 { Some(true) } else { None },
+                reply_to_id: m.6,
+                shared_pack_id: m.7,
+                shared_post_id: m.8,
+                image_data: m.9,
+                video_url: m.10,
+                video_meta,
+                created_at: m.12,
+            }
+        })
+        .collect();
+
+    // 6. Load visible shared modpacks (including any pack shared directly in a DM with me)
+    let pack_rows = sqlx::query_as::<_, PackRow>(
+        r#"
+        SELECT p.id, p.owner_id, p.local_instance_id, p.name, p.description, p.mc_version,
+               p.loader, p.loader_version, p.icon_accent, p.icon_data, p.revision, p.changelog,
+               p.visibility, p.allowed_friend_ids, p.mod_count, p.mods, p.mrpack_url, p.updated_at,
+               (SELECT COUNT(*) FROM pack_likes pl WHERE pl.pack_id = p.id) AS likes,
+               EXISTS(SELECT 1 FROM pack_likes pl WHERE pl.pack_id = p.id AND pl.user_id = $1) AS liked_by_me
+        FROM shared_modpacks p
+        ORDER BY p.updated_at DESC
+        LIMIT 250
+        "#,
+    )
+    .bind(&auth.id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let mut packs = Vec::new();
+    for r in pack_rows {
+        let allowed: Vec<String> = serde_json::from_value(r.allowed_friend_ids.clone()).unwrap_or_default();
+        let visible = r.owner_id == auth.id
+            || r.visibility == "public"
+            || (r.visibility == "friends" && friend_ids.contains(&r.owner_id))
+            || (r.visibility == "selected" && allowed.iter().any(|id| id == &auth.id))
+            || dm_shared_pack_ids.contains(&r.id);
+        if !visible {
+            continue;
+        }
+        let mods: Vec<SharedModItem> = serde_json::from_value(r.mods).unwrap_or_default();
+        packs.push(SharedModpack {
+            id: r.id,
+            owner_id: r.owner_id,
+            local_instance_id: r.local_instance_id,
+            name: r.name,
+            description: r.description,
+            mc_version: r.mc_version,
+            loader: r.loader,
+            loader_version: r.loader_version,
+            icon_accent: r.icon_accent,
+            icon_data: r.icon_data,
+            revision: r.revision,
+            changelog: r.changelog,
+            visibility: r.visibility.clone(),
+            allowed_friend_ids: if r.visibility == "selected" {
+                Some(allowed)
+            } else {
+                None
+            },
+            mod_count: r.mod_count,
+            mods,
+            mrpack_url: r.mrpack_url,
+            updated_at: r.updated_at,
+            likes: r.likes,
+            liked_by_me: r.liked_by_me,
+        });
+    }
+
+    // 7. Wall posts & comments
+    let post_rows = sqlx::query_as::<
+        _,
+        (
+            String,
+            String,
+            String,
+            String,
+            Value,
+            Value,
+            Option<String>,
+            DateTime<Utc>,
+            i64,
+            bool,
+        ),
+    >(
+        r#"
+        SELECT wp.id, wp.author_id, COALESCE(wp.wall_owner_id, wp.author_id) AS wall_owner_id,
+               wp.text, wp.images, wp.videos, wp.attached_pack_id, wp.created_at,
+               (SELECT COUNT(*) FROM wall_post_likes l WHERE l.post_id = wp.id) AS likes,
+               EXISTS(SELECT 1 FROM wall_post_likes l WHERE l.post_id = wp.id AND l.user_id = $1) AS liked_by_me
+        FROM wall_posts wp
+        ORDER BY wp.created_at DESC
+        LIMIT 250
+        "#,
+    )
+    .bind(&auth.id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let post_ids: Vec<String> = post_rows.iter().map(|r| r.0.clone()).collect();
+    let comment_rows = if post_ids.is_empty() {
+        vec![]
+    } else {
+        sqlx::query_as::<_, (String, String, String, String, DateTime<Utc>, i64, bool)>(
+            r#"
+            SELECT wc.id, wc.post_id, wc.author_id, wc.text, wc.created_at,
+                   (SELECT COUNT(*) FROM wall_comment_likes cl WHERE cl.comment_id = wc.id) AS likes,
+                   EXISTS(SELECT 1 FROM wall_comment_likes cl WHERE cl.comment_id = wc.id AND cl.user_id = $2) AS liked_by_me
+            FROM wall_comments wc
+            WHERE wc.post_id = ANY($1)
+            ORDER BY wc.created_at ASC
+            "#,
+        )
+        .bind(&post_ids)
+        .bind(&auth.id)
+        .fetch_all(&state.db)
+        .await?
+    };
+
+    let mut comments_by_post: HashMap<String, Vec<WallComment>> = HashMap::new();
+    for c in comment_rows {
+        comments_by_post.entry(c.1).or_default().push(WallComment {
+            id: c.0,
+            author_id: c.2,
+            text: c.3,
+            created_at: c.4,
+            likes: c.5,
+            liked_by_me: c.6,
+        });
+    }
+
+    let posts: Vec<WallPost> = post_rows
+        .into_iter()
+        .map(|p| {
+            let images: Vec<WallPostImage> = serde_json::from_value(p.4).unwrap_or_default();
+            let videos: Vec<MediaVideo> = serde_json::from_value(p.5).unwrap_or_default();
+            let comments = comments_by_post.remove(&p.0).unwrap_or_default();
+            WallPost {
+                id: p.0,
+                author_id: p.1,
+                wall_owner_id: p.2,
+                text: p.3,
+                images,
+                videos,
+                attached_pack_id: p.6,
+                created_at: p.7,
+                likes: p.8,
+                liked_by_me: p.9,
+                comments,
+            }
+        })
+        .collect();
+
+    let equipped_accessories = fetch_equipped_for_user(&state, &auth.id).await?;
+
+    Ok(Json(BootstrapResponse {
+        me,
+        my_profile,
+        players,
+        packs,
+        posts,
+        messages,
+        pinned_message_by_peer,
+        equipped_accessories,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProfileRequest {
+    pub bio: Option<String>,
+    pub accent_color: Option<String>,
+    pub skin_head_data: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub custom_avatar_data: Option<Option<String>>,
+    pub avatar_kind: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub avatar_preset_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub avatar_color: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub banner_data: Option<Option<String>>,
+    pub banner_preset: Option<String>,
+    pub presence: Option<String>,
+    pub allow_messages_from: Option<String>,
+}
+
+pub async fn update_my_profile(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<UpdateProfileRequest>,
+) -> ApiResult<Json<Value>> {
+    let mut public_profile_changed = false;
+
+    if let Some(bio) = req.bio {
+        sqlx::query("UPDATE users SET bio = $1 WHERE id = $2")
+            .bind(bio.chars().take(400).collect::<String>())
+            .bind(&auth.id)
+            .execute(&state.db)
+            .await?;
+        public_profile_changed = true;
+    }
+    if let Some(accent) = req.accent_color {
+        sqlx::query("UPDATE users SET accent_color = $1 WHERE id = $2")
+            .bind(accent)
+            .bind(&auth.id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(skin_head) = req.skin_head_data {
+        sqlx::query("UPDATE users SET skin_head_data = $1 WHERE id = $2")
+            .bind(skin_head)
+            .bind(&auth.id)
+            .execute(&state.db)
+            .await?;
+        public_profile_changed = true;
+    }
+    if let Some(avatar) = req.custom_avatar_data {
+        sqlx::query("UPDATE users SET custom_avatar_data = $1 WHERE id = $2")
+            .bind(avatar)
+            .bind(&auth.id)
+            .execute(&state.db)
+            .await?;
+        public_profile_changed = true;
+    }
+    if let Some(kind) = req.avatar_kind {
+        sqlx::query("UPDATE users SET avatar_kind = $1 WHERE id = $2")
+            .bind(kind)
+            .bind(&auth.id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(preset_id) = req.avatar_preset_id {
+        sqlx::query("UPDATE users SET avatar_preset_id = $1 WHERE id = $2")
+            .bind(preset_id)
+            .bind(&auth.id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(color) = req.avatar_color {
+        sqlx::query("UPDATE users SET avatar_color = $1 WHERE id = $2")
+            .bind(color)
+            .bind(&auth.id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(banner) = req.banner_data {
+        sqlx::query("UPDATE users SET banner_data = $1 WHERE id = $2")
+            .bind(banner)
+            .bind(&auth.id)
+            .execute(&state.db)
+            .await?;
+        public_profile_changed = true;
+    }
+    if let Some(preset) = req.banner_preset {
+        sqlx::query("UPDATE users SET banner_preset = $1 WHERE id = $2")
+            .bind(preset)
+            .bind(&auth.id)
+            .execute(&state.db)
+            .await?;
+        public_profile_changed = true;
+    }
+    if let Some(allow) = req.allow_messages_from {
+        if matches!(allow.as_str(), "everyone" | "friends") {
+            sqlx::query("UPDATE users SET allow_messages_from = $1 WHERE id = $2")
+                .bind(allow)
+                .bind(&auth.id)
+                .execute(&state.db)
+                .await?;
+        }
+    }
+    if let Some(presence) = req.presence {
+        if matches!(presence.as_str(), "online" | "dnd" | "offline" | "in_game") {
+            sqlx::query("UPDATE users SET preferred_presence = $1 WHERE id = $2")
+                .bind(&presence)
+                .bind(&auth.id)
+                .execute(&state.db)
+                .await?;
+            let current = state.hub.get_presence(&auth.id);
+            let playing_pack = current.as_ref().and_then(|p| p.playing_pack_id.clone());
+            let playing_label = current.as_ref().and_then(|p| p.playing_label.clone());
+            state.hub.set_presence(
+                &auth.id,
+                presence.clone(),
+                playing_pack.clone(),
+                playing_label.clone(),
+            );
+            broadcast_presence_to_friends(&state, &auth.id, &presence, playing_pack, playing_label)
+                .await;
+        }
+    }
+
+    if public_profile_changed {
+        let friends = get_friend_ids(&state, &auth.id).await;
+        if !friends.is_empty() {
+            if let Ok(Some((bio, skin_head_data, custom_avatar_data, banner_data, banner_preset))) =
+                sqlx::query_as::<_, (String, String, Option<String>, Option<String>, String)>(
+                    "SELECT bio, skin_head_data, custom_avatar_data, banner_data, banner_preset FROM users WHERE id = $1",
+                )
+                .bind(&auth.id)
+                .fetch_optional(&state.db)
+                .await
+            {
+                state.hub.send_to_users(
+                    &friends,
+                    &WsServerEvent::ProfileUpdated {
+                        player_id: auth.id.clone(),
+                        bio,
+                        skin_head_data,
+                        custom_avatar_data,
+                        banner_data,
+                        banner_preset,
+                    },
+                );
+            }
+        }
+    }
+
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresenceRequest {
+    pub presence: String,
+    pub playing_pack_id: Option<String>,
+    pub playing_label: Option<String>,
+}
+
+pub async fn update_presence(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<PresenceRequest>,
+) -> ApiResult<Json<Value>> {
+    let status = match req.presence.as_str() {
+        "in_game" | "online" | "dnd" | "offline" => req.presence,
+        _ => return Err(ApiError::BadRequest("Invalid presence value".into())),
+    };
+    state.hub.set_presence(
+        &auth.id,
+        status.clone(),
+        req.playing_pack_id.clone(),
+        req.playing_label.clone(),
+    );
+    broadcast_presence_to_friends(
+        &state,
+        &auth.id,
+        &status,
+        req.playing_pack_id,
+        req.playing_label,
+    )
+    .await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct SearchPlayersQuery {
+    pub q: Option<String>,
+}
+
+pub async fn search_players(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Query(query): Query<SearchPlayersQuery>,
+) -> ApiResult<Json<Vec<PlayerProfile>>> {
+    let q = query.q.unwrap_or_default().trim().to_lowercase();
+    let rows = sqlx::query_as::<_, UserRow>(
+        r#"
+        SELECT id, username, uuid, bio, accent_color, skin_head_data, custom_avatar_data,
+               avatar_kind, avatar_preset_id, avatar_color, banner_data, banner_preset,
+               preferred_presence, allow_messages_from, playtime_hours, last_seen_at, created_at
+        FROM users
+        WHERE id <> $1
+          AND ($2 = '' OR LOWER(username) LIKE '%' || $2 || '%')
+        ORDER BY last_seen_at DESC
+        LIMIT 30
+        "#,
+    )
+    .bind(&auth.id)
+    .bind(&q)
+    .fetch_all(&state.db)
+    .await?;
+
+    let rel_rows = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT requester_id, addressee_id, status FROM friendships WHERE requester_id = $1 OR addressee_id = $1",
+    )
+    .bind(&auth.id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let mut rel_map = HashMap::new();
+    for (req_id, addr_id, status) in rel_rows {
+        let (peer, rel) = if req_id == auth.id {
+            (addr_id, if status == "accepted" { "friend" } else { "outgoing" })
+        } else {
+            (req_id, if status == "accepted" { "friend" } else { "incoming" })
+        };
+        rel_map.insert(peer, rel.to_string());
+    }
+
+    let list = rows
+        .into_iter()
+        .map(|u| {
+            let live = state.hub.get_presence(&u.id);
+            PlayerProfile {
+                id: u.id.clone(),
+                username: u.username,
+                uuid: u.uuid,
+                bio: u.bio,
+                accent_color: u.accent_color,
+                skin_head_data: u.skin_head_data,
+                custom_avatar_data: u.custom_avatar_data,
+                banner_data: u.banner_data,
+                banner_preset: u.banner_preset,
+                presence: live.as_ref().map(|p| p.status.clone()).unwrap_or_else(|| "offline".into()),
+                playing_pack_id: live.as_ref().and_then(|p| p.playing_pack_id.clone()),
+                playing_label: live.as_ref().and_then(|p| p.playing_label.clone()),
+                last_seen_at: live.as_ref().map(|p| p.updated_at).unwrap_or(u.last_seen_at),
+                playtime_hours: u.playtime_hours,
+                friends_count: 0,
+                joined_at: u.created_at,
+                is_favorite: false,
+                is_muted: false,
+                relation: rel_map.get(&u.id).cloned().unwrap_or_else(|| "none".into()),
+            }
+        })
+        .collect();
+
+    Ok(Json(list))
+}
+
+pub async fn send_friend_request(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(target_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    if target_id == auth.id {
+        return Err(ApiError::BadRequest("Cannot friend yourself".into()));
+    }
+
+    // If the target already sent us a pending request, accept it immediately!
+    let reverse = sqlx::query_scalar::<_, String>(
+        "SELECT status FROM friendships WHERE requester_id = $1 AND addressee_id = $2",
+    )
+    .bind(&target_id)
+    .bind(&auth.id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    if reverse.as_deref() == Some("pending") {
+        sqlx::query(
+            "UPDATE friendships SET status = 'accepted', updated_at = NOW() WHERE requester_id = $1 AND addressee_id = $2",
+        )
+        .bind(&target_id)
+        .bind(&auth.id)
+        .execute(&state.db)
+        .await?;
+
+        state.hub.send_to_user(
+            &target_id,
+            &WsServerEvent::FriendUpdated {
+                player_id: auth.id.clone(),
+                relation: "friend".into(),
+            },
+        );
+        return Ok(Json(json!({ "relation": "friend" })));
+    }
+
+    if reverse.as_deref() == Some("accepted") {
+        return Ok(Json(json!({ "relation": "friend" })));
+    }
+
+    sqlx::query(
+        r#"
+        INSERT INTO friendships (requester_id, addressee_id, status)
+        VALUES ($1, $2, 'pending')
+        ON CONFLICT (requester_id, addressee_id) DO NOTHING
+        "#,
+    )
+    .bind(&auth.id)
+    .bind(&target_id)
+    .execute(&state.db)
+    .await?;
+
+    state.hub.send_to_user(
+        &target_id,
+        &WsServerEvent::FriendUpdated {
+            player_id: auth.id.clone(),
+            relation: "incoming".into(),
+        },
+    );
+
+    Ok(Json(json!({ "relation": "outgoing" })))
+}
+
+pub async fn cancel_friend_request(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(target_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    sqlx::query(
+        "DELETE FROM friendships WHERE requester_id = $1 AND addressee_id = $2 AND status = 'pending'",
+    )
+    .bind(&auth.id)
+    .bind(&target_id)
+    .execute(&state.db)
+    .await?;
+
+    state.hub.send_to_user(
+        &target_id,
+        &WsServerEvent::FriendUpdated {
+            player_id: auth.id.clone(),
+            relation: "none".into(),
+        },
+    );
+    Ok(Json(json!({ "relation": "none" })))
+}
+
+pub async fn accept_friend_request(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(requester_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let res = sqlx::query(
+        "UPDATE friendships SET status = 'accepted', updated_at = NOW() WHERE requester_id = $1 AND addressee_id = $2",
+    )
+    .bind(&requester_id)
+    .bind(&auth.id)
+    .execute(&state.db)
+    .await?;
+
+    if res.rows_affected() == 0 {
+        return Err(ApiError::NotFound("Incoming friend request not found".into()));
+    }
+
+    state.hub.send_to_user(
+        &requester_id,
+        &WsServerEvent::FriendUpdated {
+            player_id: auth.id.clone(),
+            relation: "friend".into(),
+        },
+    );
+
+    Ok(Json(json!({ "relation": "friend" })))
+}
+
+pub async fn decline_friend_request(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(requester_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    sqlx::query(
+        "DELETE FROM friendships WHERE requester_id = $1 AND addressee_id = $2 AND status = 'pending'",
+    )
+    .bind(&requester_id)
+    .bind(&auth.id)
+    .execute(&state.db)
+    .await?;
+
+    state.hub.send_to_user(
+        &requester_id,
+        &WsServerEvent::FriendUpdated {
+            player_id: auth.id.clone(),
+            relation: "none".into(),
+        },
+    );
+
+    Ok(Json(json!({ "relation": "none" })))
+}
+
+pub async fn remove_friend(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(peer_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    sqlx::query(
+        "DELETE FROM friendships WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)",
+    )
+    .bind(&auth.id)
+    .bind(&peer_id)
+    .execute(&state.db)
+    .await?;
+
+    state.hub.send_to_user(
+        &peer_id,
+        &WsServerEvent::FriendUpdated {
+            player_id: auth.id.clone(),
+            relation: "none".into(),
+        },
+    );
+
+    Ok(Json(json!({ "relation": "none" })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerPrefsRequest {
+    pub is_favorite: Option<bool>,
+    pub is_muted: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub pinned_message_id: Option<Option<String>>,
+}
+
+pub async fn update_peer_prefs(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(peer_id): Path<String>,
+    Json(req): Json<PeerPrefsRequest>,
+) -> ApiResult<Json<Value>> {
+    sqlx::query(
+        r#"
+        INSERT INTO user_peer_prefs (user_id, peer_id)
+        VALUES ($1, $2)
+        ON CONFLICT (user_id, peer_id) DO NOTHING
+        "#,
+    )
+    .bind(&auth.id)
+    .bind(&peer_id)
+    .execute(&state.db)
+    .await?;
+
+    if let Some(fav) = req.is_favorite {
+        sqlx::query("UPDATE user_peer_prefs SET is_favorite = $1 WHERE user_id = $2 AND peer_id = $3")
+            .bind(fav)
+            .bind(&auth.id)
+            .bind(&peer_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(muted) = req.is_muted {
+        sqlx::query("UPDATE user_peer_prefs SET is_muted = $1 WHERE user_id = $2 AND peer_id = $3")
+            .bind(muted)
+            .bind(&auth.id)
+            .bind(&peer_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(pin) = req.pinned_message_id {
+        sqlx::query("UPDATE user_peer_prefs SET pinned_message_id = $1 WHERE user_id = $2 AND peer_id = $3")
+            .bind(pin)
+            .bind(&auth.id)
+            .bind(&peer_id)
+            .execute(&state.db)
+            .await?;
+    }
+
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendMessageRequest {
+    pub peer_id: String,
+    #[serde(default)]
+    pub text: String,
+    pub reply_to_id: Option<String>,
+    pub shared_pack_id: Option<String>,
+    pub shared_post_id: Option<String>,
+    pub image_data: Option<String>,
+    pub video_url: Option<String>,
+    pub video_meta: Option<MediaVideo>,
+}
+
+pub async fn send_message(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<SendMessageRequest>,
+) -> ApiResult<Json<DirectMessage>> {
+    let trimmed = req.text.trim().to_string();
+    if trimmed.is_empty()
+        && req.shared_pack_id.is_none()
+        && req.shared_post_id.is_none()
+        && req.image_data.is_none()
+        && req.video_url.is_none()
+    {
+        return Err(ApiError::BadRequest("Message cannot be empty".into()));
+    }
+    if req.peer_id == auth.id {
+        return Err(ApiError::BadRequest("Cannot message yourself".into()));
+    }
+
+    let video_meta_json = req
+        .video_meta
+        .as_ref()
+        .and_then(|v| serde_json::to_value(v).ok());
+
+    let id = format!("msg_{}", uuid::Uuid::new_v4().simple());
+    let created_at = sqlx::query_scalar::<_, DateTime<Utc>>(
+        r#"
+        INSERT INTO direct_messages (
+            id, sender_id, recipient_id, text, reply_to_id, shared_pack_id,
+            shared_post_id, image_data, video_url, video_meta
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        RETURNING created_at
+        "#,
+    )
+    .bind(&id)
+    .bind(&auth.id)
+    .bind(&req.peer_id)
+    .bind(&trimmed)
+    .bind(&req.reply_to_id)
+    .bind(&req.shared_pack_id)
+    .bind(&req.shared_post_id)
+    .bind(&req.image_data)
+    .bind(&req.video_url)
+    .bind(&video_meta_json)
+    .fetch_one(&state.db)
+    .await?;
+
+    // If this message shares a modpack, push the pack metadata to the recipient
+    // BEFORE the message event so the card renders immediately (even for private packs).
+    if let Some(ref pack_id) = req.shared_pack_id {
+        if let Ok(Some(pack_for_recipient)) = fetch_pack_by_id(&state, pack_id, &req.peer_id).await {
+            state
+                .hub
+                .send_to_user(&req.peer_id, &WsServerEvent::PackShared(pack_for_recipient));
+        }
+        if let Ok(Some(pack_for_sender)) = fetch_pack_by_id(&state, pack_id, &auth.id).await {
+            state
+                .hub
+                .send_to_user(&auth.id, &WsServerEvent::PackShared(pack_for_sender));
+        }
+    }
+
+    let for_sender = DirectMessage {
+        id: id.clone(),
+        peer_id: req.peer_id.clone(),
+        sender_id: auth.id.clone(),
+        text: trimmed.clone(),
+        created_at,
+        read: false,
+        edited: None,
+        reply_to_id: req.reply_to_id.clone(),
+        shared_pack_id: req.shared_pack_id.clone(),
+        shared_post_id: req.shared_post_id.clone(),
+        image_data: req.image_data.clone(),
+        video_url: req.video_url.clone(),
+        video_meta: req.video_meta.clone(),
+    };
+
+    let for_recipient = DirectMessage {
+        peer_id: auth.id.clone(),
+        read: false,
+        ..for_sender.clone()
+    };
+
+    state
+        .hub
+        .send_to_user(&req.peer_id, &WsServerEvent::MessageNew(for_recipient));
+    state
+        .hub
+        .send_to_user(&auth.id, &WsServerEvent::MessageNew(for_sender.clone()));
+
+    Ok(Json(for_sender))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditMessageRequest {
+    pub text: String,
+}
+
+pub async fn edit_message(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(message_id): Path<String>,
+    Json(req): Json<EditMessageRequest>,
+) -> ApiResult<Json<Value>> {
+    let trimmed = req.text.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(ApiError::BadRequest("Text cannot be empty".into()));
+    }
+
+    let recipient_id = sqlx::query_scalar::<_, String>(
+        r#"
+        UPDATE direct_messages
+        SET text = $1, edited = TRUE
+        WHERE id = $2 AND sender_id = $3
+        RETURNING recipient_id
+        "#,
+    )
+    .bind(&trimmed)
+    .bind(&message_id)
+    .bind(&auth.id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| ApiError::NotFound("Message not found".into()))?;
+
+    state.hub.send_to_user(
+        &recipient_id,
+        &WsServerEvent::MessageUpdated {
+            id: message_id.clone(),
+            peer_id: auth.id.clone(),
+            text: trimmed.clone(),
+        },
+    );
+    state.hub.send_to_user(
+        &auth.id,
+        &WsServerEvent::MessageUpdated {
+            id: message_id,
+            peer_id: recipient_id,
+            text: trimmed,
+        },
+    );
+
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn delete_message(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(message_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let recipient_id = sqlx::query_scalar::<_, String>(
+        "DELETE FROM direct_messages WHERE id = $1 AND sender_id = $2 RETURNING recipient_id",
+    )
+    .bind(&message_id)
+    .bind(&auth.id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| ApiError::NotFound("Message not found".into()))?;
+
+    state.hub.send_to_user(
+        &recipient_id,
+        &WsServerEvent::MessageDeleted {
+            id: message_id.clone(),
+            peer_id: auth.id.clone(),
+        },
+    );
+    state.hub.send_to_user(
+        &auth.id,
+        &WsServerEvent::MessageDeleted {
+            id: message_id,
+            peer_id: recipient_id,
+        },
+    );
+
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn mark_conversation_read(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(peer_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let res = sqlx::query(
+        "UPDATE direct_messages SET read_at = NOW() WHERE sender_id = $1 AND recipient_id = $2 AND read_at IS NULL",
+    )
+    .bind(&peer_id)
+    .bind(&auth.id)
+    .execute(&state.db)
+    .await?;
+
+    if res.rows_affected() > 0 {
+        state.hub.send_to_user(
+            &peer_id,
+            &WsServerEvent::MessageRead {
+                peer_id: auth.id.clone(),
+            },
+        );
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishPackRequest {
+    pub local_instance_id: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub mc_version: String,
+    pub loader: String,
+    pub loader_version: Option<String>,
+    #[serde(default = "default_accent")]
+    pub icon_accent: String,
+    pub icon_data: Option<String>,
+    #[serde(default = "default_visibility")]
+    pub visibility: String,
+    #[serde(default)]
+    pub allowed_friend_ids: Vec<String>,
+    #[serde(default)]
+    pub mod_count: i32,
+    #[serde(default)]
+    pub mods: Vec<SharedModItem>,
+}
+
+fn default_accent() -> String {
+    "#46c97f".into()
+}
+fn default_visibility() -> String {
+    "friends".into()
+}
+
+pub async fn publish_pack(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<PublishPackRequest>,
+) -> ApiResult<Json<SharedModpack>> {
+    let id = format!("pack_{}", uuid::Uuid::new_v4().simple());
+    let mods_json = serde_json::to_value(&req.mods).unwrap_or_else(|_| json!([]));
+    let allowed_json = serde_json::to_value(&req.allowed_friend_ids).unwrap_or_else(|_| json!([]));
+    let mod_count = req.mod_count.max(req.mods.len() as i32);
+
+    let updated_at = sqlx::query_scalar::<_, DateTime<Utc>>(
+        r#"
+        INSERT INTO shared_modpacks (
+            id, owner_id, local_instance_id, name, description, mc_version, loader,
+            loader_version, icon_accent, icon_data, revision, changelog, visibility,
+            allowed_friend_ids, mod_count, mods
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, '1.0', 'Initial publication', $11, $12, $13, $14)
+        RETURNING updated_at
+        "#,
+    )
+    .bind(&id)
+    .bind(&auth.id)
+    .bind(&req.local_instance_id)
+    .bind(&req.name)
+    .bind(&req.description)
+    .bind(&req.mc_version)
+    .bind(&req.loader)
+    .bind(&req.loader_version)
+    .bind(&req.icon_accent)
+    .bind(&req.icon_data)
+    .bind(&req.visibility)
+    .bind(&allowed_json)
+    .bind(mod_count)
+    .bind(&mods_json)
+    .fetch_one(&state.db)
+    .await?;
+
+    Ok(Json(SharedModpack {
+        id,
+        owner_id: auth.id,
+        local_instance_id: req.local_instance_id,
+        name: req.name,
+        description: req.description,
+        mc_version: req.mc_version,
+        loader: req.loader,
+        loader_version: req.loader_version,
+        icon_accent: req.icon_accent,
+        icon_data: req.icon_data,
+        revision: "1.0".into(),
+        updated_at,
+        changelog: "Initial publication".into(),
+        visibility: req.visibility.clone(),
+        allowed_friend_ids: if req.visibility == "selected" {
+            Some(req.allowed_friend_ids)
+        } else {
+            None
+        },
+        mod_count,
+        mods: req.mods,
+        likes: 0,
+        liked_by_me: false,
+        mrpack_url: None,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdatePackVisibilityRequest {
+    pub visibility: String,
+    #[serde(default)]
+    pub allowed_friend_ids: Vec<String>,
+}
+
+pub async fn update_pack_visibility(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(pack_id): Path<String>,
+    Json(req): Json<UpdatePackVisibilityRequest>,
+) -> ApiResult<Json<Value>> {
+    let allowed = serde_json::to_value(&req.allowed_friend_ids).unwrap_or_else(|_| json!([]));
+    sqlx::query(
+        "UPDATE shared_modpacks SET visibility = $1, allowed_friend_ids = $2, updated_at = NOW() WHERE id = $3 AND owner_id = $4",
+    )
+    .bind(&req.visibility)
+    .bind(&allowed)
+    .bind(&pack_id)
+    .bind(&auth.id)
+    .execute(&state.db)
+    .await?;
+
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishRevisionRequest {
+    pub changelog: String,
+    #[serde(default)]
+    pub also_post_to_wall: bool,
+    pub mods: Option<Vec<SharedModItem>>,
+}
+
+fn bump_minor(rev: &str) -> String {
+    let parts: Vec<i32> = rev.split('.').filter_map(|p| p.parse().ok()).collect();
+    if parts.len() >= 2 {
+        format!("{}.{}", parts[0], parts[1] + 1)
+    } else {
+        "1.1".into()
+    }
+}
+
+pub async fn publish_pack_revision(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(pack_id): Path<String>,
+    Json(req): Json<PublishRevisionRequest>,
+) -> ApiResult<Json<Value>> {
+    let (name, cur_rev) = sqlx::query_as::<_, (String, String)>(
+        "SELECT name, revision FROM shared_modpacks WHERE id = $1 AND owner_id = $2",
+    )
+    .bind(&pack_id)
+    .bind(&auth.id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| ApiError::NotFound("Pack not found".into()))?;
+
+    let next_rev = bump_minor(&cur_rev);
+    let changelog = req.changelog.trim().to_string();
+
+    if let Some(mods) = req.mods {
+        let count = mods.len() as i32;
+        let mods_json = serde_json::to_value(&mods).unwrap_or_else(|_| json!([]));
+        sqlx::query(
+            "UPDATE shared_modpacks SET revision = $1, changelog = $2, mods = $3, mod_count = $4, updated_at = NOW() WHERE id = $5 AND owner_id = $6",
+        )
+        .bind(&next_rev)
+        .bind(&changelog)
+        .bind(&mods_json)
+        .bind(count)
+        .bind(&pack_id)
+        .bind(&auth.id)
+        .execute(&state.db)
+        .await?;
+    } else {
+        sqlx::query(
+            "UPDATE shared_modpacks SET revision = $1, changelog = $2, updated_at = NOW() WHERE id = $3 AND owner_id = $4",
+        )
+        .bind(&next_rev)
+        .bind(&changelog)
+        .bind(&pack_id)
+        .bind(&auth.id)
+        .execute(&state.db)
+        .await?;
+    }
+
+    let mut created_post: Option<WallPost> = None;
+    if req.also_post_to_wall {
+        let post_id = format!("post_{}", uuid::Uuid::new_v4().simple());
+        let text = if changelog.is_empty() {
+            format!("Updated \"{name}\" to v{next_rev}")
+        } else {
+            changelog.clone()
+        };
+        let created_at = sqlx::query_scalar::<_, DateTime<Utc>>(
+            "INSERT INTO wall_posts (id, author_id, wall_owner_id, text, attached_pack_id) VALUES ($1, $2, $2, $3, $4) RETURNING created_at",
+        )
+        .bind(&post_id)
+        .bind(&auth.id)
+        .bind(&text)
+        .bind(&pack_id)
+        .fetch_one(&state.db)
+        .await?;
+
+        created_post = Some(WallPost {
+            id: post_id,
+            author_id: auth.id.clone(),
+            wall_owner_id: auth.id,
+            created_at,
+            text,
+            images: vec![],
+            videos: vec![],
+            attached_pack_id: Some(pack_id),
+            likes: 0,
+            liked_by_me: false,
+            comments: vec![],
+        });
+    }
+
+    Ok(Json(json!({
+        "revision": next_rev,
+        "updatedAt": Utc::now(),
+        "post": created_post,
+    })))
+}
+
+pub async fn delete_pack(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(pack_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    sqlx::query("DELETE FROM shared_modpacks WHERE id = $1 AND owner_id = $2")
+        .bind(&pack_id)
+        .bind(&auth.id)
+        .execute(&state.db)
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn toggle_pack_like(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(pack_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let deleted = sqlx::query("DELETE FROM pack_likes WHERE pack_id = $1 AND user_id = $2")
+        .bind(&pack_id)
+        .bind(&auth.id)
+        .execute(&state.db)
+        .await?;
+
+    let liked = if deleted.rows_affected() > 0 {
+        false
+    } else {
+        sqlx::query("INSERT INTO pack_likes (pack_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+            .bind(&pack_id)
+            .bind(&auth.id)
+            .execute(&state.db)
+            .await?;
+        true
+    };
+
+    let likes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pack_likes WHERE pack_id = $1")
+        .bind(&pack_id)
+        .fetch_one(&state.db)
+        .await?;
+
+    Ok(Json(json!({ "likedByMe": liked, "likes": likes })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatePostRequest {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub images: Vec<WallPostImage>,
+    #[serde(default)]
+    pub videos: Vec<MediaVideo>,
+    pub attached_pack_id: Option<String>,
+    pub wall_owner_id: Option<String>,
+}
+
+pub async fn create_wall_post(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<CreatePostRequest>,
+) -> ApiResult<Json<WallPost>> {
+    let trimmed = req.text.trim().to_string();
+    if trimmed.is_empty()
+        && req.images.is_empty()
+        && req.videos.is_empty()
+        && req.attached_pack_id.is_none()
+    {
+        return Err(ApiError::BadRequest("Post cannot be empty".into()));
+    }
+
+    let wall_owner_id = match req.wall_owner_id.as_deref() {
+        Some(target) if !target.trim().is_empty() && target != "me" && target != auth.id => {
+            // Only friends can post on each other's wall
+            let is_friend: bool = sqlx::query_scalar(
+                r#"
+                SELECT EXISTS(
+                    SELECT 1 FROM friendships
+                    WHERE status = 'accepted'
+                      AND ((requester_id = $1 AND addressee_id = $2)
+                        OR (requester_id = $2 AND addressee_id = $1))
+                )
+                "#,
+            )
+            .bind(&auth.id)
+            .bind(target)
+            .fetch_one(&state.db)
+            .await?;
+            if !is_friend {
+                return Err(ApiError::Forbidden(
+                    "Only friends can write on this player's wall".into(),
+                ));
+            }
+            target.to_string()
+        }
+        _ => auth.id.clone(),
+    };
+
+    let id = format!("post_{}", uuid::Uuid::new_v4().simple());
+    let images_json = serde_json::to_value(&req.images).unwrap_or_else(|_| json!([]));
+    let videos_json = serde_json::to_value(&req.videos).unwrap_or_else(|_| json!([]));
+    let created_at = sqlx::query_scalar::<_, DateTime<Utc>>(
+        r#"
+        INSERT INTO wall_posts (id, author_id, wall_owner_id, text, images, videos, attached_pack_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING created_at
+        "#,
+    )
+    .bind(&id)
+    .bind(&auth.id)
+    .bind(&wall_owner_id)
+    .bind(&trimmed)
+    .bind(&images_json)
+    .bind(&videos_json)
+    .bind(&req.attached_pack_id)
+    .fetch_one(&state.db)
+    .await?;
+
+    Ok(Json(WallPost {
+        id,
+        author_id: auth.id,
+        wall_owner_id,
+        created_at,
+        text: trimmed,
+        images: req.images,
+        videos: req.videos,
+        attached_pack_id: req.attached_pack_id,
+        likes: 0,
+        liked_by_me: false,
+        comments: vec![],
+    }))
+}
+
+pub async fn delete_wall_post(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(post_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    sqlx::query(
+        "DELETE FROM wall_posts WHERE id = $1 AND (author_id = $2 OR wall_owner_id = $2)",
+    )
+    .bind(&post_id)
+    .bind(&auth.id)
+    .execute(&state.db)
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn toggle_post_like(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(post_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let deleted = sqlx::query("DELETE FROM wall_post_likes WHERE post_id = $1 AND user_id = $2")
+        .bind(&post_id)
+        .bind(&auth.id)
+        .execute(&state.db)
+        .await?;
+
+    let liked = if deleted.rows_affected() > 0 {
+        false
+    } else {
+        sqlx::query("INSERT INTO wall_post_likes (post_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+            .bind(&post_id)
+            .bind(&auth.id)
+            .execute(&state.db)
+            .await?;
+        true
+    };
+
+    let likes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM wall_post_likes WHERE post_id = $1")
+        .bind(&post_id)
+        .fetch_one(&state.db)
+        .await?;
+
+    Ok(Json(json!({ "likedByMe": liked, "likes": likes })))
+}
+
+#[derive(Deserialize)]
+pub struct AddCommentRequest {
+    pub text: String,
+}
+
+pub async fn add_post_comment(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(post_id): Path<String>,
+    Json(req): Json<AddCommentRequest>,
+) -> ApiResult<Json<WallComment>> {
+    let trimmed = req.text.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(ApiError::BadRequest("Comment cannot be empty".into()));
+    }
+
+    let id = format!("cmt_{}", uuid::Uuid::new_v4().simple());
+    let created_at = sqlx::query_scalar::<_, DateTime<Utc>>(
+        "INSERT INTO wall_comments (id, post_id, author_id, text) VALUES ($1, $2, $3, $4) RETURNING created_at",
+    )
+    .bind(&id)
+    .bind(&post_id)
+    .bind(&auth.id)
+    .bind(&trimmed)
+    .fetch_one(&state.db)
+    .await?;
+
+    Ok(Json(WallComment {
+        id,
+        author_id: auth.id,
+        text: trimmed,
+        created_at,
+        likes: 0,
+        liked_by_me: false,
+    }))
+}
+
+pub async fn toggle_comment_like(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(comment_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let deleted =
+        sqlx::query("DELETE FROM wall_comment_likes WHERE comment_id = $1 AND user_id = $2")
+            .bind(&comment_id)
+            .bind(&auth.id)
+            .execute(&state.db)
+            .await?;
+
+    let liked = if deleted.rows_affected() > 0 {
+        false
+    } else {
+        sqlx::query(
+            "INSERT INTO wall_comment_likes (comment_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        )
+        .bind(&comment_id)
+        .bind(&auth.id)
+        .execute(&state.db)
+        .await?;
+        true
+    };
+
+    let likes: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM wall_comment_likes WHERE comment_id = $1")
+            .bind(&comment_id)
+            .fetch_one(&state.db)
+            .await?;
+
+    Ok(Json(json!({ "likedByMe": liked, "likes": likes })))
+}
+
+// ---------- Media & Video Uploads (up to 100 MB, S3 presigned + fallback) ----------
+
+fn media_ext_for_mime(mime: &str) -> Option<&'static str> {
+    match mime.trim().to_ascii_lowercase().as_str() {
+        "video/mp4" => Some("mp4"),
+        "video/webm" => Some("webm"),
+        "video/quicktime" => Some("mov"),
+        "image/png" => Some("png"),
+        "image/jpeg" | "image/jpg" => Some("jpg"),
+        "image/webp" => Some("webp"),
+        "image/gif" => Some("gif"),
+        _ => None,
+    }
+}
+
+fn validate_media_key(raw: &str) -> Result<String, ApiError> {
+    let clean = raw.trim().trim_start_matches('/');
+    if !clean.starts_with("media/") || clean.contains("..") || clean.len() > 256 {
+        return Err(ApiError::BadRequest("Invalid media key".into()));
+    }
+    if !clean
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'))
+    {
+        return Err(ApiError::BadRequest("Invalid media key characters".into()));
+    }
+    Ok(clean.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresignMediaRequest {
+    pub content_type: String,
+    pub size_bytes: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresignMediaResponse {
+    pub key: String,
+    pub upload_url: String,
+    pub media_url: String,
+}
+
+pub async fn presign_media_upload(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<PresignMediaRequest>,
+) -> ApiResult<Json<PresignMediaResponse>> {
+    let s3 = state
+        .s3
+        .as_ref()
+        .ok_or_else(|| ApiError::Internal("Media storage is not configured".into()))?;
+
+    if req.size_bytes <= 0 || req.size_bytes > MAX_MEDIA_BYTES {
+        return Err(ApiError::BadRequest(
+            "File size must be between 1 byte and 100 MB".into(),
+        ));
+    }
+    let ext = media_ext_for_mime(&req.content_type).ok_or_else(|| {
+        ApiError::BadRequest(
+            "Unsupported media format (allowed: MP4, WebM, MOV, PNG, JPEG, WebP, GIF)".into(),
+        )
+    })?;
+
+    let key = format!("media/{}/{}.{}", auth.id, uuid::Uuid::new_v4().simple(), ext);
+    let upload_url = s3.presign_put_url(&key, 900)?;
+    let media_url = format!("/api/v1/media/{key}");
+
+    Ok(Json(PresignMediaResponse {
+        key,
+        upload_url,
+        media_url,
+    }))
+}
+
+pub async fn upload_media_direct(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    mut multipart: Multipart,
+) -> ApiResult<Json<Value>> {
+    let s3 = state
+        .s3
+        .as_ref()
+        .ok_or_else(|| ApiError::Internal("Media storage is not configured".into()))?;
+
+    let mut file_bytes: Option<Vec<u8>> = None;
+    let mut content_type = String::new();
+    let mut file_name = String::new();
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("Malformed upload: {e}")))?
+    {
+        if field.name() == Some("file") {
+            content_type = field.content_type().unwrap_or("").to_string();
+            file_name = field.file_name().unwrap_or("media").to_string();
+            let bytes = field
+                .bytes()
+                .await
+                .map_err(|e| ApiError::BadRequest(format!("Failed reading file: {e}")))?;
+            if bytes.is_empty() || (bytes.len() as i64) > MAX_MEDIA_BYTES {
+                return Err(ApiError::BadRequest(
+                    "File size must be between 1 byte and 100 MB".into(),
+                ));
+            }
+            file_bytes = Some(bytes.to_vec());
+            break;
+        }
+    }
+
+    let bytes = file_bytes.ok_or_else(|| ApiError::BadRequest("Missing 'file' field".into()))?;
+    let ext = media_ext_for_mime(&content_type).ok_or_else(|| {
+        ApiError::BadRequest(
+            "Unsupported media format (allowed: MP4, WebM, MOV, PNG, JPEG, WebP, GIF)".into(),
+        )
+    })?;
+
+    let key = format!("media/{}/{}.{}", auth.id, uuid::Uuid::new_v4().simple(), ext);
+    s3.put_object(&key, &bytes, &content_type).await?;
+
+    Ok(Json(json!({
+        "key": key,
+        "mediaUrl": format!("/api/v1/media/{key}"),
+        "fileName": file_name,
+        "contentType": content_type,
+        "sizeBytes": bytes.len(),
+    })))
+}
+
+/// Redirects to a short-lived presigned S3 GET URL so `<video>` range seeking & CDN streaming work natively.
+pub async fn serve_media(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let s3 = state
+        .s3
+        .as_ref()
+        .ok_or_else(|| ApiError::NotFound("Media storage is not configured".into()))?;
+
+    let clean = validate_media_key(&key)?;
+    let presigned = s3.presign_get_url(&clean, None, 3600)?;
+
+    Ok((
+        StatusCode::FOUND,
+        [
+            (header::LOCATION, presigned),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+    ))
+}

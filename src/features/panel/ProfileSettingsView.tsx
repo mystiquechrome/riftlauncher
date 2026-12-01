@@ -1,0 +1,1213 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowUpRight,
+  Coffee,
+  Download,
+  ExternalLink,
+  FolderCog,
+  Loader2,
+  Minus,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from "@/shared/ui/icons";
+import { PanelHeader } from "@/shared/ui/PanelHeader";
+import {
+  BTN_PRIMARY_SM,
+  BTN_SECONDARY_SM,
+  INPUT_SM,
+  MODAL_BACKDROP,
+  MODAL_CARD,
+  SEGMENT_TRACK,
+  segmentTabClass,
+} from "@/shared/ui/ui";
+import { isTauriRuntime, riftApi } from "@/shared/api/rift";
+import { DEFAULT_ACCENT_COLOR } from "@/shared/color";
+import { formatFileSize, getFileManagerLabel } from "@/shared/i18n";
+import type {
+  JavaInstallProgress,
+  JavaInstallation,
+  Language,
+  UpdateSettingsInput,
+} from "@/shared/types";
+import { useLauncherStore, useT } from "@/app/store";
+import { useUpdaterStore } from "@/shared/updater/updaterStore";
+import {
+  DEFAULT_UI_SCALE,
+  formatUiScalePercent,
+  MAX_UI_SCALE,
+  MIN_UI_SCALE,
+} from "@/shared/zoom";
+import { AccentColorPicker, RGB_ACCENTS } from "@/shared/ui/AccentColorPicker";
+import { RangeSlider } from "@/shared/ui/RangeSlider";
+import { ScrollArea } from "@/shared/ui/ScrollArea";
+import { Switch } from "@/shared/ui/Switch";
+
+const INTERFACE_ACCENTS = [DEFAULT_ACCENT_COLOR, RGB_ACCENTS[0], RGB_ACCENTS[2]];
+
+export function ProfileSettingsView() {
+  const { t } = useT();
+  const toggleProfileSettings = useLauncherStore(
+    (s) => s.toggleProfileSettings
+  );
+  const openGameSettings = useLauncherStore((s) => s.openGameSettings);
+  const setAppLanguage = useLauncherStore((s) => s.setLanguage);
+  const storeLanguage = useLauncherStore((s) => s.language);
+  const accentColor = useLauncherStore((s) => s.accentColor);
+  const setAccentColor = useLauncherStore((s) => s.setAccentColor);
+  const uiScale = useLauncherStore((s) => s.uiScale);
+  const zoomIn = useLauncherStore((s) => s.zoomIn);
+  const zoomOut = useLauncherStore((s) => s.zoomOut);
+  const resetUiScale = useLauncherStore((s) => s.resetUiScale);
+  const pushToast = useLauncherStore((s) => s.pushToast);
+  const queryClient = useQueryClient();
+
+  const { data: settings } = useQuery({
+    queryKey: ["settings"],
+    queryFn: riftApi.getSettings,
+  });
+
+  const { mutateAsync: updateSettings } = useMutation({
+    mutationFn: riftApi.updateSettings,
+    scope: { id: "launcher-settings" },
+  });
+
+  const { data: platform } = useQuery({
+    queryKey: ["platform"],
+    queryFn: riftApi.getPlatformInfo,
+  });
+
+  const { data: storageStats, refetch: refetchStorage } = useQuery({
+    queryKey: ["storage-stats"],
+    queryFn: riftApi.getStorageStats,
+  });
+
+  const { data: globalMcPreset } = useQuery({
+    queryKey: ["global-mc-options"],
+    queryFn: riftApi.getGlobalMcOptions,
+  });
+  const globalMcCount = Object.keys(globalMcPreset?.options ?? {}).length;
+
+  const { data: managedJavas = [], refetch: refetchManagedJavas } = useQuery({
+    queryKey: ["managed-javas"],
+    queryFn: riftApi.listManagedJavas,
+    staleTime: 15_000,
+  });
+
+  const { data: dataDirInfo, refetch: refetchDataDirInfo } = useQuery({
+    queryKey: ["data-dir-info"],
+    queryFn: riftApi.getDataDirInfo,
+    staleTime: 30_000,
+  });
+
+  const [installingJavaMajor, setInstallingJavaMajor] = useState<number | null>(
+    null
+  );
+  const [javaInstallProgress, setJavaInstallProgress] =
+    useState<JavaInstallProgress | null>(null);
+  const [removingJavaMajor, setRemovingJavaMajor] = useState<number | null>(
+    null
+  );
+
+  // Custom data_dir modal state
+  const [dataDirModalOpen, setDataDirModalOpen] = useState(false);
+  const [draftDataDir, setDraftDataDir] = useState("");
+  const [migrateDataDir, setMigrateDataDir] = useState(true);
+  const [changingDataDir, setChangingDataDir] = useState(false);
+
+  const [memoryMb, setMemoryMb] = useState(4096);
+  const [downloads, setDownloads] = useState(8);
+  const [closeOnLaunch, setCloseOnLaunch] = useState(false);
+  const [javaPath, setJavaPath] = useState("");
+  const [language, setLanguage] = useState<Language>(storeLanguage);
+  const [hydrated, setHydrated] = useState(false);
+
+  const [detectedJava, setDetectedJava] = useState<JavaInstallation[] | null>(
+    null
+  );
+  const [detectingJava, setDetectingJava] = useState(false);
+  const updateStatus = useUpdaterStore((s) => s.status);
+  const updateVersion = useUpdaterStore((s) => s.availableVersion);
+  const updateCanAutoInstall = useUpdaterStore((s) => s.canAutoInstall);
+  const updateFallbackUrl = useUpdaterStore((s) => s.fallbackDownloadUrl);
+  const updateDownloadedBytes = useUpdaterStore((s) => s.downloadedBytes);
+  const updateTotalBytes = useUpdaterStore((s) => s.totalBytes);
+  const updateErrorMessage = useUpdaterStore((s) => s.errorMessage);
+  const checkForUpdate = useUpdaterStore((s) => s.checkForUpdate);
+  const installUpdate = useUpdaterStore((s) => s.installUpdate);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">(
+    "idle"
+  );
+
+  const lastSavedJsonRef = useRef<string>("");
+  const debounceTimerRef = useRef<number | null>(null);
+  const savedFadeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!settings || hydrated) return;
+    const initLang = settings.language ?? storeLanguage;
+    const initPayload: UpdateSettingsInput = {
+      defaultMemoryMb: settings.defaultMemoryMb,
+      maxConcurrentDownloads: settings.maxConcurrentDownloads,
+      closeOnLaunch: settings.closeOnLaunch,
+      customJavaPath: settings.customJavaPath?.trim() || null,
+      language: initLang,
+      accentColor: settings.accentColor ?? DEFAULT_ACCENT_COLOR,
+    };
+    setMemoryMb(initPayload.defaultMemoryMb);
+    setDownloads(initPayload.maxConcurrentDownloads);
+    setCloseOnLaunch(initPayload.closeOnLaunch);
+    setJavaPath(initPayload.customJavaPath ?? "");
+    setLanguage(initLang);
+    lastSavedJsonRef.current = JSON.stringify(initPayload);
+    setHydrated(true);
+  }, [settings, hydrated, storeLanguage]);
+
+  const currentPayload = useMemo<UpdateSettingsInput>(
+    () => ({
+      defaultMemoryMb: memoryMb,
+      maxConcurrentDownloads: Math.min(32, Math.max(1, downloads || 1)),
+      closeOnLaunch,
+      customJavaPath: javaPath.trim() || null,
+      language,
+      accentColor,
+    }),
+    [memoryMb, downloads, closeOnLaunch, javaPath, language, accentColor]
+  );
+
+  const latestPayloadRef = useRef(currentPayload);
+  const latestPayloadJsonRef = useRef(JSON.stringify(currentPayload));
+  latestPayloadRef.current = currentPayload;
+  latestPayloadJsonRef.current = JSON.stringify(currentPayload);
+
+  const persistSettings = useCallback(
+    async (payload: UpdateSettingsInput, payloadJson: string) => {
+      const previousJson = lastSavedJsonRef.current;
+      lastSavedJsonRef.current = payloadJson;
+      setSaveState("saving");
+      try {
+        const updated = await updateSettings(payload);
+        if (latestPayloadJsonRef.current !== payloadJson) return;
+        setAppLanguage(updated.language);
+        queryClient.setQueryData(["settings"], updated);
+        setSaveState("saved");
+        if (savedFadeTimerRef.current !== null) {
+          window.clearTimeout(savedFadeTimerRef.current);
+        }
+        savedFadeTimerRef.current = window.setTimeout(() => {
+          setSaveState("idle");
+        }, 1600);
+      } catch (err) {
+        if (lastSavedJsonRef.current === payloadJson) {
+          lastSavedJsonRef.current = previousJson;
+        }
+        if (latestPayloadJsonRef.current !== payloadJson) return;
+        setSaveState("idle");
+        pushToast(err, "error");
+      }
+    },
+    [queryClient, setAppLanguage, pushToast, updateSettings]
+  );
+
+  // Debounced autosave
+  useEffect(() => {
+    if (!hydrated) return;
+    const nextJson = latestPayloadJsonRef.current;
+    if (nextJson === lastSavedJsonRef.current) return;
+
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+    }
+    debounceTimerRef.current = window.setTimeout(() => {
+      debounceTimerRef.current = null;
+      void persistSettings(
+        latestPayloadRef.current,
+        latestPayloadJsonRef.current
+      );
+    }, 320);
+
+    return () => {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, [currentPayload, hydrated, persistSettings]);
+
+  // Flush pending autosave on unmount
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+      if (savedFadeTimerRef.current !== null) {
+        window.clearTimeout(savedFadeTimerRef.current);
+      }
+      if (
+        lastSavedJsonRef.current &&
+        latestPayloadJsonRef.current !== lastSavedJsonRef.current
+      ) {
+        void updateSettings(latestPayloadRef.current)
+          .then((updated) => queryClient.setQueryData(["settings"], updated))
+          .catch((err) => pushToast(err, "error"));
+      }
+    };
+  }, [pushToast, queryClient, updateSettings]);
+
+  const totalSysMb = platform?.totalMemoryMb ?? 16384;
+  const maxRamMb = Math.max(
+    4096,
+    Math.floor((totalSysMb * 0.85) / 512) * 512
+  );
+  const recRamRange: [number, number] = [
+    2048,
+    Math.min(
+      8192,
+      Math.max(4096, Math.floor((totalSysMb * 0.5) / 512) * 512)
+    ),
+  ];
+
+  const clearCacheMutation = useMutation({
+    mutationFn: riftApi.clearCache,
+    onSuccess: (stats) => {
+      queryClient.setQueryData(["storage-stats"], stats);
+      pushToast(t("cacheCleared"));
+    },
+    onError: (err) => pushToast(err, "error"),
+  });
+
+  const handleBrowseJava = async () => {
+    try {
+      const picked = await riftApi.pickJavaBinary();
+      if (picked) setJavaPath(picked);
+    } catch (err) {
+      pushToast(err, "error");
+    }
+  };
+
+  const handleDetectJava = async () => {
+    setDetectingJava(true);
+    try {
+      const list = await riftApi.detectJavaInstallations();
+      setDetectedJava(list);
+      if (list.length === 0) {
+        pushToast(t("noJavaFound"));
+      }
+    } catch (err) {
+      pushToast(err, "error");
+    } finally {
+      setDetectingJava(false);
+    }
+  };
+
+  const handleCheckUpdates = async () => {
+    await checkForUpdate({ silent: false });
+  };
+
+  const handleInstallUpdate = async () => {
+    try {
+      await installUpdate();
+    } catch (err) {
+      pushToast(err, "error");
+    }
+  };
+
+  const handleInstallManagedJava = async (major: number) => {
+    if (installingJavaMajor !== null) return;
+    setInstallingJavaMajor(major);
+    setJavaInstallProgress({
+      major,
+      stage: t("javaInstalling"),
+      progress: 4,
+      speedBytesPerSec: null,
+    });
+    try {
+      await riftApi.installManagedJava(major, (p) => {
+        setJavaInstallProgress(p);
+      });
+      await refetchManagedJavas();
+      void refetchStorage();
+      pushToast(`${t("javaInstalledToast")} ${major}`);
+    } catch (err) {
+      pushToast(err, "error");
+    } finally {
+      setInstallingJavaMajor(null);
+      setJavaInstallProgress(null);
+    }
+  };
+
+  const handleRemoveManagedJava = async (major: number) => {
+    if (removingJavaMajor !== null) return;
+    setRemovingJavaMajor(major);
+    try {
+      const updated = await riftApi.removeManagedJava(major);
+      queryClient.setQueryData(["managed-javas"], updated);
+      void refetchStorage();
+      pushToast(`${t("javaRemovedToast")} ${major}`);
+    } catch (err) {
+      pushToast(err, "error");
+    } finally {
+      setRemovingJavaMajor(null);
+    }
+  };
+
+  const handleOpenDataDirModal = () => {
+    setDraftDataDir(dataDirInfo?.configuredDir ?? settings?.dataDir ?? "");
+    setMigrateDataDir(true);
+    setDataDirModalOpen(true);
+  };
+
+  const handlePickDataDirFolder = async () => {
+    try {
+      const picked = await riftApi.pickFolder(t("dataDirModalTitle"));
+      if (picked) {
+        setDraftDataDir(picked);
+      }
+    } catch (err) {
+      pushToast(err, "error");
+    }
+  };
+
+  const handleApplyDataDir = async (resetToDefault = false) => {
+    if (changingDataDir) return;
+    setChangingDataDir(true);
+    try {
+      const target = resetToDefault ? null : draftDataDir.trim() || null;
+      const res = await riftApi.setCustomDataDir(target, migrateDataDir);
+      queryClient.setQueryData(["data-dir-info"], res.info);
+      void refetchDataDirInfo();
+      setDataDirModalOpen(false);
+      pushToast(t("dataDirUpdatedToast"));
+    } catch (err) {
+      pushToast(err, "error");
+    } finally {
+      setChangingDataDir(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!dataDirModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !changingDataDir) {
+        e.preventDefault();
+        setDataDirModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [dataDirModalOpen, changingDataDir]);
+
+  const fileManagerLabel = getFileManagerLabel(platform?.os);
+
+  // Storage bar segments
+  const storageSegments = useMemo(() => {
+    if (!storageStats) return [];
+    const items = [
+      {
+        label: t("storageInstances"),
+        bytes: storageStats.instancesBytes,
+        color: "#4f8df7",
+      },
+      {
+        label: t("storageAssets"),
+        bytes: storageStats.assetsBytes,
+        color: "#3cc678",
+      },
+      {
+        label: t("storageLibraries"),
+        bytes: storageStats.librariesBytes,
+        color: "#e5924c",
+      },
+      {
+        label: t("storageJava"),
+        bytes: storageStats.javaBytes,
+        color: "#a78bfa",
+      },
+      {
+        label: t("storageCache"),
+        bytes: storageStats.cacheBytes,
+        color: "rgba(255,255,255,0.32)",
+      },
+    ].filter((s) => s.bytes > 0);
+    const total = Math.max(
+      1,
+      storageStats.totalBytes || items.reduce((a, b) => a + b.bytes, 0)
+    );
+    return items.map((item) => ({
+      ...item,
+      pct: Math.max(2, (item.bytes / total) * 100),
+    }));
+  }, [storageStats, t]);
+
+  return (
+    <div className="h-full flex flex-col">
+      {/* Minimal top header */}
+      <PanelHeader
+        onBack={toggleProfileSettings}
+        backTitle={`${t("back")} (Esc)`}
+        title={t("settingsTitle")}
+        actions={
+          <span
+            className={`text-[11.5px] transition-colors ${
+              saveState === "saved" ? "text-accent-text/80" : "text-(color:--text-muted)/60"
+            }`}
+          >
+            {saveState === "saving"
+              ? t("saving")
+              : saveState === "saved"
+                ? t("savedStatus")
+                : t("autosaveLabel")}
+          </span>
+        }
+      />
+
+      {/* Flat single-surface scrollable settings */}
+      <ScrollArea
+        className="flex-1 min-h-0"
+        viewportClassName="pr-3.5"
+        trackInset={4}
+        fadeEdges
+      >
+        <div className="divide-y divide-(--border-subtle)">
+          {/* Default RAM */}
+          <div className="py-4 space-y-2.5">
+            <div className="flex items-center justify-between text-[13px]">
+              <span className="text-(color:--text-secondary)">{t("defaultMemory")}</span>
+              <span className="font-medium tabular-nums text-(color:--text-primary)">
+                {(memoryMb / 1024).toFixed(1)} GB
+              </span>
+            </div>
+            <RangeSlider
+              min={1024}
+              max={maxRamMb}
+              step={512}
+              value={Math.min(maxRamMb, memoryMb)}
+              onChange={setMemoryMb}
+              recommendedRange={recRamRange}
+              ariaLabel="Default memory in megabytes"
+            />
+          </div>
+
+          {/* Concurrent downloads */}
+          <div className="py-3.5 flex items-center justify-between gap-4">
+            <span className="text-[13px] text-white/70">
+              {t("concurrentDownloads")}
+            </span>
+            <div className="inline-flex items-center rounded-lg bg-(--bg-control) border border-white/[0.07] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setDownloads((v) => Math.max(1, v - 1))}
+                aria-label="Decrease concurrent downloads"
+                className="w-7 h-7 flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+              >
+                <Minus className="w-3 h-3" />
+              </button>
+              <input
+                type="number"
+                min={1}
+                max={32}
+                value={downloads}
+                onChange={(e) =>
+                  setDownloads(
+                    Math.min(32, Math.max(1, Number(e.target.value) || 1))
+                  )
+                }
+                className="w-9 h-7 bg-transparent text-[12.5px] tabular-nums text-(color:--text-primary) text-center focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setDownloads((v) => Math.min(32, v + 1))}
+                aria-label="Increase concurrent downloads"
+                className="w-7 h-7 flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+
+          {/* Global Minecraft settings preset shortcut */}
+          <div className="py-3.5 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-7 h-7 rounded-lg bg-accent/15 text-accent-text flex items-center justify-center shrink-0">
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[13px] text-white/80 truncate">
+                  {t("mcSettingsPresetRowLabel")}
+                </div>
+                <div className="text-[11px] text-white/38 truncate">
+                  {globalMcCount > 0
+                    ? `${globalMcCount} ${t("mcSettingsSidebarCount")} · ${
+                        globalMcPreset?.defaultMode === "sync"
+                          ? t("mcSettingsModeSync")
+                          : globalMcPreset?.defaultMode === "once"
+                            ? t("mcSettingsModeOnce")
+                            : t("mcSettingsModeOff")
+                      }`
+                    : t("mcSettingsPresetRowEmpty")}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={openGameSettings}
+              className="h-7.5 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] text-[12px] text-white/85 hover:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            >
+              <span>{t("mcSettingsConfigure")}</span>
+              <ArrowUpRight className="w-3.5 h-3.5 opacity-70" />
+            </button>
+          </div>
+
+          {/* Hide on launch */}
+          <div className="py-3.5 flex items-center justify-between gap-4">
+            <span className="text-[13px] text-white/70">
+              {t("hideOnLaunch")}
+            </span>
+            <Switch
+              checked={closeOnLaunch}
+              onChange={setCloseOnLaunch}
+              ariaLabel={t("hideOnLaunch")}
+            />
+          </div>
+
+          {/* Language */}
+          <div className="py-3.5 flex items-center justify-between gap-4">
+            <span className="text-[13px] text-(color:--text-secondary)">
+              {t("languageLabel")}
+            </span>
+            <div className={SEGMENT_TRACK}>
+              {(
+                [
+                  { id: "en", label: "English" },
+                  { id: "ru", label: "Русский" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setLanguage(opt.id);
+                    setAppLanguage(opt.id);
+                  }}
+                  className={segmentTabClass(language === opt.id, "sm")}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Interface scale */}
+          <div className="py-3.5 flex items-center justify-between gap-4">
+            <span className="text-[13px] text-white/70">
+              {t("uiScaleLabel")}
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              {uiScale !== DEFAULT_UI_SCALE && (
+                <button
+                  type="button"
+                  onClick={() => resetUiScale({ showHud: false })}
+                  title={t("zoomReset")}
+                  className="text-[11.5px] text-white/45 hover:text-white transition-colors cursor-pointer"
+                >
+                  {formatUiScalePercent(DEFAULT_UI_SCALE)}
+                </button>
+              )}
+              <div className="inline-flex items-center rounded-lg bg-(--bg-control) border border-white/[0.07] overflow-hidden">
+                <button
+                  type="button"
+                  disabled={uiScale <= MIN_UI_SCALE}
+                  onClick={() => zoomOut({ showHud: false })}
+                  title={t("zoomOut")}
+                  aria-label={t("zoomOut")}
+                  className="w-7 h-7 flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <span className="w-11 h-7 flex items-center justify-center text-[12px] tabular-nums text-(color:--text-primary)">
+                  {formatUiScalePercent(uiScale)}
+                </span>
+                <button
+                  type="button"
+                  disabled={uiScale >= MAX_UI_SCALE}
+                  onClick={() => zoomIn({ showHud: false })}
+                  title={t("zoomIn")}
+                  aria-label={t("zoomIn")}
+                  className="w-7 h-7 flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="py-3.5 flex items-center justify-between gap-4">
+            <span className="text-[13px] text-white/70">{t("accentColorLabel")}</span>
+            <div className="flex items-center gap-3">
+              <span className="font-mono text-[11px] text-(color:--text-muted)">
+                {accentColor.toUpperCase()}
+              </span>
+              <AccentColorPicker
+                value={accentColor}
+                onChange={setAccentColor}
+                presets={INTERFACE_ACCENTS}
+                size="md"
+                customColorLabel={t("customAccentColor")}
+                selectColorLabel={t("selectAccentColor")}
+              />
+            </div>
+          </div>
+
+          {/* Managed Eclipse Temurin Java runtimes */}
+          <div className="py-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[13px] text-white/75 flex items-center gap-2">
+                  <Coffee className="w-3.5 h-3.5 text-white/45 shrink-0" />
+                  <span>{t("javaManagerTitle")}</span>
+                </div>
+                <div className="text-[11px] text-white/38 mt-0.5">
+                  {t("javaManagerDesc")}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {managedJavas.map((rt) => {
+                const isInstallingThis = installingJavaMajor === rt.major;
+                const isRemovingThis = removingJavaMajor === rt.major;
+                const busy =
+                  installingJavaMajor !== null || removingJavaMajor !== null;
+                return (
+                  <div
+                    key={rt.major}
+                    className={`rounded-xl border px-3 py-2.5 space-y-2 transition-colors ${
+                      rt.installed
+                        ? "bg-white/[0.03] border-white/[0.08]"
+                        : "bg-white/[0.015] border-white/[0.055]"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              rt.installed ? "bg-accent-text" : "bg-white/22"
+                            }`}
+                          />
+                          <span className="text-[12.5px] font-medium text-(color:--text-primary)">
+                            Java {rt.major}
+                          </span>
+                          <span className="text-[10.5px] text-white/36 font-mono">
+                            {rt.recommendedFor}
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] text-white/42 font-mono tabular-nums mt-0.5 truncate">
+                          {rt.installed
+                            ? `${rt.version ?? `Temurin ${rt.major}`} · ${formatFileSize(rt.sizeBytes)}`
+                            : t("javaNotInstalledBadge")}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {rt.installed ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void handleInstallManagedJava(rt.major)
+                              }
+                              title={t("javaReinstallBtn")}
+                              aria-label={t("javaReinstallBtn")}
+                              className="h-6 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.11] text-[10.5px] text-white/70 hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                            >
+                              {isInstallingThis ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <RotateCcw className="w-3 h-3" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void handleRemoveManagedJava(rt.major)
+                              }
+                              title={t("javaRemoveBtn")}
+                              aria-label={t("javaRemoveBtn")}
+                              className="h-6 px-2 rounded-md bg-white/[0.04] hover:bg-red-500/18 text-[10.5px] text-white/45 hover:text-red-300 inline-flex items-center transition-colors cursor-pointer disabled:opacity-40"
+                            >
+                              {isRemovingThis ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-3 h-3" />
+                              )}
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void handleInstallManagedJava(rt.major)
+                            }
+                            className="h-6 px-2.5 rounded-md bg-white/[0.07] hover:bg-white/[0.14] text-[11px] text-white/85 hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                          >
+                            {isInstallingThis ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Download className="w-3 h-3" />
+                            )}
+                            <span>
+                              {isInstallingThis
+                                ? t("javaInstalling")
+                                : t("javaInstallBtn")}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isInstallingThis && javaInstallProgress && (
+                      <div className="space-y-1">
+                        <div className="h-1 rounded-full bg-white/[0.08] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-accent transition-[width] duration-200"
+                            style={{
+                              width: `${Math.max(4, Math.min(100, javaInstallProgress.progress))}%`,
+                            }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] font-mono text-white/40 tabular-nums">
+                          <span className="truncate">
+                            {javaInstallProgress.stage}
+                          </span>
+                          <span>{Math.round(javaInstallProgress.progress)}%</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Default Java path */}
+          <div className="py-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[12.5px] text-white/65">
+                {t("javaPathGlobal")}
+              </label>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={detectingJava}
+                  onClick={() => void handleDetectJava()}
+                  className="h-6 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-[11px] text-white/70 hover:text-white transition-colors cursor-pointer disabled:opacity-45"
+                >
+                  {detectingJava ? t("detecting") : t("detect")}
+                </button>
+                {isTauriRuntime() && (
+                  <button
+                    type="button"
+                    onClick={() => void handleBrowseJava()}
+                    className="h-6 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-[11px] text-white/70 hover:text-white transition-colors cursor-pointer"
+                  >
+                    {t("browse")}
+                  </button>
+                )}
+              </div>
+            </div>
+            <input
+              type="text"
+              value={javaPath}
+              onChange={(e) => setJavaPath(e.target.value)}
+              placeholder={t("automatic")}
+              spellCheck={false}
+              className={`w-full ${INPUT_SM} font-mono`}
+            />
+            {detectedJava && detectedJava.length > 0 && (
+              <div className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-1 space-y-0.5">
+                {detectedJava.map((j) => (
+                  <button
+                    key={j.path}
+                    type="button"
+                    onClick={() => {
+                      setJavaPath(j.path);
+                      setDetectedJava(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-md text-left flex items-center justify-between gap-2 text-[11.5px] text-white/75 hover:bg-white/[0.06] hover:text-white transition-colors cursor-pointer"
+                  >
+                    <span className="truncate font-mono">{j.path}</span>
+                    <span className="shrink-0 text-[10.5px] text-white/40 tabular-nums">
+                      {j.vendor} {j.version}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Data folder & Disk usage bar (replaces 6 nested cards) */}
+          <div className="py-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] text-white/75 flex items-center gap-2">
+                  <span>{t("storageTitle")}</span>
+                  {storageStats && (
+                    <span className="text-[12px] text-white/40 tabular-nums">
+                      {formatFileSize(storageStats.totalBytes)}
+                    </span>
+                  )}
+                  {dataDirInfo?.isCustom && (
+                    <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent-text text-[10px] font-medium">
+                      custom
+                    </span>
+                  )}
+                </div>
+                <div className="text-[11px] font-mono text-white/30 truncate mt-0.5 select-text">
+                  {settings?.dataDir ?? "..."}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0 text-[12px] ml-auto">
+                <button
+                  type="button"
+                  onClick={() => void refetchStorage()}
+                  title={t("refresh")}
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-white/38 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={clearCacheMutation.isPending}
+                  onClick={() => clearCacheMutation.mutate()}
+                  className="text-white/55 hover:text-white transition-colors cursor-pointer disabled:opacity-45"
+                >
+                  {t("clearCache")}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenDataDirModal}
+                  className="h-7 px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.11] text-white/75 hover:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <FolderCog className="w-3.5 h-3.5 opacity-75" />
+                  <span>{t("dataDirChangeBtn")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    settings && riftApi.openFolder(settings.dataDir)
+                  }
+                  className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] text-white/80 hover:text-white transition-colors cursor-pointer"
+                >
+                  {fileManagerLabel}
+                </button>
+              </div>
+            </div>
+
+            {dataDirInfo?.restartRequired && (
+              <div className="rounded-xl bg-accent/[0.09] border border-accent-text/25 px-3 py-2 flex items-center justify-between gap-2 text-[11.5px]">
+                <div className="min-w-0">
+                  <div className="text-accent-text font-medium">
+                    {t("dataDirRestartBanner")}
+                  </div>
+                  <div className="text-[10.5px] font-mono text-white/50 truncate">
+                    {dataDirInfo.configuredDir}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void riftApi.restartApp()}
+                  className="h-7 px-3 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] font-medium btn-bevel shrink-0 transition-colors cursor-pointer"
+                >
+                  {t("dataDirRestartBtn")}
+                </button>
+              </div>
+            )}
+
+            {storageStats && storageSegments.length > 0 && (
+              <div className="space-y-2">
+                <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden flex gap-0.5">
+                  {storageSegments.map((seg) => (
+                    <div
+                      key={seg.label}
+                      style={{ width: `${seg.pct}%`, backgroundColor: seg.color }}
+                      title={`${seg.label}: ${formatFileSize(seg.bytes)}`}
+                    />
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-white/40 tabular-nums">
+                  {storageSegments.map((seg) => (
+                    <span
+                      key={seg.label}
+                      className="inline-flex items-center gap-1.5"
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: seg.color }}
+                      />
+                      <span>
+                        {seg.label} {formatFileSize(seg.bytes)}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Updates & version */}
+          <div className="py-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="text-[12px] text-white/45 min-w-0">
+                <span className="text-white/70 font-medium">
+                  rift v{platform?.appVersion ?? "0.1.0"}
+                </span>
+                <span className="mx-1.5 text-white/20">·</span>
+                <span>
+                  {updateStatus === "available" && updateVersion
+                    ? `${t("updateAvailable")} v${updateVersion}`
+                    : updateStatus === "downloading"
+                      ? updateTotalBytes
+                        ? `${t("updateDownloading")} ${Math.min(
+                            100,
+                            Math.round(
+                              (updateDownloadedBytes / updateTotalBytes) * 100
+                            )
+                          )}%`
+                        : t("updateDownloading")
+                      : updateStatus === "ready"
+                        ? t("updateReadyWaitingGame")
+                        : updateStatus === "installing"
+                          ? t("updateInstalling")
+                          : updateStatus === "error"
+                            ? updateErrorMessage || t("updateCheckError")
+                            : updateStatus === "up_to_date"
+                              ? t("upToDate")
+                              : platform?.target ?? "macos-arm64"}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2.5 shrink-0">
+                {(updateStatus === "available" || updateStatus === "ready") &&
+                  updateVersion && (
+                    <button
+                      type="button"
+                      onClick={() => void handleInstallUpdate()}
+                      className="h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] font-medium btn-bevel inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      {updateStatus === "ready" ? (
+                        <span>{t("updateRestartNowBtn")}</span>
+                      ) : updateCanAutoInstall ? (
+                        <>
+                          <Download className="w-3 h-3" />
+                          <span>{t("updateInstallRestartBtn")}</span>
+                        </>
+                      ) : (
+                        <>
+                          <ExternalLink className="w-3 h-3" />
+                          <span>{t("updateDownloadBtn")}</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                {updateStatus === "error" && updateFallbackUrl && (
+                  <button
+                    type="button"
+                    onClick={() => void riftApi.openUrl(updateFallbackUrl)}
+                    className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] text-white/80 hover:text-white text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>{t("updateDownloadBtn")}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={
+                    updateStatus === "checking" ||
+                    updateStatus === "downloading" ||
+                    updateStatus === "installing"
+                  }
+                  onClick={() => void handleCheckUpdates()}
+                  className="text-[12px] text-white/55 hover:text-white transition-colors cursor-pointer disabled:opacity-45 shrink-0"
+                >
+                  {updateStatus === "checking"
+                    ? t("checkingUpdates")
+                    : t("checkUpdates")}
+                </button>
+              </div>
+            </div>
+
+            {(updateStatus === "downloading" ||
+              updateStatus === "installing") && (
+              <div className="space-y-1">
+                <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+                  <div
+                    className="h-full bg-accent transition-[width] duration-150"
+                    style={{
+                      width:
+                        updateStatus === "installing"
+                          ? "100%"
+                          : updateTotalBytes && updateTotalBytes > 0
+                            ? `${Math.min(
+                                100,
+                                Math.round(
+                                  (updateDownloadedBytes / updateTotalBytes) *
+                                    100
+                                )
+                              )}%`
+                            : "35%",
+                    }}
+                  />
+                </div>
+                {updateTotalBytes && updateTotalBytes > 0 && (
+                  <div className="text-[10.5px] text-white/35 tabular-nums text-right">
+                    {formatFileSize(updateDownloadedBytes)} /{" "}
+                    {formatFileSize(updateTotalBytes)}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </ScrollArea>
+
+      {/* Custom Data Directory Modal */}
+      {dataDirModalOpen &&
+        createPortal(
+          <div
+            onClick={() => {
+              if (!changingDataDir) setDataDirModalOpen(false);
+            }}
+            className={MODAL_BACKDROP}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => e.stopPropagation()}
+              className={`${MODAL_CARD} w-full max-w-[440px] p-4 space-y-3.5 popover-enter`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[14px] font-semibold text-(color:--text-primary) flex items-center gap-2">
+                    <FolderCog className="w-4 h-4 text-accent-text" />
+                    <span>{t("dataDirModalTitle")}</span>
+                  </h3>
+                  <p className="text-[11.5px] text-(color:--text-muted) mt-1 leading-relaxed">
+                    {t("dataDirModalDesc")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={changingDataDir}
+                  onClick={() => setDataDirModalOpen(false)}
+                  className="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-1">
+                <div className="text-[11px] text-(color:--text-muted)">
+                  {t("dataDirCurrentLabel")}
+                </div>
+                <div className="px-2.5 py-1.5 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[11px] font-mono text-(color:--text-secondary) truncate select-text">
+                  {dataDirInfo?.activeDir ?? settings?.dataDir ?? "..."}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] text-(color:--text-muted)">
+                    {t("dataDirTargetLabel")}
+                  </label>
+                  {isTauriRuntime() && (
+                    <button
+                      type="button"
+                      disabled={changingDataDir}
+                      onClick={() => void handlePickDataDirFolder()}
+                      className="text-[11px] text-accent-text hover:underline cursor-pointer disabled:opacity-40"
+                    >
+                      {t("dataDirChooseFolder")}
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={draftDataDir}
+                  onChange={(e) => setDraftDataDir(e.target.value)}
+                  spellCheck={false}
+                  className={`w-full ${INPUT_SM} font-mono text-[11.5px]`}
+                />
+              </div>
+
+              <div className="rounded-xl bg-white/[0.03] border border-(--border-subtle) p-3 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[12px] text-(color:--text-primary)">
+                    {t("dataDirMigrateLabel")}
+                  </div>
+                  <div className="text-[11px] text-(color:--text-muted) mt-0.5 leading-relaxed">
+                    {t("dataDirMigrateHint")}
+                  </div>
+                </div>
+                <Switch
+                  checked={migrateDataDir}
+                  onChange={setMigrateDataDir}
+                  ariaLabel={t("dataDirMigrateLabel")}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                {dataDirInfo?.isCustom ? (
+                  <button
+                    type="button"
+                    disabled={changingDataDir}
+                    onClick={() => void handleApplyDataDir(true)}
+                    className={BTN_SECONDARY_SM}
+                  >
+                    {t("dataDirResetBtn")}
+                  </button>
+                ) : (
+                  <div />
+                )}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={changingDataDir}
+                    onClick={() => setDataDirModalOpen(false)}
+                    className={BTN_SECONDARY_SM}
+                  >
+                    {t("cancel")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={changingDataDir || !draftDataDir.trim()}
+                    onClick={() => void handleApplyDataDir(false)}
+                    className={BTN_PRIMARY_SM}
+                  >
+                    {changingDataDir && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
+                    <span>
+                      {changingDataDir
+                        ? t("dataDirApplying")
+                        : t("dataDirApplyBtn")}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+}

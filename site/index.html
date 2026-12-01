@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Rift</title>
+    <meta name="description" content="Rift — Minecraft: Java Edition Launcher" />
+    <meta name="theme-color" content="#090a0c" />
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      :root {
+        --bg: #090a0c;
+        --text: #f3f5f7;
+        --muted: rgba(243, 245, 247, 0.48);
+        --border: rgba(255, 255, 255, 0.09);
+        --surface: rgba(255, 255, 255, 0.04);
+        --accent: #cfe391;
+        --accent-hover: #dbf09c;
+        --on-accent: #101408;
+      }
+
+      html,
+      body {
+        height: 100%;
+        width: 100%;
+        overflow: hidden;
+        background-color: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter",
+          "Segoe UI", Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        user-select: none;
+      }
+
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+        background-image:
+          radial-gradient(
+            620px circle at 50% 42%,
+            rgba(207, 227, 145, 0.085),
+            transparent 65%
+          ),
+          radial-gradient(
+            900px circle at 50% 110%,
+            rgba(255, 255, 255, 0.03),
+            transparent 60%
+          );
+      }
+
+      .hero {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 24px;
+        padding: 24px;
+        animation: fadeIn 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+      }
+
+      .brand {
+        font-size: clamp(56px, 9vw, 84px);
+        font-weight: 700;
+        letter-spacing: -0.045em;
+        line-height: 1;
+        color: var(--text);
+      }
+
+      .actions {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .download-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        height: 46px;
+        padding: 0 28px;
+        border-radius: 12px;
+        border: none;
+        background: var(--accent);
+        color: var(--on-accent);
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        text-decoration: none;
+        cursor: pointer;
+        transition:
+          transform 140ms ease,
+          background-color 140ms ease,
+          box-shadow 180ms ease;
+        box-shadow: 0 10px 30px -12px rgba(207, 227, 145, 0.55);
+      }
+
+      .download-btn:hover {
+        background: var(--accent-hover);
+        transform: translateY(-1px);
+        box-shadow: 0 14px 36px -12px rgba(207, 227, 145, 0.65);
+      }
+
+      .download-btn:active {
+        transform: translateY(0);
+      }
+
+      .download-btn[aria-disabled="true"] {
+        opacity: 0.65;
+        cursor: default;
+        pointer-events: none;
+      }
+
+      .download-btn svg {
+        width: 17px;
+        height: 17px;
+      }
+
+      .meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12.5px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .dot {
+        width: 3px;
+        height: 3px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.22);
+      }
+
+      .platforms {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin-top: 2px;
+      }
+
+      .platforms a {
+        font-size: 12px;
+        color: rgba(243, 245, 247, 0.36);
+        text-decoration: none;
+        transition: color 140ms ease;
+      }
+
+      .platforms a:hover {
+        color: rgba(243, 245, 247, 0.8);
+      }
+
+      @keyframes fadeIn {
+        from {
+          opacity: 0;
+          transform: translateY(8px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="hero">
+      <h1 class="brand">Rift</h1>
+
+      <div class="actions">
+        <a id="download-btn" class="download-btn" href="#" aria-disabled="true">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.1"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 3v12" />
+            <path d="m7 11 5 5 5-5" />
+            <path d="M5 20h14" />
+          </svg>
+          <span id="download-label">Скачать</span>
+        </a>
+
+        <div class="meta">
+          <span id="version-label">v0.1.0</span>
+          <span class="dot" aria-hidden="true"></span>
+          <span id="os-label">macOS · Windows · Linux</span>
+        </div>
+
+        <nav id="platforms" class="platforms" hidden></nav>
+      </div>
+    </main>
+
+    <script>
+      const API_BASE = "https://rift-api-production.up.railway.app";
+      const isRu = (navigator.language || "ru").toLowerCase().startsWith("ru");
+
+      const btn = document.getElementById("download-btn");
+      const label = document.getElementById("download-label");
+      const versionEl = document.getElementById("version-label");
+      const osEl = document.getElementById("os-label");
+      const platformsEl = document.getElementById("platforms");
+
+      label.textContent = isRu ? "Скачать" : "Download";
+
+      function detectOsKey() {
+        const ua = navigator.userAgent.toLowerCase();
+        if (ua.includes("mac")) return "macos";
+        if (ua.includes("win")) return "windows";
+        if (ua.includes("linux")) return "linux";
+        return "macos";
+      }
+
+      const OS_LABELS = {
+        macos: "macOS",
+        windows: "Windows",
+        linux: "Linux",
+      };
+
+      const detected = detectOsKey();
+
+      fetch(`${API_BASE}/api/v1/releases/latest`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!data) return;
+          if (data.version) {
+            versionEl.textContent = `v${data.version.replace(/^v/, "")}`;
+          }
+
+          const downloads = data.downloads || {};
+          const platforms = data.platforms || {};
+
+          const urls = {
+            macos:
+              downloads.macos ||
+              downloads["darwin-aarch64"] ||
+              platforms["darwin-aarch64"]?.url ||
+              platforms["darwin-x86_64"]?.url ||
+              null,
+            windows:
+              downloads.windows ||
+              downloads["windows-x86_64"] ||
+              platforms["windows-x86_64"]?.url ||
+              null,
+            linux:
+              downloads.linux ||
+              downloads["linux-x86_64"] ||
+              platforms["linux-x86_64"]?.url ||
+              null,
+          };
+
+          const primaryUrl = urls[detected] || urls.macos || urls.windows || urls.linux;
+          if (primaryUrl) {
+            btn.href = primaryUrl;
+            btn.removeAttribute("aria-disabled");
+            osEl.textContent = OS_LABELS[detected] || "macOS · Windows · Linux";
+          } else {
+            osEl.textContent = isRu ? "Скоро релиз" : "Coming soon";
+          }
+
+          const available = Object.entries(urls).filter(([, u]) => Boolean(u));
+          if (available.length > 1) {
+            platformsEl.innerHTML = "";
+            for (const [key, url] of available) {
+              const a = document.createElement("a");
+              a.href = url;
+              a.textContent = OS_LABELS[key];
+              platformsEl.appendChild(a);
+            }
+            platformsEl.hidden = false;
+          }
+        })
+        .catch(() => {
+          // Keep default v0.1.0 fallback gracefully
+        });
+    </script>
+  </body>
+</html>

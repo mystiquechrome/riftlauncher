@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+target/
+src-tauri/target/
+server/target/
+installer/target/
+site/dist/
+
+# OS & Editor
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Local env & logs
+.env
+.env.local
+*.log
+
+# Local-only agent context, internal plans & drafts
+AGENTS.md
+ROADMAP.md
+work/

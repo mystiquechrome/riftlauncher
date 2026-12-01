@@ -1,0 +1,220 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Check, Search, Send, X } from "@/shared/ui/icons";
+import { useLauncherStore, useT } from "@/app/store";
+import { PlayerAvatar } from "@/features/players/PlayerAvatar";
+import { useSocialStore } from "@/features/players/socialStore";
+import {
+  BTN_PRIMARY,
+  INPUT_SM,
+  MODAL_BACKDROP,
+  MODAL_CARD,
+} from "@/shared/ui/ui";
+
+interface ShareToFriendModalProps {
+  packId?: string | null;
+  postId?: string | null;
+  title: string;
+  onClose: () => void;
+}
+
+export function ShareToFriendModal({
+  packId,
+  postId,
+  title,
+  onClose,
+}: ShareToFriendModalProps) {
+  const { t, lang } = useT();
+  const pushToast = useLauncherStore((s) => s.pushToast);
+  const players = useSocialStore((s) => s.players);
+  const sendMessage = useSocialStore((s) => s.sendMessage);
+  const openPlayerChat = useSocialStore((s) => s.openPlayerChat);
+
+  const friends = useMemo(
+    () => players.filter((p) => p.relation === "friend"),
+    [players]
+  );
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [caption, setCaption] = useState("");
+  const [search, setSearch] = useState("");
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  const visibleFriends = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return friends;
+    return friends.filter((f) => f.username.toLowerCase().includes(q));
+  }, [friends, search]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
+  const toggleFriend = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleSend = () => {
+    if (selectedIds.length === 0) return;
+    const pickedFriends = friends.filter((f) => selectedIds.includes(f.id));
+    for (const friend of pickedFriends) {
+      sendMessage({
+        peerId: friend.id,
+        text: caption.trim(),
+        sharedPackId: packId ?? null,
+        sharedPostId: postId ?? null,
+        lang,
+      });
+    }
+    const names = pickedFriends.map((f) => f.username).join(", ");
+    pushToast(
+      `${packId ? t("playersChatSentPackToast") : t("playersChatSentPostToast")} ${names}`
+    );
+    onClose();
+    if (pickedFriends.length === 1) {
+      openPlayerChat(pickedFriends[0].id);
+    }
+  };
+
+  return createPortal(
+    <div
+      onClick={onClose}
+      className={MODAL_BACKDROP}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
+        className={`${MODAL_CARD} w-full max-w-[360px] p-4 space-y-3 popover-enter`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="text-[13.5px] font-semibold text-(color:--text-primary) truncate">
+              {t("playersChatSendToFriend")}
+            </h3>
+            <p className="text-[11.5px] text-(color:--text-muted) truncate mt-0.5">
+              {title}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-7 h-7 rounded-lg flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {friends.length >= 4 && (
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-white/35 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t("playersSearchPlaceholder")}
+              className={`w-full ${INPUT_SM} pl-8 pr-3`}
+            />
+          </div>
+        )}
+
+        {friends.length === 0 ? (
+          <p className="text-[12px] text-(color:--text-muted) py-4 text-center">
+            {t("playersNoFriendsTitle")}
+          </p>
+        ) : (
+          <>
+            <div className="space-y-1.5 max-h-[min(220px,42vh)] overflow-y-auto rift-scroll-viewport">
+              {visibleFriends.map((friend) => {
+                const selected = selectedIds.includes(friend.id);
+                return (
+                  <button
+                    key={friend.id}
+                    type="button"
+                    onClick={() => toggleFriend(friend.id)}
+                    className={`w-full rounded-xl px-2.5 py-2 border flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+                      selected
+                        ? "bg-accent/[0.12] border-accent/35"
+                        : "bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.06] hover:border-white/[0.12]"
+                    }`}
+                  >
+                    <PlayerAvatar
+                      username={friend.username}
+                      skinHeadData={friend.skinHeadData}
+                      customAvatarData={friend.customAvatarData}
+                      size="sm"
+                      presence={friend.presence}
+                      showPresenceDot
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[12.5px] font-medium text-(color:--text-primary) truncate">
+                        {friend.username}
+                      </div>
+                      <div className="text-[11px] text-(color:--text-muted) truncate">
+                        {friend.playingLabel
+                          ? friend.playingLabel.split("·")[0].trim()
+                          : friend.presence === "online"
+                            ? t("playersStatusOnline")
+                            : friend.presence === "dnd"
+                              ? t("playersStatusDnd")
+                              : t("playersStatusOffline")}
+                      </div>
+                    </div>
+                    <span
+                      className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                        selected
+                          ? "bg-accent border-accent text-on-accent"
+                          : "border-white/[0.2] bg-transparent"
+                      }`}
+                    >
+                      {selected && <Check className="w-3 h-3 stroke-[2.6]" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pt-1 border-t border-(--border-subtle) space-y-2.5">
+              <input
+                type="text"
+                value={caption}
+                onChange={(e) => setCaption(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && selectedIds.length > 0) {
+                    e.preventDefault();
+                    handleSend();
+                  }
+                }}
+                placeholder={t("playersChatAttachCaptionPlaceholder")}
+                className={`w-full ${INPUT_SM}`}
+              />
+              <button
+                type="button"
+                disabled={selectedIds.length === 0}
+                onClick={handleSend}
+                className={`w-full ${BTN_PRIMARY}`}
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>
+                  {t("playersChatSend")}
+                  {selectedIds.length > 0 ? ` (${selectedIds.length})` : ""}
+                </span>
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>,
+    document.body
+  );
+}

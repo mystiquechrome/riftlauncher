@@ -1,0 +1,1186 @@
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
+use tauri::{ipc::Channel, AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
+
+use rift_core::accounts::{
+    self, Account, MicrosoftAuthPollResult, MicrosoftClientIdStatus, MicrosoftDeviceCode,
+};
+use rift_core::content::{
+    self, InstalledResourcePack, InstalledShaderPack, ScreenshotItem, WorldBackupResult,
+    WorldSummary,
+};
+use rift_core::diagnostics::{self, CrashDiagnosis, InstanceLogContent, InstanceLogFile};
+use rift_core::instances::{
+    self, CreateInstanceInput, InstalledMod, Instance, ModLoader, UpdateInstanceInput,
+};
+use rift_core::launcher::events::{LaunchEvent, LaunchEventSink};
+use rift_core::launcher::java::{
+    self, JavaInstallProgress, JavaInstallProgressSink, ManagedJavaRuntime,
+};
+use rift_core::launcher::{
+    LaunchOptions, RepairInstanceResult, RepairProgress, RepairProgressSink,
+};
+use rift_core::mc_options::{
+    self, ApplyPresetSummary, GlobalMcOptionsPreset, InstanceMcOptionsState, McOptionsMode,
+    SaveGlobalMcOptionsInput, UpdateInstanceMcOptionsInput,
+};
+use rift_core::minecraft::{self, LoaderVersionSummary, MinecraftVersionSummary};
+use rift_core::modrinth::{
+    self, BatchModUpdateResult, ContentInstallResult, ContentPackKind, ExportMrpackInput,
+    ExportMrpackResult, ImportMrpackInput, InstallModrinthModpackInput, ModUpdateInfo,
+    ModUpdateTarget, ModpackImportProgress, ModpackProgressSink, ModpackUpdateInfo,
+    ModrinthInstallResult, ModrinthProjectDetails, ModrinthSearchParams, ModrinthSearchResult,
+    ModrinthVersion, MrpackInspectInfo,
+};
+use rift_core::platform::{
+    self, JavaInstallation, PlatformInfo, StorageStats, UpdateCheckResult,
+};
+use rift_core::settings::{self, AppSettings, UpdateSettingsInput};
+use rift_core::skins::{
+    self, SkinEntry, SkinProfileState, SkinVariant, UpdateSkinInput, UploadSkinInput,
+};
+use rift_core::storage::{self, DataDirChangeResult, DataDirInfo};
+use rift_core::RiftCore;
+
+fn map_err<E: std::fmt::Display>(err: E) -> String {
+    err.to_string()
+}
+
+#[derive(Default)]
+pub(crate) struct AutoHiddenWindow(Mutex<HashSet<String>>);
+
+#[tauri::command]
+pub fn get_platform_info(core: State<'_, RiftCore>) -> PlatformInfo {
+    core.platform.clone()
+}
+
+#[tauri::command]
+pub async fn get_minecraft_versions(
+    core: State<'_, RiftCore>,
+    force_refresh: Option<bool>,
+) -> Result<Vec<MinecraftVersionSummary>, String> {
+    Ok(minecraft::fetch_version_manifest(&core.paths, force_refresh.unwrap_or(false)).await)
+}
+
+#[tauri::command]
+pub async fn get_loader_versions(
+    core: State<'_, RiftCore>,
+    loader: ModLoader,
+    mc_version: String,
+) -> Result<Vec<LoaderVersionSummary>, String> {
+    Ok(minecraft::fetch_loader_versions(&core.paths, &loader, &mc_version).await)
+}
+
+#[tauri::command]
+pub fn list_instances(core: State<'_, RiftCore>) -> Result<Vec<Instance>, String> {
+    instances::list_instances(&core.db, &core.paths).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn create_instance(
+    core: State<'_, RiftCore>,
+    input: CreateInstanceInput,
+) -> Result<Instance, String> {
+    instances::create_instance(&core.db, &core.paths, input).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn update_instance(
+    core: State<'_, RiftCore>,
+    input: UpdateInstanceInput,
+) -> Result<Instance, String> {
+    instances::update_instance(&core.db, &core.paths, input).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn duplicate_instance(core: State<'_, RiftCore>, id: String) -> Result<Instance, String> {
+    instances::duplicate_instance(&core.db, &core.paths, &id).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn toggle_favorite(core: State<'_, RiftCore>, id: String) -> Result<Instance, String> {
+    instances::toggle_favorite(&core.db, &core.paths, &id).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn delete_instance(core: State<'_, RiftCore>, id: String) -> Result<(), String> {
+    core.launcher.delete_instance(&core.db, &core.paths, &id).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn list_instance_mods(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+) -> Result<Vec<InstalledMod>, String> {
+    instances::list_instance_mods(&core.paths, &instance_id).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn toggle_instance_mod(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    file_name: String,
+) -> Result<Vec<InstalledMod>, String> {
+    instances::toggle_instance_mod(&core.paths, &instance_id, &file_name).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn set_instance_mods_enabled(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    file_names: Vec<String>,
+    enabled: bool,
+) -> Result<Vec<InstalledMod>, String> {
+    instances::set_instance_mods_enabled(&core.paths, &instance_id, file_names, enabled)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn install_instance_mods(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    file_paths: Vec<String>,
+) -> Result<Vec<InstalledMod>, String> {
+    instances::install_instance_mods(&core.paths, &instance_id, file_paths).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn delete_instance_mod(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    file_name: String,
+) -> Result<Vec<InstalledMod>, String> {
+    instances::delete_instance_mod(&core.paths, &instance_id, &file_name).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn delete_instance_mods(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    file_names: Vec<String>,
+) -> Result<Vec<InstalledMod>, String> {
+    instances::delete_instance_mods(&core.paths, &instance_id, file_names).map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn modrinth_search_mods(
+    params: ModrinthSearchParams,
+) -> Result<ModrinthSearchResult, String> {
+    modrinth::search_mods(params).await.map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn modrinth_search_modpacks(
+    params: ModrinthSearchParams,
+) -> Result<ModrinthSearchResult, String> {
+    modrinth::search_modpacks(params).await.map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn modrinth_search_resourcepacks(
+    params: ModrinthSearchParams,
+) -> Result<ModrinthSearchResult, String> {
+    modrinth::search_resourcepacks(params)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn modrinth_search_shaders(
+    params: ModrinthSearchParams,
+) -> Result<ModrinthSearchResult, String> {
+    modrinth::search_shaders(params).await.map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn modrinth_get_content_versions(
+    project_id: String,
+    mc_version: Option<String>,
+) -> Result<Vec<ModrinthVersion>, String> {
+    modrinth::get_content_versions(&project_id, mc_version.as_deref())
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn modrinth_install_content_pack(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    kind: ContentPackKind,
+    project_id: String,
+    version_id: Option<String>,
+    slug: Option<String>,
+    title: Option<String>,
+    icon_url: Option<String>,
+    on_progress: Channel<modrinth::ModInstallProgress>,
+) -> Result<ContentInstallResult, String> {
+    let instance = instances::get_instance(&core.db, &core.paths, &instance_id).map_err(map_err)?;
+    let progress_sink: modrinth::ModInstallProgressSink = Arc::new(move |progress| {
+        let _ = on_progress.send(progress);
+    });
+    modrinth::install_content_pack(
+        &core.paths,
+        &instance_id,
+        &instance.mc_version,
+        kind,
+        &project_id,
+        version_id.as_deref(),
+        slug,
+        title,
+        icon_url,
+        Some(progress_sink),
+    )
+    .await
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn check_instance_mod_updates(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+) -> Result<Vec<ModUpdateInfo>, String> {
+    let instance = instances::get_instance(&core.db, &core.paths, &instance_id).map_err(map_err)?;
+    modrinth::check_instance_mod_updates(
+        &core.paths,
+        &instance_id,
+        &instance.mc_version,
+        &instance.loader,
+    )
+    .await
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn update_instance_mods(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    targets: Vec<ModUpdateTarget>,
+) -> Result<BatchModUpdateResult, String> {
+    let instance = instances::get_instance(&core.db, &core.paths, &instance_id).map_err(map_err)?;
+    modrinth::update_instance_mods(
+        &core.paths,
+        &instance_id,
+        &instance.mc_version,
+        &instance.loader,
+        targets,
+    )
+    .await
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn check_modpack_update(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+) -> Result<Option<ModpackUpdateInfo>, String> {
+    modrinth::check_modpack_update(&core.db, &core.paths, &instance_id)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn export_instance_mrpack(
+    core: State<'_, RiftCore>,
+    input: ExportMrpackInput,
+) -> Result<ExportMrpackResult, String> {
+    modrinth::export_instance_mrpack(&core.db, &core.paths, input)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn list_instance_resourcepacks(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+) -> Result<Vec<InstalledResourcePack>, String> {
+    content::list_instance_resourcepacks(&core.paths, &instance_id).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn toggle_instance_resourcepack(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    file_name: String,
+) -> Result<Vec<InstalledResourcePack>, String> {
+    content::toggle_instance_resourcepack(&core.paths, &instance_id, &file_name).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn install_local_resourcepacks(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    file_paths: Vec<String>,
+) -> Result<Vec<InstalledResourcePack>, String> {
+    content::install_local_resourcepacks(&core.paths, &instance_id, file_paths).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn delete_instance_resourcepack(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    file_name: String,
+) -> Result<Vec<InstalledResourcePack>, String> {
+    content::delete_instance_resourcepack(&core.paths, &instance_id, &file_name).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn list_instance_shaderpacks(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+) -> Result<Vec<InstalledShaderPack>, String> {
+    content::list_instance_shaderpacks(&core.paths, &instance_id).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn toggle_instance_shaderpack(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    file_name: String,
+) -> Result<Vec<InstalledShaderPack>, String> {
+    content::toggle_instance_shaderpack(&core.paths, &instance_id, &file_name).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn install_local_shaderpacks(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    file_paths: Vec<String>,
+) -> Result<Vec<InstalledShaderPack>, String> {
+    content::install_local_shaderpacks(&core.paths, &instance_id, file_paths).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn delete_instance_shaderpack(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    file_name: String,
+) -> Result<Vec<InstalledShaderPack>, String> {
+    content::delete_instance_shaderpack(&core.paths, &instance_id, &file_name).map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn list_instance_worlds(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+) -> Result<Vec<WorldSummary>, String> {
+    let paths = core.paths.clone();
+    tokio::task::spawn_blocking(move || content::list_instance_worlds(&paths, &instance_id))
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn backup_instance_world(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    folder_name: String,
+) -> Result<WorldBackupResult, String> {
+    let paths = core.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        content::backup_instance_world(&paths, &instance_id, &folder_name)
+    })
+    .await
+    .map_err(map_err)?
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn delete_instance_world(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    folder_name: String,
+) -> Result<Vec<WorldSummary>, String> {
+    let paths = core.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        content::delete_instance_world(&paths, &instance_id, &folder_name)
+    })
+    .await
+    .map_err(map_err)?
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn list_all_screenshots(
+    core: State<'_, RiftCore>,
+) -> Result<Vec<ScreenshotItem>, String> {
+    let db = Arc::clone(&core.db);
+    let paths = core.paths.clone();
+    tokio::task::spawn_blocking(move || content::list_all_screenshots(&db, &paths))
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn read_screenshot_image(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    file_name: String,
+) -> Result<String, String> {
+    let paths = core.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        content::read_screenshot_image(&paths, &instance_id, &file_name)
+    })
+    .await
+    .map_err(map_err)?
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn toggle_screenshot_favorite(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    file_name: String,
+) -> Result<bool, String> {
+    content::toggle_screenshot_favorite(&core.db, &instance_id, &file_name).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn delete_screenshot(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    file_name: String,
+) -> Result<(), String> {
+    content::delete_screenshot(&core.db, &core.paths, &instance_id, &file_name).map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn pick_save_mrpack_path(default_name: String) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || platform::pick_save_mrpack_path(&default_name))
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn pick_zip_files(prompt_title: Option<String>) -> Result<Vec<String>, String> {
+    let title = prompt_title.unwrap_or_else(|| "Select .zip pack files".to_string());
+    tokio::task::spawn_blocking(move || platform::pick_zip_files(&title))
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn reveal_in_file_manager(path: String) -> Result<(), String> {
+    platform::reveal_in_file_manager(std::path::Path::new(&path)).map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn modrinth_get_project(project_id: String) -> Result<ModrinthProjectDetails, String> {
+    modrinth::get_project(&project_id).await.map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn modrinth_get_project_versions(
+    project_id: String,
+    mc_version: Option<String>,
+    loader: Option<ModLoader>,
+) -> Result<Vec<ModrinthVersion>, String> {
+    modrinth::get_project_versions(&project_id, mc_version.as_deref(), loader.as_ref())
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn modrinth_get_modpack_versions(
+    project_id: String,
+    mc_version: Option<String>,
+    loader: Option<ModLoader>,
+) -> Result<Vec<ModrinthVersion>, String> {
+    modrinth::get_modpack_versions(&project_id, mc_version.as_deref(), loader.as_ref())
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn inspect_mrpack(file_path: String) -> Result<MrpackInspectInfo, String> {
+    tokio::task::spawn_blocking(move || {
+        modrinth::inspect_mrpack(std::path::Path::new(&file_path))
+    })
+    .await
+    .map_err(map_err)?
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn import_mrpack(
+    app: AppHandle,
+    core: State<'_, RiftCore>,
+    input: ImportMrpackInput,
+) -> Result<Instance, String> {
+    let app_handle = app.clone();
+    let progress_sink: ModpackProgressSink =
+        Arc::new(move |payload: ModpackImportProgress| {
+            let _ = app_handle.emit("rift://modpack-import-progress", payload);
+        });
+
+    modrinth::import_mrpack_file(
+        &core.db,
+        &core.paths,
+        Arc::clone(&core.modpack_imports),
+        input,
+        Some(progress_sink),
+    )
+    .await
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn modrinth_install_modpack(
+    app: AppHandle,
+    core: State<'_, RiftCore>,
+    input: InstallModrinthModpackInput,
+) -> Result<Instance, String> {
+    let app_handle = app.clone();
+    let progress_sink: ModpackProgressSink =
+        Arc::new(move |payload: ModpackImportProgress| {
+            let _ = app_handle.emit("rift://modpack-import-progress", payload);
+        });
+
+    modrinth::install_modrinth_modpack(
+        &core.db,
+        &core.paths,
+        Arc::clone(&core.modpack_imports),
+        input,
+        Some(progress_sink),
+    )
+    .await
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn cancel_modpack_import(core: State<'_, RiftCore>, import_id: String) -> bool {
+    core.modpack_imports.cancel(&import_id)
+}
+
+#[tauri::command]
+pub async fn modrinth_install_mod(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    project_id: String,
+    version_id: Option<String>,
+    slug: Option<String>,
+    title: Option<String>,
+    icon_url: Option<String>,
+    on_progress: Channel<modrinth::ModInstallProgress>,
+) -> Result<ModrinthInstallResult, String> {
+    let instance = instances::get_instance(&core.db, &core.paths, &instance_id).map_err(map_err)?;
+    let progress_sink: modrinth::ModInstallProgressSink = Arc::new(move |progress| {
+        let _ = on_progress.send(progress);
+    });
+    modrinth::install_mod(
+        &core.paths,
+        &instance_id,
+        &instance.mc_version,
+        &instance.loader,
+        &project_id,
+        version_id.as_deref(),
+        slug,
+        title,
+        icon_url,
+        Some(progress_sink),
+    )
+    .await
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn list_accounts(core: State<'_, RiftCore>) -> Result<Vec<Account>, String> {
+    accounts::list_accounts(&core.db).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn create_offline_account(
+    core: State<'_, RiftCore>,
+    username: String,
+) -> Result<Account, String> {
+    accounts::create_offline_account(&core.db, &username).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn set_active_account(
+    core: State<'_, RiftCore>,
+    id: String,
+) -> Result<Vec<Account>, String> {
+    accounts::set_active_account(&core.db, &id).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn delete_account(core: State<'_, RiftCore>, id: String) -> Result<Vec<Account>, String> {
+    accounts::delete_account(&core.db, &id).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn has_microsoft_client_id(core: State<'_, RiftCore>) -> bool {
+    accounts::resolve_microsoft_client_id(Some(&core.db), None).is_some()
+}
+
+#[tauri::command]
+pub fn get_microsoft_client_id_status(core: State<'_, RiftCore>) -> MicrosoftClientIdStatus {
+    accounts::get_microsoft_client_id_status(&core.db)
+}
+
+#[tauri::command]
+pub fn save_microsoft_client_id(
+    core: State<'_, RiftCore>,
+    client_id: Option<String>,
+) -> Result<MicrosoftClientIdStatus, String> {
+    accounts::save_microsoft_client_id(&core.db, client_id.as_deref()).map_err(map_err)?;
+    Ok(accounts::get_microsoft_client_id_status(&core.db))
+}
+
+#[tauri::command]
+pub async fn start_microsoft_auth(
+    core: State<'_, RiftCore>,
+    client_id: Option<String>,
+) -> Result<MicrosoftDeviceCode, String> {
+    accounts::start_microsoft_auth(&core.db, client_id.as_deref())
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn poll_microsoft_auth(
+    core: State<'_, RiftCore>,
+    device_code: String,
+    client_id: Option<String>,
+) -> Result<MicrosoftAuthPollResult, String> {
+    accounts::poll_microsoft_auth(&core.db, &device_code, client_id.as_deref())
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn authenticate_microsoft_browser(
+    app: AppHandle,
+    core: State<'_, RiftCore>,
+    client_id: Option<String>,
+) -> Result<Account, String> {
+    let app_handle = app.clone();
+    accounts::authenticate_microsoft_browser(&core.db, client_id.as_deref(), move |url| {
+        let _ = app_handle.emit("rift://ms-browser-auth-url", url);
+        app_handle
+            .opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| rift_core::error::RiftError::Auth(format!("Failed to open browser: {e}")))
+    })
+    .await
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn cancel_microsoft_browser_auth() {
+    accounts::cancel_microsoft_browser_auth();
+}
+
+#[tauri::command]
+pub async fn refresh_microsoft_account(
+    core: State<'_, RiftCore>,
+    account_id: String,
+) -> Result<Account, String> {
+    accounts::refresh_microsoft_account(&core.db, &account_id)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn get_settings(core: State<'_, RiftCore>) -> Result<AppSettings, String> {
+    settings::load_settings(&core.db, &core.paths).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn update_settings(
+    core: State<'_, RiftCore>,
+    input: UpdateSettingsInput,
+) -> Result<AppSettings, String> {
+    settings::save_settings(&core.db, &core.paths, input).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn set_ui_scale(core: State<'_, RiftCore>, scale: f64) -> Result<f64, String> {
+    settings::save_ui_scale(&core.db, &core.paths, scale).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn get_global_mc_options(core: State<'_, RiftCore>) -> Result<GlobalMcOptionsPreset, String> {
+    mc_options::load_global_preset(&core.db).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn save_global_mc_options(
+    core: State<'_, RiftCore>,
+    input: SaveGlobalMcOptionsInput,
+) -> Result<GlobalMcOptionsPreset, String> {
+    mc_options::save_global_preset(&core.db, input).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn get_instance_mc_options(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+) -> Result<InstanceMcOptionsState, String> {
+    mc_options::get_instance_mc_options(&core.db, &core.paths, &instance_id).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn set_instance_mc_options_mode(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    mode: McOptionsMode,
+    apply_now: Option<bool>,
+) -> Result<InstanceMcOptionsState, String> {
+    mc_options::set_instance_mc_options_mode(
+        &core.db,
+        &core.paths,
+        &instance_id,
+        mode,
+        apply_now.unwrap_or(true),
+    )
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn update_instance_mc_options(
+    core: State<'_, RiftCore>,
+    input: UpdateInstanceMcOptionsInput,
+) -> Result<InstanceMcOptionsState, String> {
+    mc_options::update_instance_mc_options(&core.db, &core.paths, input).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn apply_global_mc_options_to_instance(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+) -> Result<InstanceMcOptionsState, String> {
+    mc_options::apply_global_preset_to_instance(&core.db, &core.paths, &instance_id)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn apply_global_mc_options_to_instances(
+    core: State<'_, RiftCore>,
+    instance_ids: Option<Vec<String>>,
+) -> Result<ApplyPresetSummary, String> {
+    mc_options::apply_global_preset_to_instances(&core.db, &core.paths, instance_ids)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn import_mc_options_from_instance(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    include_mod_keys: Option<bool>,
+) -> Result<GlobalMcOptionsPreset, String> {
+    mc_options::import_preset_from_instance(
+        &core.db,
+        &core.paths,
+        &instance_id,
+        include_mod_keys.unwrap_or(true),
+    )
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn import_mc_options_from_file(
+    core: State<'_, RiftCore>,
+    file_path: String,
+    include_mod_keys: Option<bool>,
+) -> Result<GlobalMcOptionsPreset, String> {
+    mc_options::import_preset_from_file(
+        &core.db,
+        std::path::Path::new(&file_path),
+        include_mod_keys.unwrap_or(true),
+    )
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn pick_options_txt_file() -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(platform::pick_options_txt_file)
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn detect_java_installations(
+    core: State<'_, RiftCore>,
+) -> Result<Vec<JavaInstallation>, String> {
+    let paths = core.paths.clone();
+    tokio::task::spawn_blocking(move || platform::detect_java_installations(&paths))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn pick_java_binary() -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(platform::pick_java_binary)
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn pick_mod_files() -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(platform::pick_mod_files)
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn pick_modpack_file() -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(platform::pick_modpack_file)
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn pick_skin_file() -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(platform::pick_skin_file)
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn list_skin_history(
+    core: State<'_, RiftCore>,
+    account_id: String,
+) -> Result<Vec<SkinEntry>, String> {
+    skins::list_skin_history(&core.db, &core.paths, &account_id).map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn sync_account_skins(
+    core: State<'_, RiftCore>,
+    account_id: String,
+) -> Result<SkinProfileState, String> {
+    skins::sync_account_skins(&core.db, &core.paths, &account_id)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn upload_skin(
+    core: State<'_, RiftCore>,
+    input: UploadSkinInput,
+) -> Result<SkinProfileState, String> {
+    skins::upload_skin(&core.db, &core.paths, input)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn import_skin_by_username(
+    core: State<'_, RiftCore>,
+    account_id: String,
+    username: String,
+    apply_now: bool,
+) -> Result<SkinProfileState, String> {
+    skins::import_skin_by_username(&core.db, &core.paths, &account_id, &username, apply_now)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn apply_skin(
+    core: State<'_, RiftCore>,
+    account_id: String,
+    skin_id: String,
+    variant: Option<SkinVariant>,
+) -> Result<SkinProfileState, String> {
+    skins::apply_skin(&core.db, &core.paths, &account_id, &skin_id, variant)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn update_skin(
+    core: State<'_, RiftCore>,
+    input: UpdateSkinInput,
+) -> Result<Vec<SkinEntry>, String> {
+    skins::update_skin(&core.db, &core.paths, input).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn delete_skin(
+    core: State<'_, RiftCore>,
+    account_id: String,
+    skin_id: String,
+) -> Result<Vec<SkinEntry>, String> {
+    skins::delete_skin(&core.db, &core.paths, &account_id, &skin_id).map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn reset_active_skin(
+    core: State<'_, RiftCore>,
+    account_id: String,
+) -> Result<SkinProfileState, String> {
+    skins::reset_active_skin(&core.db, &core.paths, &account_id)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn set_active_cape(
+    core: State<'_, RiftCore>,
+    account_id: String,
+    cape_id: Option<String>,
+) -> Result<SkinProfileState, String> {
+    skins::set_active_cape(&core.db, &core.paths, &account_id, cape_id.as_deref())
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn get_storage_stats(core: State<'_, RiftCore>) -> Result<StorageStats, String> {
+    let paths = core.paths.clone();
+    tokio::task::spawn_blocking(move || platform::get_storage_stats(&paths))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn clear_cache(core: State<'_, RiftCore>) -> Result<StorageStats, String> {
+    let paths = core.paths.clone();
+    tokio::task::spawn_blocking(move || platform::clear_cache(&paths))
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn check_for_updates() -> Result<UpdateCheckResult, String> {
+    Ok(platform::check_for_updates().await)
+}
+
+#[tauri::command]
+pub async fn upload_log_to_mclogs(content: String) -> Result<String, String> {
+    platform::upload_log_to_mclogs(&content)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn launch_instance(
+    app: AppHandle,
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    quick_play_singleplayer: Option<String>,
+    quick_play_multiplayer: Option<String>,
+    allow_offline_fallback: Option<bool>,
+) -> Result<(), String> {
+    let close_on_launch = settings::load_settings(&core.db, &core.paths)
+        .map(|s| s.close_on_launch)
+        .unwrap_or(false);
+    let app_handle = app.clone();
+
+    let sink: LaunchEventSink = Arc::new(move |event: LaunchEvent| {
+        if close_on_launch {
+            let visibility_change = match &event {
+                LaunchEvent::Started { instance_id, .. } => Some((instance_id.clone(), true)),
+                LaunchEvent::Exited { instance_id, .. } => Some((instance_id.clone(), false)),
+                _ => None,
+            };
+            if let Some((instance_id, started)) = visibility_change {
+                let ui = app_handle.clone();
+                let _ = app_handle.run_on_main_thread(move || {
+                    let state = ui.state::<AutoHiddenWindow>();
+                    let Some(window) = ui.get_webview_window("main") else {
+                        return;
+                    };
+                    let Ok(mut active) = state.0.lock() else {
+                        return;
+                    };
+                    if started {
+                        active.insert(instance_id);
+                        let _ = window.hide();
+                    } else if active.remove(&instance_id) && active.is_empty() {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                });
+            }
+        }
+        let _ = app_handle.emit("rift://launch-event", &event);
+    });
+
+    core.launcher
+        .launch_instance_with_options(
+            Arc::clone(&core.db),
+            core.paths.clone(),
+            instance_id,
+            LaunchOptions {
+                quick_play_singleplayer,
+                quick_play_multiplayer,
+                allow_offline_fallback: allow_offline_fallback.unwrap_or(false),
+            },
+            sink,
+        )
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn stop_instance(core: State<'_, RiftCore>, instance_id: String) -> bool {
+    core.launcher.stop_instance(&instance_id)
+}
+
+#[tauri::command]
+pub async fn repair_instance(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    on_progress: Channel<RepairProgress>,
+) -> Result<RepairInstanceResult, String> {
+    let sink: RepairProgressSink = Arc::new(move |progress| {
+        let _ = on_progress.send(progress);
+    });
+    core.launcher
+        .repair_instance(&core.db, &core.paths, &instance_id, Some(sink))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn list_instance_log_files(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+) -> Result<Vec<InstanceLogFile>, String> {
+    let paths = core.paths.clone();
+    tokio::task::spawn_blocking(move || diagnostics::list_instance_log_files(&paths, &instance_id))
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn read_instance_log_file(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    relative_path: String,
+    max_lines: Option<usize>,
+) -> Result<InstanceLogContent, String> {
+    let paths = core.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        diagnostics::read_instance_log_file(&paths, &instance_id, &relative_path, max_lines)
+    })
+    .await
+    .map_err(map_err)?
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn analyze_log_text(content: String) -> Vec<CrashDiagnosis> {
+    diagnostics::analyze_log_text(&content)
+}
+
+#[tauri::command]
+pub async fn list_managed_javas(
+    core: State<'_, RiftCore>,
+) -> Result<Vec<ManagedJavaRuntime>, String> {
+    let paths = core.paths.clone();
+    tokio::task::spawn_blocking(move || java::list_managed_javas(&paths))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn install_managed_java(
+    core: State<'_, RiftCore>,
+    major: u32,
+    on_progress: Channel<JavaInstallProgress>,
+) -> Result<ManagedJavaRuntime, String> {
+    let sink: JavaInstallProgressSink = Arc::new(move |progress| {
+        let _ = on_progress.send(progress);
+    });
+    java::install_managed_java(&core.paths, major, Some(sink))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn remove_managed_java(
+    core: State<'_, RiftCore>,
+    major: u32,
+) -> Result<Vec<ManagedJavaRuntime>, String> {
+    if !core.launcher.active_instance_ids().is_empty() {
+        return Err("Stop running instances before removing a Java runtime".to_string());
+    }
+    let paths = core.paths.clone();
+    tokio::task::spawn_blocking(move || java::remove_managed_java(&paths, major))
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn pick_folder(prompt_title: Option<String>) -> Result<Option<String>, String> {
+    let title = prompt_title.unwrap_or_else(|| "Select Rift data folder".to_string());
+    tokio::task::spawn_blocking(move || platform::pick_folder(&title))
+        .await
+        .map_err(map_err)?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn get_data_dir_info(core: State<'_, RiftCore>) -> DataDirInfo {
+    storage::get_data_dir_info(&core.default_data_dir, &core.paths.root)
+}
+
+#[tauri::command]
+pub async fn set_custom_data_dir(
+    core: State<'_, RiftCore>,
+    target_dir: Option<String>,
+    migrate_data: bool,
+) -> Result<DataDirChangeResult, String> {
+    if !core.launcher.active_instance_ids().is_empty() {
+        return Err("Stop running instances before changing the data folder".to_string());
+    }
+    let default_dir = core.default_data_dir.clone();
+    let paths = core.paths.clone();
+    let db = Arc::clone(&core.db);
+    tokio::task::spawn_blocking(move || {
+        let target_path = target_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from);
+        storage::set_custom_data_dir(
+            &default_dir,
+            &paths,
+            &db,
+            target_path.as_deref(),
+            migrate_data,
+        )
+    })
+    .await
+    .map_err(map_err)?
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn restart_app(app: AppHandle) {
+    app.restart();
+}
+
+#[tauri::command]
+pub fn open_folder(app: AppHandle, path: String) -> Result<(), String> {
+    let normalized: std::path::PathBuf = std::path::Path::new(&path).components().collect();
+    if !normalized.exists() {
+        let _ = std::fs::create_dir_all(&normalized);
+    }
+    app.opener()
+        .open_path(normalized.to_string_lossy().to_string(), None::<&str>)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    app.opener().open_url(url, None::<&str>).map_err(map_err)
+}

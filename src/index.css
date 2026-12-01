@@ -1,0 +1,279 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-accent: var(--accent);
+  --color-accent-text: var(--accent-text);
+  --color-on-accent: var(--on-accent);
+  --color-accent-hover: color-mix(in srgb, var(--accent) 90%, var(--accent-tone));
+  --color-accent-active: color-mix(in srgb, var(--accent) 82%, var(--accent-tone));
+  --color-danger: var(--danger);
+  --color-danger-hover: var(--danger-hover);
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+
+    /* Semantic surface scale — neutral dark graphite */
+    --bg-canvas: #2a2a2a;
+    --bg-panel: #212121;
+    --bg-selected: #373636;
+    --bg-elevated: #2b2b2b;
+    --bg-recessed: #1c1c1c;
+    --bg-control: #282828;
+
+    /* Hairline borders */
+    --border-subtle: rgba(255, 255, 255, 0.065);
+    --border-default: rgba(255, 255, 255, 0.11);
+    --border-strong: rgba(255, 255, 255, 0.20);
+
+    /* Text hierarchy */
+    --text-primary: #f6f1e9;
+    --text-secondary: #bbb9b3;
+    --text-muted: #a4a29c;
+    --text-subtle: rgba(246, 241, 233, 0.28);
+
+    /* Accents & semantic danger */
+    --accent: #cfe391;
+    --accent-text: var(--accent);
+    --on-accent: #000;
+    --accent-tone: #fff;
+    --danger: #c93b3b;
+    --danger-hover: #da4646;
+
+    /* Current UI zoom scale (synced by src/shared/zoom.ts) */
+    --app-zoom: 1.1;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  input,
+  textarea {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  /* Clean accessible focus rings */
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 1.5px solid rgba(255, 255, 255, 0.34);
+    outline-offset: 1px;
+  }
+
+  /* Remove ugly WebKit number input spinners */
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+}
+
+/* Subtle, fast view transition (no rubbery scale bounce) */
+@keyframes viewFade {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.view-enter {
+  animation: viewFade 130ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes toastEnter {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+
+.toast-enter {
+  animation: toastEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes bottomPillEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.bottom-pill-enter {
+  animation: bottomPillEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Quiet borderless titlebar status auras & hover-reveal error actions */
+.status-aura-neutral {
+  background-image: radial-gradient(
+    ellipse 68% 82% at 50% 50%,
+    color-mix(in srgb, var(--accent) 16%, transparent),
+    transparent 76%
+  );
+}
+
+.status-aura-error {
+  background-image: radial-gradient(
+    ellipse 72% 86% at 50% 50%,
+    rgba(248, 113, 113, 0.17),
+    transparent 78%
+  );
+}
+
+.status-error-group:hover,
+.status-error-group:focus-within {
+  background-color: rgba(239, 68, 68, 0.065);
+}
+
+.status-error-actions {
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition:
+    max-width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+.status-error-group:hover .status-error-actions,
+.status-error-group:focus-within .status-error-actions {
+  max-width: 140px;
+  opacity: 1;
+}
+
+/* Console centered scroll-to-bottom localized radial blur pocket */
+.console-bottom-blur {
+  background: radial-gradient(
+    ellipse 48% 76% at 50% 80%,
+    rgba(28, 28, 28, 0.78) 0%,
+    rgba(28, 28, 28, 0.45) 42%,
+    rgba(28, 28, 28, 0.14) 72%,
+    rgba(28, 28, 28, 0) 100%
+  );
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  mask-image: radial-gradient(
+    ellipse 48% 76% at 50% 80%,
+    rgba(0, 0, 0, 1) 15%,
+    rgba(0, 0, 0, 0.65) 48%,
+    rgba(0, 0, 0, 0.2) 76%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  -webkit-mask-image: radial-gradient(
+    ellipse 48% 76% at 50% 80%,
+    rgba(0, 0, 0, 1) 15%,
+    rgba(0, 0, 0, 0.65) 48%,
+    rgba(0, 0, 0, 0.2) 76%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+.console-bottom-pill {
+  background: rgba(43, 43, 43, 0.78);
+  backdrop-filter: blur(16px) saturate(145%);
+  -webkit-backdrop-filter: blur(16px) saturate(145%);
+  border: 1px solid var(--border-default);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.13),
+    0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.console-bottom-pill:hover {
+  background: rgba(55, 54, 54, 0.88);
+  border-color: var(--border-strong);
+}
+
+@keyframes popoverEnter {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.popover-enter {
+  animation: popoverEnter 120ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* Fallback subtle scrollbar only for raw scrolling inputs like <textarea> */
+textarea {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+textarea::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+textarea::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+textarea::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+textarea::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* Native scrollbars completely hidden inside custom ScrollArea viewports and opted-out inputs */
+.rift-scroll-viewport {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.rift-scroll-viewport::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Tactile button subtle top edge highlight */
+.btn-bevel {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.btn-bevel-subtle {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}

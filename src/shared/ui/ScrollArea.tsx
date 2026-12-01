@@ -1,0 +1,248 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+
+interface ScrollAreaProps {
+  children: ReactNode;
+  className?: string;
+  viewportClassName?: string;
+  contentClassName?: string;
+  /** Inset (px) from top and bottom edges so the thumb never touches rounded corners. */
+  trackInset?: number;
+  /** Subtle top/bottom fade mask when content overflows. */
+  fadeEdges?: boolean;
+  /** Optional external ref to the underlying scrollable viewport element. */
+  viewportRef?: RefObject<HTMLDivElement | null>;
+}
+
+export function ScrollArea({
+  children,
+  className = "",
+  viewportClassName = "",
+  contentClassName = "",
+  trackInset = 6,
+  fadeEdges = false,
+  viewportRef: externalRef,
+}: ScrollAreaProps) {
+  const internalRef = useRef<HTMLDivElement>(null);
+  const viewportRef = externalRef ?? internalRef;
+  const contentRef = useRef<HTMLDivElement>(null);
+  const thumbRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+
+  const hideTimerRef = useRef<number | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startScrollTop: number;
+    scrollPerPx: number;
+  } | null>(null);
+
+  const [canScroll, setCanScroll] = useState(false);
+  const [isScrolling, setIsScrolling] = useState(false);
+  const [isContainerHovered, setIsContainerHovered] = useState(false);
+  const [isTrackHovered, setIsTrackHovered] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [edgeFade, setEdgeFade] = useState<{ top: boolean; bottom: boolean }>({
+    top: false,
+    bottom: false,
+  });
+
+  const syncMetrics = useCallback(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+
+    const { scrollTop, scrollHeight, clientHeight } = vp;
+    const maxScroll = scrollHeight - clientHeight;
+    const scrollable = maxScroll > 1;
+
+    setCanScroll((prev) => (prev === scrollable ? prev : scrollable));
+
+    if (fadeEdges) {
+      const top = scrollable && scrollTop > 2;
+      const bottom = scrollable && scrollTop < maxScroll - 2;
+      setEdgeFade((prev) =>
+        prev.top === top && prev.bottom === bottom ? prev : { top, bottom }
+      );
+    }
+
+    const thumb = thumbRef.current;
+    if (!thumb || !scrollable) return;
+
+    const trackHeight = Math.max(0, clientHeight - trackInset * 2);
+    if (trackHeight <= 0) return;
+
+    const minThumb = Math.min(28, Math.max(16, trackHeight * 0.42));
+    const thumbHeight = Math.min(
+      trackHeight,
+      Math.max(minThumb, Math.round((clientHeight / scrollHeight) * trackHeight))
+    );
+    const maxThumbTop = Math.max(0, trackHeight - thumbHeight);
+    const thumbTop = maxScroll > 0 ? (scrollTop / maxScroll) * maxThumbTop : 0;
+
+    thumb.style.height = `${thumbHeight}px`;
+    thumb.style.transform = `translate3d(0, ${thumbTop}px, 0)`;
+  }, [fadeEdges, trackInset, viewportRef]);
+
+  useEffect(() => {
+    const vp = viewportRef.current;
+    const content = contentRef.current;
+    if (!vp || !content) return;
+
+    syncMetrics();
+
+    const ro = new ResizeObserver(() => syncMetrics());
+    ro.observe(vp);
+    ro.observe(content);
+
+    return () => {
+      ro.disconnect();
+      if (hideTimerRef.current !== null) {
+        window.clearTimeout(hideTimerRef.current);
+      }
+    };
+  }, [syncMetrics, viewportRef]);
+
+  const handleScroll = useCallback(() => {
+    syncMetrics();
+    setIsScrolling(true);
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+    }
+    hideTimerRef.current = window.setTimeout(() => {
+      setIsScrolling(false);
+    }, 850);
+  }, [syncMetrics]);
+
+  const handleThumbPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const vp = viewportRef.current;
+    const thumb = thumbRef.current;
+    if (!vp || !thumb) return;
+
+    const trackHeight = Math.max(1, vp.clientHeight - trackInset * 2);
+    const thumbHeight = thumb.getBoundingClientRect().height;
+    const maxThumbTop = Math.max(1, trackHeight - thumbHeight);
+    const maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
+
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      startScrollTop: vp.scrollTop,
+      scrollPerPx: maxScroll / maxThumbTop,
+    };
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsDragging(true);
+  };
+
+  const handleThumbPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    const vp = viewportRef.current;
+    if (!drag || !vp) return;
+    const dy = e.clientY - drag.startY;
+    vp.scrollTop = drag.startScrollTop + dy * drag.scrollPerPx;
+  };
+
+  const handleThumbPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragStateRef.current?.pointerId === e.pointerId) {
+      dragStateRef.current = null;
+      setIsDragging(false);
+    }
+  };
+
+  const handleTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.target === thumbRef.current) return;
+    const vp = viewportRef.current;
+    const track = trackRef.current;
+    const thumb = thumbRef.current;
+    if (!vp || !track || !thumb) return;
+
+    const trackRect = track.getBoundingClientRect();
+    const thumbHeight = thumb.getBoundingClientRect().height;
+    const clickY = e.clientY - trackRect.top - thumbHeight / 2;
+    const maxThumbTop = Math.max(1, trackRect.height - thumbHeight);
+    const ratio = Math.min(1, Math.max(0, clickY / maxThumbTop));
+    vp.scrollTop = ratio * (vp.scrollHeight - vp.clientHeight);
+  };
+
+  const maskImage = (() => {
+    if (!fadeEdges || (!edgeFade.top && !edgeFade.bottom)) return undefined;
+    if (edgeFade.top && edgeFade.bottom) {
+      return "linear-gradient(to bottom, transparent 0px, black 12px, black calc(100% - 14px), transparent 100%)";
+    }
+    if (edgeFade.top) {
+      return "linear-gradient(to bottom, transparent 0px, black 12px, black 100%)";
+    }
+    return "linear-gradient(to bottom, black 0px, black calc(100% - 14px), transparent 100%)";
+  })();
+
+  const isVisible =
+    canScroll && (isDragging || isTrackHovered || isScrolling || isContainerHovered);
+  const isExpanded = isDragging || isTrackHovered;
+
+  return (
+    <div
+      className={`relative overflow-hidden ${className}`}
+      onMouseEnter={() => setIsContainerHovered(true)}
+      onMouseLeave={() => setIsContainerHovered(false)}
+    >
+      <div
+        ref={viewportRef}
+        onScroll={handleScroll}
+        className={`h-full w-full overflow-y-auto overflow-x-hidden rift-scroll-viewport ${viewportClassName}`}
+        style={
+          maskImage
+            ? {
+                maskImage,
+                WebkitMaskImage: maskImage,
+              }
+            : undefined
+        }
+      >
+        <div ref={contentRef} className={`min-h-full flex flex-col ${contentClassName}`}>
+          {children}
+        </div>
+      </div>
+
+      {/* Floating overlay scrollbar track (12px hit area, zero layout shift) */}
+      <div
+        ref={trackRef}
+        aria-hidden="true"
+        onMouseEnter={() => setIsTrackHovered(true)}
+        onMouseLeave={() => setIsTrackHovered(false)}
+        onPointerDown={handleTrackPointerDown}
+        style={{ top: `${trackInset}px`, bottom: `${trackInset}px` }}
+        className={`absolute right-[2px] w-3 z-20 transition-opacity duration-200 ${
+          isVisible
+            ? "opacity-100 pointer-events-auto"
+            : "opacity-0 pointer-events-none"
+        }`}
+      >
+        <div
+          ref={thumbRef}
+          onPointerDown={handleThumbPointerDown}
+          onPointerMove={handleThumbPointerMove}
+          onPointerUp={handleThumbPointerUp}
+          onPointerCancel={handleThumbPointerUp}
+          className={`absolute right-[2px] top-0 rounded-full transition-[width,background-color] duration-150 will-change-transform ${
+            isDragging
+              ? "w-[6px] bg-white/[0.48]"
+              : isExpanded
+                ? "w-[6px] bg-white/[0.34]"
+                : isScrolling
+                  ? "w-[4px] bg-white/[0.24]"
+                  : "w-[4px] bg-white/[0.15]"
+          }`}
+        />
+      </div>
+    </div>
+  );
+}

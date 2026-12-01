@@ -1,0 +1,822 @@
+import { create } from "zustand";
+import { riftApi } from "@/shared/api/rift";
+import { DEFAULT_ACCENT_COLOR } from "@/shared/color";
+import {
+  formatErrorMessage,
+  translate,
+  type TranslationKey,
+} from "@/shared/i18n";
+import type {
+  Language,
+  ModInstallProgress,
+  ModLoader,
+  ModpackImportProgressEvent,
+  ModrinthSearchHit,
+  ModrinthSort,
+  MrpackInspectInfo,
+} from "@/shared/types";
+import type { ModrinthDetailTab } from "@/features/panel/ModrinthProjectDetail";
+import {
+  applyUiScaleToRuntime,
+  clampUiScale,
+  DEFAULT_UI_SCALE,
+  readInitialUiScale,
+  stepUiScale,
+  syncCssZoomVar,
+  writeStoredUiScale,
+} from "@/shared/zoom";
+
+export type RightPanelMode =
+  | "overview"
+  | "add_mods"
+  | "instance_settings"
+  | "game_settings"
+  | "create_instance"
+  | "modpack_import"
+  | "skins"
+  | "screenshots"
+  | "players"
+  | "profile_settings"
+  | "add_account"
+  | "console";
+
+export type InstanceOverviewTab =
+  | "mods"
+  | "resourcepacks"
+  | "shaderpacks"
+  | "worlds";
+
+export type CatalogContentKind = "mod" | "resourcepack" | "shader";
+
+export type InstanceSettingsTab = "general" | "minecraft";
+
+export interface ActiveModpackImport {
+  importId: string;
+  title: string;
+  subtitle: string | null;
+  iconSrc: string | null;
+  iconAccent: string | null;
+  loader: ModLoader | null;
+  progress: ModpackImportProgressEvent;
+  cancelling: boolean;
+  startedAt: number;
+}
+
+interface ActiveModInstall {
+  versionId: string | null;
+  progress: ModInstallProgress;
+}
+
+export type CreateWizardStep =
+  | "source"
+  | "custom"
+  | "modrinth"
+  | "import_mrpack";
+
+export interface CreateInstanceDraft {
+  step: CreateWizardStep;
+  // Custom instance fields
+  name: string;
+  description: string;
+  iconData: string | null;
+  iconAccent: string;
+  selectedVersion: string;
+  versionTouched: boolean;
+  loader: ModLoader;
+  loaderVersion: string;
+  // Modrinth modpack catalog fields
+  modpackQuery: string;
+  modpackSort: ModrinthSort;
+  modpackSortTouched: boolean;
+  modpackCategory: string | null;
+  modpackLoader: ModLoader | null;
+  modpackMcVersion: string | null;
+  modpackSelectedHit: ModrinthSearchHit | null;
+  modpackDetailTab: ModrinthDetailTab;
+  modpackDetailUseFilters: boolean;
+  // Local .mrpack import fields
+  mrpackInspectInfo: MrpackInspectInfo | null;
+  mrpackName: string;
+  mrpackDescription: string;
+  mrpackIconData: string | null;
+  mrpackIconAccent: string;
+}
+
+export function createInitialInstanceDraft(): CreateInstanceDraft {
+  return {
+    step: "source",
+    name: "",
+    description: "",
+    iconData: null,
+    iconAccent: "#46c97f",
+    selectedVersion: "",
+    versionTouched: false,
+    loader: "fabric",
+    loaderVersion: "",
+    modpackQuery: "",
+    modpackSort: "downloads",
+    modpackSortTouched: false,
+    modpackCategory: null,
+    modpackLoader: null,
+    modpackMcVersion: null,
+    modpackSelectedHit: null,
+    modpackDetailTab: "overview",
+    modpackDetailUseFilters: true,
+    mrpackInspectInfo: null,
+    mrpackName: "",
+    mrpackDescription: "",
+    mrpackIconData: null,
+    mrpackIconAccent: "#46c97f",
+  };
+}
+
+export interface ModCatalogTarget {
+  instanceId: string;
+  projectId: string | null;
+  modId: string | null;
+  displayName: string;
+  description: string | null;
+  iconUrl: string | null;
+  iconData: string | null;
+  tab?: "versions" | "overview";
+}
+
+export interface RunningSession {
+  instanceId: string;
+  instanceName: string;
+  mcVersion: string;
+  status: "preparing" | "running";
+  stage: string;
+  progress: number;
+  currentFile?: string;
+  completedFiles?: number;
+  totalFiles?: number;
+  speedBytesPerSec?: number;
+  startedAt: number;
+  logs: string[];
+}
+
+export interface LastRunRecord {
+  instanceId: string;
+  instanceName: string;
+  mcVersion: string;
+  logs: string[];
+  exitCode: number;
+  finishedAt: number;
+  crashDismissed?: boolean;
+}
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  detail?: string;
+  tone: "neutral" | "error";
+}
+
+const LANG_STORAGE_KEY = "rift_language";
+
+const INITIAL_UI_SCALE = readInitialUiScale();
+syncCssZoomVar(INITIAL_UI_SCALE);
+
+let scalePersistInFlight = false;
+let pendingScaleToPersist: number | null = null;
+
+function persistUiScaleSerialized(scale: number) {
+  pendingScaleToPersist = scale;
+  if (scalePersistInFlight) return;
+  scalePersistInFlight = true;
+
+  const flush = async () => {
+    while (pendingScaleToPersist !== null) {
+      const next = pendingScaleToPersist;
+      pendingScaleToPersist = null;
+      try {
+        await riftApi.setUiScale(next);
+      } catch {
+        // localStorage already preserves the scale if backend write fails
+      }
+    }
+    scalePersistInFlight = false;
+  };
+
+  void flush();
+}
+
+function readInitialLanguage(): Language {
+  try {
+    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+    if (saved === "ru" || saved === "en") return saved;
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.language?.startsWith("ru")
+    ) {
+      return "ru";
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return "en";
+}
+
+interface LauncherUiState {
+  selectedInstanceId: string | null;
+  selectedImportId: string | null;
+  selectedSkinId: string | null;
+  skinAddTrigger: number;
+  screenshotsFilter: string;
+  panelMode: RightPanelMode;
+  instanceOverviewTab: InstanceOverviewTab;
+  catalogKind: CatalogContentKind;
+  instanceSettingsTab: InstanceSettingsTab;
+  previousModeBeforeConsole: RightPanelMode;
+  previousModeBeforeProfile: RightPanelMode;
+  previousModeBeforeGameSettings: RightPanelMode;
+  previousImportIdBeforeProfile: string | null;
+  modCatalogTarget: ModCatalogTarget | null;
+  modInstalls: Partial<Record<string, Partial<Record<string, ActiveModInstall>>>>;
+  createInstanceDraft: CreateInstanceDraft;
+  modpackImports: Record<string, ActiveModpackImport>;
+  sessions: Record<string, RunningSession>;
+  lastRuns: Record<string, LastRunRecord>;
+  offlineFallbackOffers: Record<string, { reason: string; offeredAt: number }>;
+  toasts: ToastItem[];
+  language: Language;
+  accentColor: string;
+  uiScale: number;
+  zoomHudTick: number;
+  hasUserChangedUiScale: boolean;
+
+  setLanguage: (lang: Language) => void;
+  setAccentColor: (accentColor: string) => void;
+  hydrateUiScale: (scale: number) => void;
+  setUiScale: (scale: number, options?: { showHud?: boolean }) => void;
+  zoomIn: (options?: { showHud?: boolean }) => void;
+  zoomOut: (options?: { showHud?: boolean }) => void;
+  resetUiScale: (options?: { showHud?: boolean }) => void;
+
+  selectInstance: (id: string) => void;
+  reconcileInstanceSelection: (instanceIds: string[]) => void;
+  selectModpackImport: (importId: string) => void;
+  selectSkin: (id: string | null) => void;
+  triggerSkinUpload: () => void;
+  setScreenshotsFilter: (filter: string) => void;
+  setPanelMode: (mode: RightPanelMode) => void;
+  setInstanceOverviewTab: (tab: InstanceOverviewTab) => void;
+  openContentCatalog: (kind: CatalogContentKind) => void;
+  setInstanceSettingsTab: (tab: InstanceSettingsTab) => void;
+  openInstanceSettings: (instanceId: string, tab?: InstanceSettingsTab) => void;
+  openGameSettings: () => void;
+  closeGameSettings: () => void;
+  openModInCatalog: (target: ModCatalogTarget) => void;
+  clearModCatalogTarget: () => void;
+  setModInstall: (
+    instanceId: string,
+    projectId: string,
+    install: ActiveModInstall | null
+  ) => void;
+  toggleProfileSettings: () => void;
+  closeProfileOverlay: () => void;
+  updateCreateInstanceDraft: (
+    patch:
+      | Partial<CreateInstanceDraft>
+      | ((prev: CreateInstanceDraft) => Partial<CreateInstanceDraft>)
+  ) => void;
+  resetCreateInstanceDraft: () => void;
+  openConsole: (instanceId?: string) => void;
+  closeConsole: () => void;
+  startModpackImport: (job: ActiveModpackImport, focusPanel?: boolean) => void;
+  updateModpackImportProgress: (event: ModpackImportProgressEvent) => void;
+  markModpackImportCancelling: (importId: string, cancelling: boolean) => void;
+  finishModpackImport: (
+    importId: string,
+    createdInstanceId?: string | null
+  ) => void;
+  startSession: (session: RunningSession, focusPanel?: boolean) => void;
+  updateSession: (instanceId: string, patch: Partial<RunningSession>) => void;
+  appendLog: (instanceId: string, line: string) => void;
+  stopSession: (instanceId: string, exitCode?: number) => void;
+  dismissCrashBanner: (instanceId: string) => void;
+  setOfflineFallbackOffer: (instanceId: string, reason: string) => void;
+  clearOfflineFallbackOffer: (instanceId: string) => void;
+  pushToast: (message: unknown, tone?: ToastItem["tone"]) => void;
+  dismissToast: (id: string) => void;
+}
+
+export const useLauncherStore = create<LauncherUiState>((set, get) => ({
+  selectedInstanceId: null,
+  selectedImportId: null,
+  selectedSkinId: null,
+  skinAddTrigger: 0,
+  screenshotsFilter: "all",
+  panelMode: "overview",
+  instanceOverviewTab: "mods",
+  catalogKind: "mod",
+  instanceSettingsTab: "general",
+  previousModeBeforeConsole: "overview",
+  previousModeBeforeProfile: "overview",
+  previousModeBeforeGameSettings: "overview",
+  previousImportIdBeforeProfile: null,
+  modCatalogTarget: null,
+  modInstalls: {},
+  createInstanceDraft: createInitialInstanceDraft(),
+  modpackImports: {},
+  sessions: {},
+  lastRuns: {},
+  offlineFallbackOffers: {},
+  toasts: [],
+  language: readInitialLanguage(),
+  accentColor: DEFAULT_ACCENT_COLOR,
+  uiScale: INITIAL_UI_SCALE,
+  zoomHudTick: 0,
+  hasUserChangedUiScale: false,
+
+  setLanguage: (language) => {
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, language);
+    } catch {
+      // ignore
+    }
+    set({ language });
+  },
+
+  setAccentColor: (accentColor) => set({ accentColor }),
+
+  hydrateUiScale: (rawScale) => {
+    if (get().hasUserChangedUiScale) return;
+    const scale = clampUiScale(rawScale);
+    writeStoredUiScale(scale);
+    void applyUiScaleToRuntime(scale);
+    if (get().uiScale !== scale) {
+      set({ uiScale: scale });
+    }
+  },
+
+  setUiScale: (rawScale, options) => {
+    const showHud = options?.showHud ?? true;
+    const next = clampUiScale(rawScale);
+    const prev = get().uiScale;
+    writeStoredUiScale(next);
+    void applyUiScaleToRuntime(next);
+    if (next !== prev) {
+      persistUiScaleSerialized(next);
+    }
+    set((state) => ({
+      uiScale: next,
+      hasUserChangedUiScale: true,
+      zoomHudTick: showHud ? state.zoomHudTick + 1 : state.zoomHudTick,
+    }));
+  },
+
+  zoomIn: (options) => {
+    const next = stepUiScale(get().uiScale, "in");
+    get().setUiScale(next, options);
+  },
+
+  zoomOut: (options) => {
+    const next = stepUiScale(get().uiScale, "out");
+    get().setUiScale(next, options);
+  },
+
+  resetUiScale: (options) => {
+    get().setUiScale(DEFAULT_UI_SCALE, options);
+  },
+
+  selectInstance: (id) => {
+    set({
+      selectedInstanceId: id,
+      selectedImportId: null,
+      panelMode: "overview",
+      modCatalogTarget: null,
+    });
+  },
+
+  reconcileInstanceSelection: (instanceIds) =>
+    set((state) => {
+      const currentId = state.selectedInstanceId;
+      if (currentId && instanceIds.includes(currentId)) return state;
+      const selectedInstanceId = instanceIds[0] ?? null;
+      if (selectedInstanceId === currentId) return state;
+      if (
+        state.panelMode === "instance_settings" ||
+        state.panelMode === "add_mods" ||
+        state.panelMode === "console"
+      ) {
+        return {
+          selectedInstanceId,
+          panelMode: "overview",
+          modCatalogTarget: null,
+        };
+      }
+      return { selectedInstanceId };
+    }),
+
+  selectModpackImport: (importId) => {
+    if (!get().modpackImports[importId]) return;
+    set({
+      selectedImportId: importId,
+      panelMode: "modpack_import",
+      modCatalogTarget: null,
+    });
+  },
+
+  selectSkin: (id) => set({ selectedSkinId: id }),
+
+  triggerSkinUpload: () =>
+    set((state) => ({ skinAddTrigger: state.skinAddTrigger + 1 })),
+
+  setScreenshotsFilter: (screenshotsFilter) => set({ screenshotsFilter }),
+
+  setInstanceOverviewTab: (instanceOverviewTab) => set({ instanceOverviewTab }),
+
+  openContentCatalog: (catalogKind) =>
+    set({
+      catalogKind,
+      modCatalogTarget: null,
+      panelMode: "add_mods",
+    }),
+
+  setPanelMode: (panelMode) => {
+    const state = get();
+    if (panelMode === state.panelMode) return;
+    const enteringProfileOverlay =
+      panelMode === "profile_settings" || panelMode === "add_account";
+    const currentlyInProfileOverlay =
+      state.panelMode === "profile_settings" || state.panelMode === "add_account";
+    set({
+      panelMode,
+      ...(enteringProfileOverlay && !currentlyInProfileOverlay
+        ? {
+            previousModeBeforeProfile: state.panelMode,
+            previousImportIdBeforeProfile:
+              state.panelMode === "modpack_import"
+                ? state.selectedImportId
+                : null,
+          }
+        : {}),
+      ...(panelMode !== "add_mods" ? { modCatalogTarget: null } : {}),
+      ...(panelMode !== "modpack_import" ? { selectedImportId: null } : {}),
+    });
+  },
+
+  setInstanceSettingsTab: (instanceSettingsTab) => set({ instanceSettingsTab }),
+
+  openInstanceSettings: (instanceId, tab = "general") => {
+    set({
+      selectedInstanceId: instanceId,
+      selectedImportId: null,
+      panelMode: "instance_settings",
+      instanceSettingsTab: tab,
+      modCatalogTarget: null,
+    });
+  },
+
+  openGameSettings: () => {
+    const state = get();
+    if (state.panelMode === "game_settings") return;
+    set({
+      previousModeBeforeGameSettings: state.panelMode,
+      panelMode: "game_settings",
+      modCatalogTarget: null,
+      selectedImportId: null,
+    });
+  },
+
+  closeGameSettings: () => {
+    const state = get();
+    const prev = state.previousModeBeforeGameSettings;
+    const targetMode: RightPanelMode =
+      prev === "game_settings" || prev === "modpack_import"
+        ? state.selectedInstanceId
+          ? "overview"
+          : "create_instance"
+        : prev;
+    set({
+      panelMode: targetMode,
+      selectedImportId: null,
+    });
+  },
+
+  startModpackImport: (job, focusPanel = true) =>
+    set((state) => ({
+      modpackImports: {
+        ...state.modpackImports,
+        [job.importId]: job,
+      },
+      ...(focusPanel
+        ? {
+            selectedImportId: job.importId,
+            panelMode: "modpack_import" as RightPanelMode,
+            modCatalogTarget: null,
+          }
+        : {}),
+    })),
+
+  updateModpackImportProgress: (event) =>
+    set((state) => {
+      const existing = state.modpackImports[event.importId];
+      if (!existing) return state;
+      return {
+        modpackImports: {
+          ...state.modpackImports,
+          [event.importId]: {
+            ...existing,
+            progress: event,
+          },
+        },
+      };
+    }),
+
+  markModpackImportCancelling: (importId, cancelling) =>
+    set((state) => {
+      const existing = state.modpackImports[importId];
+      if (!existing || existing.cancelling === cancelling) return state;
+      return {
+        modpackImports: {
+          ...state.modpackImports,
+          [importId]: {
+            ...existing,
+            cancelling,
+          },
+        },
+      };
+    }),
+
+  finishModpackImport: (importId, createdInstanceId = null) =>
+    set((state) => {
+      if (!state.modpackImports[importId]) return state;
+      const { [importId]: _removed, ...remaining } = state.modpackImports;
+      const wasViewingThis =
+        state.panelMode === "modpack_import" &&
+        state.selectedImportId === importId;
+
+      if (!wasViewingThis) {
+        return { modpackImports: remaining };
+      }
+
+      if (createdInstanceId) {
+        return {
+          modpackImports: remaining,
+          selectedImportId: null,
+          selectedInstanceId: createdInstanceId,
+          panelMode: "overview" as RightPanelMode,
+        };
+      }
+
+      const nextImport = Object.values(remaining).sort(
+        (a, b) => b.startedAt - a.startedAt
+      )[0];
+      if (nextImport) {
+        return {
+          modpackImports: remaining,
+          selectedImportId: nextImport.importId,
+          panelMode: "modpack_import" as RightPanelMode,
+        };
+      }
+
+      return {
+        modpackImports: remaining,
+        selectedImportId: null,
+        panelMode: state.selectedInstanceId
+          ? ("overview" as RightPanelMode)
+          : ("create_instance" as RightPanelMode),
+      };
+    }),
+
+  openModInCatalog: (target) => {
+    set({
+      catalogKind: "mod",
+      modCatalogTarget: target,
+      panelMode: "add_mods",
+    });
+  },
+
+  clearModCatalogTarget: () => {
+    if (get().modCatalogTarget === null) return;
+    set({ modCatalogTarget: null });
+  },
+
+  setModInstall: (instanceId, projectId, install) =>
+    set((state) => {
+      const installs = { ...state.modInstalls[instanceId] };
+      if (install) installs[projectId] = install;
+      else delete installs[projectId];
+
+      const modInstalls = { ...state.modInstalls };
+      if (Object.keys(installs).length > 0) modInstalls[instanceId] = installs;
+      else delete modInstalls[instanceId];
+      return { modInstalls };
+    }),
+
+  toggleProfileSettings: () => {
+    const state = get();
+    if (
+      state.panelMode === "profile_settings" ||
+      state.panelMode === "add_account"
+    ) {
+      state.closeProfileOverlay();
+    } else {
+      state.setPanelMode("profile_settings");
+    }
+  },
+
+  closeProfileOverlay: () => {
+    const state = get();
+    const prev = state.previousModeBeforeProfile;
+    if (
+      prev === "modpack_import" &&
+      state.previousImportIdBeforeProfile &&
+      state.modpackImports[state.previousImportIdBeforeProfile]
+    ) {
+      set({
+        panelMode: "modpack_import",
+        selectedImportId: state.previousImportIdBeforeProfile,
+      });
+      return;
+    }
+    const targetMode: RightPanelMode =
+      prev === "profile_settings" ||
+      prev === "add_account" ||
+      prev === "modpack_import"
+        ? "overview"
+        : prev;
+    set({
+      panelMode: targetMode,
+      selectedImportId: null,
+    });
+  },
+
+  updateCreateInstanceDraft: (patch) =>
+    set((state) => ({
+      createInstanceDraft: {
+        ...state.createInstanceDraft,
+        ...(typeof patch === "function"
+          ? patch(state.createInstanceDraft)
+          : patch),
+      },
+    })),
+
+  resetCreateInstanceDraft: () =>
+    set({ createInstanceDraft: createInitialInstanceDraft() }),
+
+  openConsole: (instanceId) => {
+    const { panelMode, selectedInstanceId } = get();
+    const targetId = instanceId ?? selectedInstanceId;
+    set({
+      selectedInstanceId: targetId ?? selectedInstanceId,
+      previousModeBeforeConsole:
+        panelMode === "console" ? "overview" : panelMode,
+      panelMode: "console",
+    });
+  },
+
+  closeConsole: () => {
+    const { previousModeBeforeConsole } = get();
+    set({
+      panelMode:
+        previousModeBeforeConsole === "console"
+          ? "overview"
+          : previousModeBeforeConsole,
+    });
+  },
+
+  startSession: (session, focusPanel = true) =>
+    set((state) => ({
+      sessions: {
+        ...state.sessions,
+        [session.instanceId]: session,
+      },
+      ...(focusPanel
+        ? {
+            selectedInstanceId: session.instanceId,
+            panelMode: "overview" as RightPanelMode,
+          }
+        : {}),
+    })),
+
+  updateSession: (instanceId, patch) =>
+    set((state) => {
+      const existing = state.sessions[instanceId];
+      if (!existing) return state;
+      return {
+        sessions: {
+          ...state.sessions,
+          [instanceId]: { ...existing, ...patch },
+        },
+      };
+    }),
+
+  appendLog: (instanceId, line) =>
+    set((state) => {
+      const existing = state.sessions[instanceId];
+      if (!existing) return state;
+      const nextLogs =
+        existing.logs.length >= 5000
+          ? [...existing.logs.slice(existing.logs.length - 4999), line]
+          : [...existing.logs, line];
+      return {
+        sessions: {
+          ...state.sessions,
+          [instanceId]: {
+            ...existing,
+            logs: nextLogs,
+          },
+        },
+      };
+    }),
+
+  stopSession: (instanceId, exitCode = 0) =>
+    set((state) => {
+      const target = state.sessions[instanceId];
+      if (!target) return state;
+
+      const { [instanceId]: _removed, ...remaining } = state.sessions;
+      const nowStr = new Date().toLocaleTimeString("en-US", { hour12: false });
+      const finalLogs =
+        exitCode !== 0
+          ? [
+              ...target.logs,
+              `[${nowStr}] [rift] process exited with code ${exitCode}`,
+            ]
+          : [...target.logs, `[${nowStr}] [rift] session stopped (exit code 0)`];
+
+      const lastRecord: LastRunRecord = {
+        instanceId,
+        instanceName: target.instanceName,
+        mcVersion: target.mcVersion,
+        logs: finalLogs,
+        exitCode,
+        finishedAt: Date.now(),
+        crashDismissed: false,
+      };
+
+      return {
+        sessions: remaining,
+        lastRuns: {
+          ...state.lastRuns,
+          [instanceId]: lastRecord,
+        },
+      };
+    }),
+
+  dismissCrashBanner: (instanceId) =>
+    set((state) => {
+      const prev = state.lastRuns[instanceId];
+      if (!prev) return state;
+      return {
+        lastRuns: {
+          ...state.lastRuns,
+          [instanceId]: { ...prev, crashDismissed: true },
+        },
+      };
+    }),
+
+  setOfflineFallbackOffer: (instanceId, reason) =>
+    set((state) => ({
+      offlineFallbackOffers: {
+        ...state.offlineFallbackOffers,
+        [instanceId]: { reason, offeredAt: Date.now() },
+      },
+    })),
+
+  clearOfflineFallbackOffer: (instanceId) =>
+    set((state) => {
+      if (!state.offlineFallbackOffers[instanceId]) return state;
+      const { [instanceId]: _removed, ...rest } = state.offlineFallbackOffers;
+      return { offlineFallbackOffers: rest };
+    }),
+
+  pushToast: (rawMessage, tone = "neutral") => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const fullRaw =
+      rawMessage instanceof Error
+        ? rawMessage.stack || rawMessage.message
+        : String(rawMessage);
+    const message =
+      tone === "error" ? formatErrorMessage(rawMessage) : String(rawMessage);
+    const detail =
+      tone === "error" && fullRaw !== message ? fullRaw : undefined;
+
+    set((state) => ({
+      toasts: [...state.toasts.slice(-2), { id, message, detail, tone }],
+    }));
+
+    if (tone === "neutral") {
+      window.setTimeout(() => {
+        set((state) => ({
+          toasts: state.toasts.filter((t) => t.id !== id),
+        }));
+      }, 2800);
+    }
+  },
+
+  dismissToast: (id) =>
+    set((state) => ({
+      toasts: state.toasts.filter((t) => t.id !== id),
+    })),
+}));
+
+export function useT() {
+  const lang = useLauncherStore((s) => s.language);
+  const t = (key: TranslationKey) => translate(lang, key);
+  return { t, lang };
+}

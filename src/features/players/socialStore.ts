@@ -1,0 +1,1515 @@
+import { create } from "zustand";
+import { useLauncherStore } from "@/app/store";
+import type { Account, Instance, Language } from "@/shared/types";
+import { renderSkinHeadDataUrl } from "@/shared/ui/AccountAvatar";
+import {
+  getRiftWsUrl,
+  riftBackendApi,
+  type Accessory,
+  type BootstrapResponse,
+  type EquippedAccessory,
+  type WsServerEvent,
+} from "@/features/players/backendApi";
+import type {
+  DirectMessage,
+  MediaVideo,
+  MyProfileSettings,
+  PackVisibility,
+  PlayerPresence,
+  PlayerProfile,
+  PlayersSubView,
+  SharedModpack,
+  WallPost,
+  WallPostImage,
+} from "@/features/players/types";
+
+// Clean up any legacy demo-mode data from earlier prototypes
+try {
+  window.localStorage.removeItem("rift_social_demo_v1");
+} catch {
+  // ignore
+}
+
+export type ConnectionStatus = "idle" | "connecting" | "connected" | "error";
+
+const DEFAULT_MY_PROFILE: MyProfileSettings = {
+  bio: "",
+  customAvatarData: null,
+  avatarKind: "skin",
+  avatarPresetId: null,
+  avatarColor: "#cfe391",
+  bannerData: null,
+  bannerPreset: "pine",
+  presence: "online",
+  allowMessagesFrom: "friends",
+};
+
+// Module-level socket & timers (kept outside Zustand state to avoid re-renders)
+let activeSocket: WebSocket | null = null;
+let reconnectTimer: number | null = null;
+let pingTimer: number | null = null;
+const typingClearTimers = new Map<string, number>();
+
+function closeActiveSocket() {
+  if (reconnectTimer !== null) {
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (pingTimer !== null) {
+    window.clearInterval(pingTimer);
+    pingTimer = null;
+  }
+  if (activeSocket) {
+    const ws = activeSocket;
+    activeSocket = null;
+    ws.onclose = null;
+    ws.onmessage = null;
+    ws.onerror = null;
+    ws.close();
+  }
+}
+
+function normalizeOwner(id: string, myUserId: string | null): string {
+  return myUserId && id === myUserId ? "me" : id;
+}
+
+function normalizeBootstrap(data: BootstrapResponse): {
+  myUserId: string;
+  myProfile: MyProfileSettings;
+  players: PlayerProfile[];
+  packs: SharedModpack[];
+  posts: WallPost[];
+  messages: DirectMessage[];
+  pinnedMessageByPeer: Record<string, string>;
+  equippedAccessories: EquippedAccessory[];
+} {
+  const myId = data.me.id;
+  return {
+    myUserId: myId,
+    myProfile: data.myProfile,
+    players: data.players,
+    packs: data.packs.map((p) => ({
+      ...p,
+      ownerId: normalizeOwner(p.ownerId, myId),
+    })),
+    posts: data.posts.map((post) => ({
+      ...post,
+      authorId: normalizeOwner(post.authorId, myId),
+      wallOwnerId: normalizeOwner(post.wallOwnerId ?? post.authorId, myId),
+      videos: post.videos ?? [],
+      comments: post.comments.map((c) => ({
+        ...c,
+        authorId: normalizeOwner(c.authorId, myId),
+        likes: c.likes ?? 0,
+        likedByMe: c.likedByMe ?? false,
+      })),
+    })),
+    messages: data.messages.map((m) => ({
+      ...m,
+      senderId: normalizeOwner(m.senderId, myId),
+    })),
+    pinnedMessageByPeer: data.pinnedMessageByPeer ?? {},
+    equippedAccessories: data.equippedAccessories ?? [],
+  };
+}
+
+function bumpMinorRevision(rev: string): string {
+  const parts = rev.split(".").map((n) => Number.parseInt(n, 10));
+  if (parts.length >= 2 && parts.every((n) => !Number.isNaN(n))) {
+    return `${parts[0]}.${parts[1] + 1}`;
+  }
+  return "1.1";
+}
+
+interface SocialStoreState {
+  // Backend connection state
+  connectionStatus: ConnectionStatus;
+  connectionError: string | null;
+  connectedAccountId: string | null;
+  authToken: string | null;
+  myUserId: string | null;
+
+  // Live social data from Rift Rust backend
+  myProfile: MyProfileSettings;
+  players: PlayerProfile[];
+  packs: SharedModpack[];
+  posts: WallPost[];
+  messages: DirectMessage[];
+  pinnedMessageByPeer: Record<string, string>;
+  equippedAccessories: EquippedAccessory[];
+  accessoriesCatalog: Accessory[];
+
+  // UI Navigation
+  selectedPlayerId: string;
+  subView: PlayersSubView;
+  selectedPackId: string | null;
+  previousSubViewBeforePack: PlayersSubView;
+  typingPeerIds: Record<string, boolean>;
+
+  // Lifecycle
+  connect: (account: Account) => Promise<void>;
+  syncSkinHead: (skinUrl: string | null) => Promise<void>;
+  refreshBootstrap: () => Promise<void>;
+  disconnect: () => void;
+  searchPlayersRemote: (query: string) => Promise<void>;
+
+  // Navigation
+  openPlayerProfile: (playerId: string) => void;
+  openPlayerChat: (playerId: string) => void;
+  openDiscover: () => void;
+  openPackDetail: (packId: string) => void;
+  closePackDetail: () => void;
+
+  // My profile customization & live presence
+  updateMyProfile: (patch: Partial<MyProfileSettings>) => void;
+  publishPresence: (
+    presence: PlayerPresence,
+    playingPackId?: string | null,
+    playingLabel?: string | null
+  ) => void;
+
+  // Relations
+  sendFriendRequest: (playerId: string) => void;
+  cancelFriendRequest: (playerId: string) => void;
+  acceptFriendRequest: (playerId: string) => void;
+  declineFriendRequest: (playerId: string) => void;
+  removeFriend: (playerId: string) => void;
+  toggleFavoritePlayer: (playerId: string) => void;
+  toggleMutePlayer: (playerId: string) => void;
+
+  // Modpacks
+  publishLocalInstance: (
+    instance: Instance,
+    modCount: number,
+    modNames: Array<{ name: string; version: string; slug?: string }>,
+    visibility: PackVisibility,
+    allowedFriendIds?: string[]
+  ) => SharedModpack;
+  publishLocalInstanceAsync: (
+    instance: Instance,
+    modCount: number,
+    modNames: Array<{ name: string; version: string; slug?: string }>,
+    visibility: PackVisibility,
+    allowedFriendIds?: string[]
+  ) => Promise<SharedModpack>;
+  updatePackVisibility: (
+    packId: string,
+    visibility: PackVisibility,
+    allowedFriendIds?: string[]
+  ) => void;
+  publishPackRevision: (
+    packId: string,
+    changelog: string,
+    alsoPostToWall: boolean
+  ) => void;
+  unpublishPack: (packId: string) => void;
+  togglePackLike: (packId: string) => void;
+  markPackInstalled: (
+    packId: string,
+    localInstanceId: string,
+    syncEnabled: boolean
+  ) => void;
+  syncInstalledPack: (packId: string) => void;
+  detachSyncedPack: (packId: string) => void;
+
+  // Wall posts & comments
+  createWallPost: (input: {
+    text: string;
+    images: WallPostImage[];
+    videos?: MediaVideo[];
+    attachedPackId?: string | null;
+    wallOwnerId?: string | null;
+  }) => void;
+  deleteWallPost: (postId: string) => void;
+  togglePostLike: (postId: string) => void;
+  addPostComment: (postId: string, text: string) => void;
+  toggleCommentLike: (postId: string, commentId: string) => void;
+
+  // Messages 1-on-1
+  markConversationRead: (peerId: string) => void;
+  sendTyping: (peerId: string, isTyping: boolean) => void;
+  sendMessage: (input: {
+    peerId: string;
+    text: string;
+    replyToId?: string | null;
+    sharedPackId?: string | null;
+    sharedPostId?: string | null;
+    imageData?: string | null;
+    videoUrl?: string | null;
+    videoMeta?: MediaVideo | null;
+    lang?: Language;
+  }) => void;
+  editMessage: (messageId: string, nextText: string) => void;
+  deleteMessage: (messageId: string) => void;
+  togglePinMessage: (peerId: string, messageId: string) => void;
+
+  // Accessories (Rift Companion sync)
+  loadAccessoriesCatalog: () => Promise<void>;
+  equipAccessories: (
+    slots: Array<{
+      slot: string;
+      accessoryId: string | null;
+      config?: Record<string, unknown>;
+    }>
+  ) => Promise<void>;
+}
+
+export const useSocialStore = create<SocialStoreState>((set, get) => {
+  const openSocket = (token: string) => {
+    closeActiveSocket();
+    const ws = new WebSocket(getRiftWsUrl(token));
+    activeSocket = ws;
+
+    ws.onopen = () => {
+      set({ connectionStatus: "connected", connectionError: null });
+      pingTimer = window.setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "ping", payload: {} }));
+        }
+      }, 25_000);
+    };
+
+    ws.onmessage = (ev) => {
+      try {
+        const event = JSON.parse(String(ev.data)) as WsServerEvent;
+        const state = get();
+        const myId = state.myUserId;
+
+        switch (event.type) {
+          case "presence:changed": {
+            const p = event.payload;
+            set((s) => ({
+              players: s.players.map((pl) =>
+                pl.id === p.playerId
+                  ? {
+                      ...pl,
+                      presence: p.presence,
+                      playingPackId: p.playingPackId ?? null,
+                      playingLabel: p.playingLabel ?? null,
+                      lastSeenAt: p.lastSeenAt,
+                    }
+                  : pl
+              ),
+            }));
+            break;
+          }
+          case "message:new": {
+            const incoming: DirectMessage = {
+              ...event.payload,
+              senderId: normalizeOwner(event.payload.senderId, myId),
+            };
+            const isFromPeer = incoming.senderId !== "me";
+            const isPlayersOpen =
+              useLauncherStore.getState().panelMode === "players";
+            const isViewing =
+              isPlayersOpen &&
+              state.subView === "chat" &&
+              state.selectedPlayerId === incoming.peerId;
+            set((s) => {
+              if (s.messages.some((m) => m.id === incoming.id)) return s;
+              const nextTyping = { ...s.typingPeerIds };
+              delete nextTyping[incoming.peerId];
+
+              // Replace optimistic temp message in-place when server echoes our own send
+              if (!isFromPeer) {
+                const tempIdx = s.messages.findIndex(
+                  (m) =>
+                    m.id.startsWith("msg_tmp_") &&
+                    m.peerId === incoming.peerId &&
+                    m.senderId === "me" &&
+                    m.text === incoming.text &&
+                    (m.sharedPackId ?? null) === (incoming.sharedPackId ?? null) &&
+                    (m.sharedPostId ?? null) === (incoming.sharedPostId ?? null) &&
+                    (m.imageData ?? null) === (incoming.imageData ?? null) &&
+                    (m.videoUrl ?? null) === (incoming.videoUrl ?? null)
+                );
+                if (tempIdx !== -1) {
+                  const nextMessages = s.messages.slice();
+                  nextMessages[tempIdx] = incoming;
+                  return { messages: nextMessages, typingPeerIds: nextTyping };
+                }
+              }
+
+              return {
+                messages: [
+                  ...s.messages,
+                  isViewing && isFromPeer
+                    ? { ...incoming, read: true }
+                    : incoming,
+                ],
+                typingPeerIds: nextTyping,
+              };
+            });
+            if (isViewing && isFromPeer && state.authToken) {
+              void riftBackendApi
+                .markConversationRead(state.authToken, incoming.peerId)
+                .catch(() => {});
+            }
+            break;
+          }
+          case "message:updated": {
+            const { id, text } = event.payload;
+            set((s) => ({
+              messages: s.messages.map((m) =>
+                m.id === id ? { ...m, text, edited: true } : m
+              ),
+            }));
+            break;
+          }
+          case "message:deleted": {
+            const { id, peerId } = event.payload;
+            set((s) => {
+              const messages = s.messages.filter((m) => m.id !== id);
+              let pinnedMessageByPeer = s.pinnedMessageByPeer;
+              if (pinnedMessageByPeer[peerId] === id) {
+                const { [peerId]: _removed, ...rest } = pinnedMessageByPeer;
+                pinnedMessageByPeer = rest;
+              }
+              return { messages, pinnedMessageByPeer };
+            });
+            break;
+          }
+          case "message:read": {
+            const { peerId } = event.payload;
+            set((s) => ({
+              messages: s.messages.map((m) =>
+                m.peerId === peerId && m.senderId === "me"
+                  ? { ...m, read: true }
+                  : m
+              ),
+            }));
+            break;
+          }
+          case "typing": {
+            const { peerId, isTyping } = event.payload;
+            const prev = typingClearTimers.get(peerId);
+            if (prev) window.clearTimeout(prev);
+            set((s) => {
+              const next = { ...s.typingPeerIds };
+              if (isTyping) {
+                next[peerId] = true;
+              } else {
+                delete next[peerId];
+              }
+              return { typingPeerIds: next };
+            });
+            if (isTyping) {
+              typingClearTimers.set(
+                peerId,
+                window.setTimeout(() => {
+                  set((s) => {
+                    const next = { ...s.typingPeerIds };
+                    delete next[peerId];
+                    return { typingPeerIds: next };
+                  });
+                }, 4000)
+              );
+            }
+            break;
+          }
+          case "friend:updated": {
+            // Refresh full bootstrap so new friend/request profile details are hydrated
+            void get().refreshBootstrap();
+            break;
+          }
+          case "profile:updated": {
+            const p = event.payload;
+            set((s) => ({
+              players: s.players.map((pl) =>
+                pl.id === p.playerId
+                  ? {
+                      ...pl,
+                      bio: p.bio,
+                      skinHeadData: p.skinHeadData,
+                      customAvatarData: p.customAvatarData,
+                      bannerData: p.bannerData,
+                      bannerPreset: p.bannerPreset,
+                    }
+                  : pl
+              ),
+            }));
+            break;
+          }
+          case "accessories:updated": {
+            if (event.payload.playerId === myId) {
+              set({ equippedAccessories: event.payload.equipped });
+            }
+            break;
+          }
+          case "pack:shared": {
+            const incomingPack: SharedModpack = {
+              ...event.payload,
+              ownerId: normalizeOwner(event.payload.ownerId, myId),
+            };
+            set((s) => {
+              const exists = s.packs.some((p) => p.id === incomingPack.id);
+              return {
+                packs: exists
+                  ? s.packs.map((p) =>
+                      p.id === incomingPack.id ? { ...p, ...incomingPack } : p
+                    )
+                  : [incomingPack, ...s.packs],
+              };
+            });
+            break;
+          }
+          case "pong":
+            break;
+        }
+      } catch {
+        // ignore malformed frames
+      }
+    };
+
+    ws.onclose = () => {
+      if (pingTimer !== null) {
+        window.clearInterval(pingTimer);
+        pingTimer = null;
+      }
+      if (activeSocket !== ws) return;
+      activeSocket = null;
+      const currentToken = get().authToken;
+      if (!currentToken) return;
+      set({ connectionStatus: "connecting" });
+      reconnectTimer = window.setTimeout(() => {
+        const latestToken = get().authToken;
+        if (latestToken) openSocket(latestToken);
+      }, 3000);
+    };
+
+    ws.onerror = () => {
+      // handled in onclose
+    };
+  };
+
+  return {
+    connectionStatus: "idle",
+    connectionError: null,
+    connectedAccountId: null,
+    authToken: null,
+    myUserId: null,
+
+    myProfile: DEFAULT_MY_PROFILE,
+    players: [],
+    packs: [],
+    posts: [],
+    messages: [],
+    pinnedMessageByPeer: {},
+    equippedAccessories: [],
+    accessoriesCatalog: [],
+
+    selectedPlayerId: "me",
+    subView: "profile",
+    selectedPackId: null,
+    previousSubViewBeforePack: "profile",
+    typingPeerIds: {},
+
+    connect: async (account) => {
+      const state = get();
+      if (
+        state.connectedAccountId === account.id &&
+        (state.connectionStatus === "connected" ||
+          state.connectionStatus === "connecting")
+      ) {
+        return;
+      }
+
+      closeActiveSocket();
+      set({
+        connectionStatus: "connecting",
+        connectionError: null,
+        connectedAccountId: account.id,
+      });
+
+      try {
+        const skinHeadData = account.skinUrl
+          ? await renderSkinHeadDataUrl(account.skinUrl)
+          : null;
+
+        // Use dev auth while Mojang App ID approval is pending (works seamlessly for both
+        // local test accounts and Microsoft accounts; once MS token bridge is added, switch to authMinecraft)
+        const auth = await riftBackendApi.authDev({
+          username: account.username,
+          uuid: account.uuid,
+          skinHeadData: skinHeadData ?? undefined,
+        });
+
+        const boot = await riftBackendApi.bootstrap(auth.token);
+        const hydrated = normalizeBootstrap(boot);
+
+        set((prev) => {
+          const firstFriend = hydrated.players.find(
+            (p) => p.relation === "friend"
+          );
+          const keepSelection =
+            prev.selectedPlayerId === "me" ||
+            hydrated.players.some((p) => p.id === prev.selectedPlayerId);
+          return {
+            authToken: auth.token,
+            ...hydrated,
+            connectionStatus: "connected",
+            connectionError: null,
+            selectedPlayerId: keepSelection
+              ? prev.selectedPlayerId
+              : firstFriend
+                ? firstFriend.id
+                : "me",
+            subView: keepSelection
+              ? prev.subView
+              : firstFriend
+                ? "chat"
+                : "profile",
+          };
+        });
+
+        openSocket(auth.token);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Failed to connect to Rift server";
+        set({
+          connectionStatus: "error",
+          connectionError: message,
+        });
+      }
+    },
+
+    refreshBootstrap: async () => {
+      const token = get().authToken;
+      if (!token) return;
+      try {
+        const boot = await riftBackendApi.bootstrap(token);
+        const hydrated = normalizeBootstrap(boot);
+        set({ ...hydrated });
+      } catch {
+        // ignore transient refresh failure
+      }
+    },
+
+    syncSkinHead: async (skinUrl) => {
+      const token = get().authToken;
+      if (!token || !skinUrl) return;
+      try {
+        const skinHeadData = await renderSkinHeadDataUrl(skinUrl);
+        if (!skinHeadData) return;
+        await riftBackendApi.updateMyProfile(token, { skinHeadData });
+      } catch {
+        // ignore transient skin head sync failure
+      }
+    },
+
+    disconnect: () => {
+      closeActiveSocket();
+      set({
+        connectionStatus: "idle",
+        connectionError: null,
+        connectedAccountId: null,
+        authToken: null,
+        myUserId: null,
+        myProfile: DEFAULT_MY_PROFILE,
+        players: [],
+        packs: [],
+        posts: [],
+        messages: [],
+        pinnedMessageByPeer: {},
+        equippedAccessories: [],
+        typingPeerIds: {},
+        selectedPlayerId: "me",
+        subView: "profile",
+        selectedPackId: null,
+      });
+    },
+
+    searchPlayersRemote: async (query) => {
+      const token = get().authToken;
+      if (!token) return;
+      try {
+        const found = await riftBackendApi.searchPlayers(token, query);
+        set((s) => {
+          const byId = new Map(s.players.map((p) => [p.id, p]));
+          for (const pl of found) {
+            const existing = byId.get(pl.id);
+            byId.set(
+              pl.id,
+              existing
+                ? {
+                    ...pl,
+                    isFavorite: existing.isFavorite,
+                    isMuted: existing.isMuted,
+                    friendsCount: Math.max(pl.friendsCount, existing.friendsCount),
+                  }
+                : pl
+            );
+          }
+          return { players: Array.from(byId.values()) };
+        });
+      } catch {
+        // ignore search failure
+      }
+    },
+
+    openPlayerProfile: (playerId) => {
+      set({
+        selectedPlayerId: playerId,
+        subView: "profile",
+        selectedPackId: null,
+      });
+    },
+
+    openPlayerChat: (playerId) => {
+      const player = get().players.find((p) => p.id === playerId);
+      if (!player || player.relation !== "friend") {
+        set({
+          selectedPlayerId: playerId,
+          subView: "profile",
+          selectedPackId: null,
+        });
+        return;
+      }
+      set({
+        selectedPlayerId: playerId,
+        subView: "chat",
+        selectedPackId: null,
+      });
+      get().markConversationRead(playerId);
+    },
+
+    openDiscover: () => {
+      set({ subView: "discover", selectedPackId: null });
+      void get().searchPlayersRemote("");
+    },
+
+    openPackDetail: (packId) => {
+      const { subView } = get();
+      set({
+        selectedPackId: packId,
+        previousSubViewBeforePack:
+          subView === "pack_detail" ? "profile" : subView,
+        subView: "pack_detail",
+      });
+    },
+
+    closePackDetail: () => {
+      const prev = get().previousSubViewBeforePack;
+      set({
+        subView: prev === "pack_detail" ? "profile" : prev,
+        selectedPackId: null,
+      });
+    },
+
+    updateMyProfile: (patch) => {
+      set((state) => ({ myProfile: { ...state.myProfile, ...patch } }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi.updateMyProfile(token, patch).catch(() => {});
+      }
+    },
+
+    publishPresence: (presence, playingPackId = null, playingLabel = null) => {
+      if (activeSocket && activeSocket.readyState === WebSocket.OPEN) {
+        activeSocket.send(
+          JSON.stringify({
+            type: "presence:update",
+            payload: { presence, playingPackId, playingLabel },
+          })
+        );
+        return;
+      }
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .updatePresence(token, { presence, playingPackId, playingLabel })
+          .catch(() => {});
+      }
+    },
+
+    sendFriendRequest: (playerId) => {
+      set((state) => ({
+        players: state.players.map((p) =>
+          p.id === playerId ? { ...p, relation: "outgoing" as const } : p
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .sendFriendRequest(token, playerId)
+          .then((res) => {
+            set((state) => ({
+              players: state.players.map((p) =>
+                p.id === playerId
+                  ? { ...p, relation: res.relation as PlayerProfile["relation"] }
+                  : p
+              ),
+            }));
+          })
+          .catch(() => void get().refreshBootstrap());
+      }
+    },
+
+    cancelFriendRequest: (playerId) => {
+      set((state) => ({
+        players: state.players.map((p) =>
+          p.id === playerId ? { ...p, relation: "none" as const } : p
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .cancelFriendRequest(token, playerId)
+          .catch(() => void get().refreshBootstrap());
+      }
+    },
+
+    acceptFriendRequest: (playerId) => {
+      set((state) => ({
+        players: state.players.map((p) =>
+          p.id === playerId
+            ? {
+                ...p,
+                relation: "friend" as const,
+                friendsCount: p.friendsCount + 1,
+              }
+            : p
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .acceptFriendRequest(token, playerId)
+          .catch(() => void get().refreshBootstrap());
+      }
+    },
+
+    declineFriendRequest: (playerId) => {
+      set((state) => ({
+        players: state.players.map((p) =>
+          p.id === playerId ? { ...p, relation: "none" as const } : p
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .declineFriendRequest(token, playerId)
+          .catch(() => void get().refreshBootstrap());
+      }
+    },
+
+    removeFriend: (playerId) => {
+      set((state) => {
+        const players = state.players.map((p) =>
+          p.id === playerId
+            ? {
+                ...p,
+                relation: "none" as const,
+                isFavorite: false,
+                friendsCount: Math.max(0, p.friendsCount - 1),
+              }
+            : p
+        );
+        const subView =
+          state.selectedPlayerId === playerId && state.subView === "chat"
+            ? ("profile" as const)
+            : state.subView;
+        return { players, subView };
+      });
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .removeFriend(token, playerId)
+          .catch(() => void get().refreshBootstrap());
+      }
+    },
+
+    toggleFavoritePlayer: (playerId) => {
+      const target = get().players.find((p) => p.id === playerId);
+      const nextFav = !(target?.isFavorite ?? false);
+      set((state) => ({
+        players: state.players.map((p) =>
+          p.id === playerId ? { ...p, isFavorite: nextFav } : p
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .updatePeerPrefs(token, playerId, { isFavorite: nextFav })
+          .catch(() => {});
+      }
+    },
+
+    toggleMutePlayer: (playerId) => {
+      const target = get().players.find((p) => p.id === playerId);
+      const nextMuted = !(target?.isMuted ?? false);
+      set((state) => ({
+        players: state.players.map((p) =>
+          p.id === playerId ? { ...p, isMuted: nextMuted } : p
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .updatePeerPrefs(token, playerId, { isMuted: nextMuted })
+          .catch(() => {});
+      }
+    },
+
+    publishLocalInstance: (
+      instance,
+      modCount,
+      modNames,
+      visibility,
+      allowedFriendIds
+    ) => {
+      const existing = get().packs.find(
+        (p) => p.ownerId === "me" && p.localInstanceId === instance.id
+      );
+      if (existing) {
+        get().updatePackVisibility(existing.id, visibility, allowedFriendIds);
+        return {
+          ...existing,
+          visibility,
+          allowedFriendIds:
+            visibility === "selected"
+              ? (allowedFriendIds ?? existing.allowedFriendIds ?? [])
+              : undefined,
+        };
+      }
+
+      const tempId = `pack_tmp_${Date.now().toString(36)}`;
+      const optimistic: SharedModpack = {
+        id: tempId,
+        ownerId: "me",
+        localInstanceId: instance.id,
+        name: instance.name,
+        description:
+          instance.description?.trim() ||
+          `${instance.mcVersion} · ${instance.loader}`,
+        mcVersion: instance.mcVersion,
+        loader: instance.loader,
+        loaderVersion: instance.loaderVersion,
+        iconAccent: instance.iconAccent,
+        iconData: instance.iconData,
+        revision: "1.0",
+        updatedAt: new Date().toISOString(),
+        changelog: "Initial publication",
+        visibility,
+        allowedFriendIds:
+          visibility === "selected" ? (allowedFriendIds ?? []) : undefined,
+        modCount: Math.max(modCount, modNames.length),
+        mods: modNames.map((m) => ({
+          name: m.name,
+          version: m.version,
+          slug: m.slug,
+        })),
+        likes: 0,
+        likedByMe: false,
+      };
+
+      set((state) => ({ packs: [optimistic, ...state.packs] }));
+
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .publishPack(token, {
+            localInstanceId: instance.id,
+            name: optimistic.name,
+            description: optimistic.description,
+            mcVersion: optimistic.mcVersion,
+            loader: optimistic.loader,
+            loaderVersion: optimistic.loaderVersion,
+            iconAccent: optimistic.iconAccent,
+            iconData: optimistic.iconData,
+            visibility: optimistic.visibility,
+            allowedFriendIds: optimistic.allowedFriendIds,
+            modCount: optimistic.modCount,
+            mods: optimistic.mods,
+          })
+          .then((saved) => {
+            set((state) => ({
+              packs: state.packs.map((p) =>
+                p.id === tempId ? { ...saved, ownerId: "me" } : p
+              ),
+              messages: state.messages.map((m) =>
+                m.sharedPackId === tempId ? { ...m, sharedPackId: saved.id } : m
+              ),
+              posts: state.posts.map((post) =>
+                post.attachedPackId === tempId
+                  ? { ...post, attachedPackId: saved.id }
+                  : post
+              ),
+            }));
+          })
+          .catch(() => {});
+      }
+
+      return optimistic;
+    },
+
+    publishLocalInstanceAsync: async (
+      instance,
+      modCount,
+      modNames,
+      visibility,
+      allowedFriendIds
+    ) => {
+      const existing = get().packs.find(
+        (p) =>
+          p.ownerId === "me" &&
+          p.localInstanceId === instance.id &&
+          !p.id.startsWith("pack_tmp_")
+      );
+      if (existing) {
+        return existing;
+      }
+
+      const token = get().authToken;
+      const payload = {
+        localInstanceId: instance.id,
+        name: instance.name,
+        description:
+          instance.description?.trim() ||
+          `${instance.mcVersion} · ${instance.loader}`,
+        mcVersion: instance.mcVersion,
+        loader: instance.loader,
+        loaderVersion: instance.loaderVersion,
+        iconAccent: instance.iconAccent,
+        iconData: instance.iconData,
+        visibility,
+        allowedFriendIds:
+          visibility === "selected" ? (allowedFriendIds ?? []) : undefined,
+        modCount: Math.max(modCount, modNames.length),
+        mods: modNames.map((m) => ({
+          name: m.name,
+          version: m.version,
+          slug: m.slug,
+        })),
+      };
+
+      if (token) {
+        const saved = await riftBackendApi.publishPack(token, payload);
+        const normalized: SharedModpack = { ...saved, ownerId: "me" };
+        set((state) => {
+          const filtered = state.packs.filter(
+            (p) =>
+              p.id !== normalized.id &&
+              !(
+                p.id.startsWith("pack_tmp_") &&
+                p.localInstanceId === instance.id
+              )
+          );
+          return { packs: [normalized, ...filtered] };
+        });
+        return normalized;
+      }
+
+      return get().publishLocalInstance(
+        instance,
+        modCount,
+        modNames,
+        visibility,
+        allowedFriendIds
+      );
+    },
+
+    updatePackVisibility: (packId, visibility, allowedFriendIds) => {
+      set((state) => ({
+        packs: state.packs.map((p) =>
+          p.id === packId
+            ? {
+                ...p,
+                visibility,
+                allowedFriendIds:
+                  visibility === "selected"
+                    ? (allowedFriendIds ?? p.allowedFriendIds ?? [])
+                    : undefined,
+              }
+            : p
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .updatePackVisibility(token, packId, visibility, allowedFriendIds)
+          .catch(() => {});
+      }
+    },
+
+    publishPackRevision: (packId, changelog, alsoPostToWall) => {
+      const target = get().packs.find((p) => p.id === packId);
+      if (!target) return;
+      const nextRev = bumpMinorRevision(target.revision);
+      const now = new Date().toISOString();
+
+      set((state) => ({
+        packs: state.packs.map((p) =>
+          p.id === packId
+            ? {
+                ...p,
+                revision: nextRev,
+                updatedAt: now,
+                changelog: changelog.trim() || p.changelog,
+                hasLocalChanges: false,
+              }
+            : p
+        ),
+      }));
+
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .publishPackRevision(token, packId, changelog, alsoPostToWall)
+          .then((res) => {
+            if (res.post) {
+              const newPost: WallPost = {
+                ...res.post,
+                authorId: "me",
+                wallOwnerId: "me",
+                videos: res.post.videos ?? [],
+              };
+              set((state) => ({ posts: [newPost, ...state.posts] }));
+            }
+          })
+          .catch(() => {});
+      }
+    },
+
+    unpublishPack: (packId) => {
+      set((state) => ({
+        packs: state.packs.filter((p) => p.id !== packId),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi.deletePack(token, packId).catch(() => {});
+      }
+    },
+
+    togglePackLike: (packId) => {
+      set((state) => ({
+        packs: state.packs.map((p) => {
+          if (p.id !== packId) return p;
+          const likedByMe = !p.likedByMe;
+          return {
+            ...p,
+            likedByMe,
+            likes: Math.max(0, p.likes + (likedByMe ? 1 : -1)),
+          };
+        }),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .togglePackLike(token, packId)
+          .then((res) => {
+            set((state) => ({
+              packs: state.packs.map((p) =>
+                p.id === packId
+                  ? { ...p, likedByMe: res.likedByMe, likes: res.likes }
+                  : p
+              ),
+            }));
+          })
+          .catch(() => {});
+      }
+    },
+
+    markPackInstalled: (packId, localInstanceId, syncEnabled) => {
+      set((state) => ({
+        packs: state.packs.map((p) =>
+          p.id === packId
+            ? {
+                ...p,
+                syncedLocalInstanceId: localInstanceId,
+                syncEnabled,
+                syncedRevision: p.revision,
+                pendingDiff: null,
+              }
+            : p
+        ),
+      }));
+    },
+
+    syncInstalledPack: (packId) => {
+      set((state) => ({
+        packs: state.packs.map((p) =>
+          p.id === packId
+            ? {
+                ...p,
+                syncedRevision: p.revision,
+                pendingDiff: null,
+                mods: p.mods.map((m) => ({
+                  ...m,
+                  status: "unchanged" as const,
+                })),
+              }
+            : p
+        ),
+      }));
+    },
+
+    detachSyncedPack: (packId) => {
+      set((state) => ({
+        packs: state.packs.map((p) =>
+          p.id === packId ? { ...p, syncEnabled: false, pendingDiff: null } : p
+        ),
+      }));
+    },
+
+    createWallPost: ({ text, images, videos = [], attachedPackId, wallOwnerId }) => {
+      const trimmed = text.trim();
+      if (
+        !trimmed &&
+        images.length === 0 &&
+        videos.length === 0 &&
+        !attachedPackId
+      ) {
+        return;
+      }
+      const ownerId = wallOwnerId && wallOwnerId !== "me" ? wallOwnerId : "me";
+      const tempId = `post_tmp_${Date.now().toString(36)}`;
+      const optimistic: WallPost = {
+        id: tempId,
+        authorId: "me",
+        wallOwnerId: ownerId,
+        createdAt: new Date().toISOString(),
+        text: trimmed,
+        images,
+        videos,
+        attachedPackId: attachedPackId ?? null,
+        likes: 0,
+        likedByMe: false,
+        comments: [],
+      };
+      set((state) => ({ posts: [optimistic, ...state.posts] }));
+      const token = get().authToken;
+      const myId = get().myUserId;
+      if (token) {
+        void riftBackendApi
+          .createWallPost(token, {
+            text: trimmed,
+            images,
+            videos,
+            attachedPackId,
+            wallOwnerId: ownerId === "me" ? null : ownerId,
+          })
+          .then((saved) => {
+            set((state) => ({
+              posts: state.posts.map((p) =>
+                p.id === tempId
+                  ? {
+                      ...saved,
+                      authorId: "me",
+                      wallOwnerId: normalizeOwner(
+                        saved.wallOwnerId ?? saved.authorId,
+                        myId
+                      ),
+                      videos: saved.videos ?? [],
+                    }
+                  : p
+              ),
+            }));
+          })
+          .catch(() => {});
+      }
+    },
+
+    deleteWallPost: (postId) => {
+      set((state) => ({
+        posts: state.posts.filter((p) => p.id !== postId),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi.deleteWallPost(token, postId).catch(() => {});
+      }
+    },
+
+    togglePostLike: (postId) => {
+      set((state) => ({
+        posts: state.posts.map((p) => {
+          if (p.id !== postId) return p;
+          const likedByMe = !p.likedByMe;
+          return {
+            ...p,
+            likedByMe,
+            likes: Math.max(0, p.likes + (likedByMe ? 1 : -1)),
+          };
+        }),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .togglePostLike(token, postId)
+          .then((res) => {
+            set((state) => ({
+              posts: state.posts.map((p) =>
+                p.id === postId
+                  ? { ...p, likedByMe: res.likedByMe, likes: res.likes }
+                  : p
+              ),
+            }));
+          })
+          .catch(() => {});
+      }
+    },
+
+    addPostComment: (postId, text) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const tempId = `cmt_tmp_${Date.now().toString(36)}`;
+      const optimistic = {
+        id: tempId,
+        authorId: "me",
+        text: trimmed,
+        createdAt: new Date().toISOString(),
+        likes: 0,
+        likedByMe: false,
+      };
+      set((state) => ({
+        posts: state.posts.map((p) =>
+          p.id === postId ? { ...p, comments: [...p.comments, optimistic] } : p
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .addPostComment(token, postId, trimmed)
+          .then((saved) => {
+            set((state) => ({
+              posts: state.posts.map((p) =>
+                p.id === postId
+                  ? {
+                      ...p,
+                      comments: p.comments.map((c) =>
+                        c.id === tempId
+                          ? {
+                              ...saved,
+                              authorId: "me",
+                              likes: saved.likes ?? 0,
+                              likedByMe: saved.likedByMe ?? false,
+                            }
+                          : c
+                      ),
+                    }
+                  : p
+              ),
+            }));
+          })
+          .catch(() => {});
+      }
+    },
+
+    toggleCommentLike: (postId, commentId) => {
+      set((state) => ({
+        posts: state.posts.map((p) => {
+          if (p.id !== postId) return p;
+          return {
+            ...p,
+            comments: p.comments.map((c) => {
+              if (c.id !== commentId) return c;
+              const likedByMe = !c.likedByMe;
+              return {
+                ...c,
+                likedByMe,
+                likes: Math.max(0, c.likes + (likedByMe ? 1 : -1)),
+              };
+            }),
+          };
+        }),
+      }));
+      const token = get().authToken;
+      if (token && !commentId.startsWith("cmt_tmp_")) {
+        void riftBackendApi
+          .toggleCommentLike(token, commentId)
+          .then((res) => {
+            set((state) => ({
+              posts: state.posts.map((p) =>
+                p.id === postId
+                  ? {
+                      ...p,
+                      comments: p.comments.map((c) =>
+                        c.id === commentId
+                          ? { ...c, likedByMe: res.likedByMe, likes: res.likes }
+                          : c
+                      ),
+                    }
+                  : p
+              ),
+            }));
+          })
+          .catch(() => {});
+      }
+    },
+
+    markConversationRead: (peerId) => {
+      const hasUnread = get().messages.some(
+        (m) => m.peerId === peerId && m.senderId !== "me" && !m.read
+      );
+      if (!hasUnread) return;
+      set((state) => ({
+        messages: state.messages.map((m) =>
+          m.peerId === peerId && m.senderId !== "me" ? { ...m, read: true } : m
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi.markConversationRead(token, peerId).catch(() => {});
+      }
+    },
+
+    sendTyping: (peerId, isTyping) => {
+      if (activeSocket && activeSocket.readyState === WebSocket.OPEN) {
+        activeSocket.send(
+          JSON.stringify({ type: "typing", payload: { peerId, isTyping } })
+        );
+      }
+    },
+
+    sendMessage: ({
+      peerId,
+      text,
+      replyToId,
+      sharedPackId,
+      sharedPostId,
+      imageData,
+      videoUrl,
+      videoMeta,
+    }) => {
+      const trimmed = text.trim();
+      if (
+        !trimmed &&
+        !sharedPackId &&
+        !sharedPostId &&
+        !imageData &&
+        !videoUrl
+      ) {
+        return;
+      }
+
+      const tempId = `msg_tmp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      const optimistic: DirectMessage = {
+        id: tempId,
+        peerId,
+        senderId: "me",
+        text: trimmed,
+        createdAt: new Date().toISOString(),
+        read: false,
+        replyToId: replyToId ?? null,
+        sharedPackId: sharedPackId ?? null,
+        sharedPostId: sharedPostId ?? null,
+        imageData: imageData ?? null,
+        videoUrl: videoUrl ?? null,
+        videoMeta: videoMeta ?? null,
+      };
+
+      set((state) => ({ messages: [...state.messages, optimistic] }));
+
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .sendMessage(token, {
+            peerId,
+            text: trimmed,
+            replyToId,
+            sharedPackId,
+            sharedPostId,
+            imageData,
+            videoUrl,
+            videoMeta,
+          })
+          .then((saved) => {
+            set((state) => {
+              const normalized: DirectMessage = { ...saved, senderId: "me" };
+              // Remove temp copy (and avoid duplicate if WS message:new arrived first)
+              const alreadySaved = state.messages.some(
+                (m) => m.id === normalized.id
+              );
+              const messages = alreadySaved
+                ? state.messages.filter((m) => m.id !== tempId)
+                : state.messages.map((m) => (m.id === tempId ? normalized : m));
+              return { messages };
+            });
+          })
+          .catch(() => {});
+      }
+    },
+
+    editMessage: (messageId, nextText) => {
+      const trimmed = nextText.trim();
+      if (!trimmed) return;
+      set((state) => ({
+        messages: state.messages.map((m) =>
+          m.id === messageId && m.senderId === "me"
+            ? { ...m, text: trimmed, edited: true }
+            : m
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .editMessage(token, messageId, trimmed)
+          .catch(() => {});
+      }
+    },
+
+    deleteMessage: (messageId) => {
+      set((state) => {
+        const target = state.messages.find((m) => m.id === messageId);
+        const messages = state.messages.filter((m) => m.id !== messageId);
+        let pinnedMessageByPeer = state.pinnedMessageByPeer;
+        if (target && pinnedMessageByPeer[target.peerId] === messageId) {
+          const { [target.peerId]: _removed, ...rest } = pinnedMessageByPeer;
+          pinnedMessageByPeer = rest;
+        }
+        return { messages, pinnedMessageByPeer };
+      });
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi.deleteMessage(token, messageId).catch(() => {});
+      }
+    },
+
+    togglePinMessage: (peerId, messageId) => {
+      const currentlyPinned = get().pinnedMessageByPeer[peerId] === messageId;
+      const nextPinnedId = currentlyPinned ? null : messageId;
+      set((state) => {
+        const pinnedMessageByPeer = { ...state.pinnedMessageByPeer };
+        if (currentlyPinned) {
+          delete pinnedMessageByPeer[peerId];
+        } else {
+          pinnedMessageByPeer[peerId] = messageId;
+        }
+        return { pinnedMessageByPeer };
+      });
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .updatePeerPrefs(token, peerId, { pinnedMessageId: nextPinnedId })
+          .catch(() => {});
+      }
+    },
+
+    loadAccessoriesCatalog: async () => {
+      try {
+        const catalog = await riftBackendApi.listAccessories();
+        set({ accessoriesCatalog: catalog });
+      } catch {
+        // ignore
+      }
+    },
+
+    equipAccessories: async (slots) => {
+      const token = get().authToken;
+      if (!token) return;
+      const updated = await riftBackendApi.updateMyAccessories(token, slots);
+      set({ equippedAccessories: updated });
+    },
+  };
+});
+
+/** Selector helper for total unread messages + incoming friend requests badge in NavRail. */
+export function selectSocialNotificationCount(state: SocialStoreState): number {
+  const unreadMsgs = state.messages.filter(
+    (m) => m.senderId !== "me" && !m.read
+  ).length;
+  const incomingReqs = state.players.filter(
+    (p) => p.relation === "incoming"
+  ).length;
+  return unreadMsgs + incomingReqs;
+}

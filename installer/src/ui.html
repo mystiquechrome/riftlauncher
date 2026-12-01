@@ -1,0 +1,942 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Rift</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      :root {
+        --bg: #090a0c;
+        --panel: #111317;
+        --surface: rgba(255, 255, 255, 0.038);
+        --surface-hover: rgba(255, 255, 255, 0.068);
+        --border: rgba(255, 255, 255, 0.085);
+        --border-strong: rgba(255, 255, 255, 0.14);
+        --text: #f3f5f7;
+        --muted: rgba(243, 245, 247, 0.52);
+        --subtle: rgba(243, 245, 247, 0.34);
+        --accent: #cfe391;
+        --accent-hover: #dbf09c;
+        --on-accent: #101408;
+        --danger: #f87171;
+        --danger-bg: rgba(248, 113, 113, 0.14);
+        --danger-border: rgba(248, 113, 113, 0.32);
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont,
+          Inter, Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        user-select: none;
+      }
+
+      body {
+        display: flex;
+        flex-direction: column;
+        background-image:
+          radial-gradient(
+            420px circle at 18% -8%,
+            rgba(207, 227, 145, 0.11),
+            transparent 65%
+          ),
+          radial-gradient(
+            380px circle at 92% 110%,
+            rgba(207, 227, 145, 0.05),
+            transparent 62%
+          );
+      }
+
+      /* Custom frameless titlebar */
+      .titlebar {
+        height: 40px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 10px 0 16px;
+        cursor: default;
+      }
+
+      .titlebar-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        pointer-events: none;
+      }
+
+      .titlebar-label {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--subtle);
+        letter-spacing: -0.01em;
+      }
+
+      .titlebar-controls {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .lang-btn {
+        height: 24px;
+        padding: 0 8px;
+        border-radius: 7px;
+        border: 1px solid var(--border);
+        background: transparent;
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        cursor: pointer;
+        margin-right: 4px;
+        transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+      }
+
+      .lang-btn:hover {
+        background: var(--surface-hover);
+        color: var(--text);
+        border-color: var(--border-strong);
+      }
+
+      .win-btn {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        border: none;
+        background: transparent;
+        color: var(--muted);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: background 120ms ease, color 120ms ease;
+      }
+
+      .win-btn:hover {
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--text);
+      }
+
+      .win-btn.close:hover {
+        background: rgba(239, 68, 68, 0.85);
+        color: #fff;
+      }
+
+      /* Main content */
+      .main {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        padding: 6px 22px 20px;
+        gap: 16px;
+      }
+
+      .brand-row {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .logo-badge {
+        width: 52px;
+        height: 52px;
+        border-radius: 15px;
+        background: #17191c;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        box-shadow:
+          0 12px 28px rgba(0, 0, 0, 0.45),
+          inset 0 1px 0 rgba(255, 255, 255, 0.07);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .brand-meta {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+
+      .brand-title-line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .brand-title {
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        line-height: 1.1;
+      }
+
+      .version-pill {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 2px 7px;
+        border-radius: 999px;
+        background: rgba(207, 227, 145, 0.12);
+        border: 1px solid rgba(207, 227, 145, 0.25);
+        color: var(--accent);
+        letter-spacing: 0.01em;
+      }
+
+      .brand-subtitle {
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+
+      /* Options card */
+      .card {
+        border-radius: 14px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        padding: 13px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 11px;
+      }
+
+      .path-block {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .field-label {
+        font-size: 11.5px;
+        font-weight: 500;
+        color: var(--muted);
+      }
+
+      .path-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .path-value {
+        flex: 1;
+        min-width: 0;
+        height: 34px;
+        padding: 0 10px;
+        border-radius: 9px;
+        background: rgba(0, 0, 0, 0.32);
+        border: 1px solid var(--border);
+        color: rgba(243, 245, 247, 0.84);
+        font-family: "Cascadia Mono", Consolas, monospace;
+        font-size: 11.5px;
+        display: flex;
+        align-items: center;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+
+      .path-text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .btn-secondary {
+        height: 34px;
+        padding: 0 12px;
+        border-radius: 9px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.045);
+        color: var(--text);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background 120ms ease, border-color 120ms ease;
+      }
+
+      .btn-secondary:hover:not(:disabled) {
+        background: rgba(255, 255, 255, 0.085);
+        border-color: var(--border-strong);
+      }
+
+      .btn-secondary:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      .divider {
+        height: 1px;
+        background: rgba(255, 255, 255, 0.06);
+      }
+
+      .toggles {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+
+      .toggle-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        cursor: pointer;
+      }
+
+      .toggle-copy {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .toggle-title {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: rgba(243, 245, 247, 0.9);
+      }
+
+      .toggle-hint {
+        font-size: 11px;
+        color: var(--muted);
+        line-height: 1.35;
+      }
+
+      .switch {
+        position: relative;
+        width: 34px;
+        height: 20px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.12);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        flex-shrink: 0;
+        transition: background 150ms ease, border-color 150ms ease;
+      }
+
+      .switch::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.72);
+        transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background 150ms ease;
+      }
+
+      .switch.on {
+        background: var(--accent);
+        border-color: rgba(207, 227, 145, 0.5);
+      }
+
+      .switch.on::after {
+        transform: translateX(14px);
+        background: var(--on-accent);
+      }
+
+      .switch.danger.on {
+        background: var(--danger);
+        border-color: rgba(248, 113, 113, 0.5);
+      }
+
+      .switch.danger.on::after {
+        background: #240909;
+      }
+
+      /* Progress & Done states */
+      .status-panel {
+        flex: 1;
+        border-radius: 14px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        padding: 18px 16px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 12px;
+      }
+
+      .status-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .status-text {
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--text);
+      }
+
+      .status-pct {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--accent);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .progress-track {
+        width: 100%;
+        height: 7px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.07);
+        overflow: hidden;
+      }
+
+      .progress-fill {
+        height: 100%;
+        width: 0%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #b8d36f, #d9ee98);
+        box-shadow: 0 0 14px rgba(207, 227, 145, 0.45);
+        transition: width 180ms ease;
+      }
+
+      .status-sub {
+        font-size: 11.5px;
+        color: var(--muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .done-badge {
+        width: 38px;
+        height: 38px;
+        border-radius: 12px;
+        background: rgba(207, 227, 145, 0.14);
+        border: 1px solid rgba(207, 227, 145, 0.3);
+        color: var(--accent);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .error-box {
+        border-radius: 11px;
+        background: var(--danger-bg);
+        border: 1px solid var(--danger-border);
+        color: #fecaca;
+        padding: 10px 12px;
+        font-size: 12px;
+        line-height: 1.45;
+        word-break: break-word;
+      }
+
+      /* Footer actions */
+      .footer {
+        margin-top: auto;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .footer-note {
+        font-size: 11px;
+        color: var(--subtle);
+      }
+
+      .footer-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 1;
+        justify-content: flex-end;
+      }
+
+      .btn-primary {
+        height: 40px;
+        padding: 0 22px;
+        border-radius: 11px;
+        border: none;
+        background: var(--accent);
+        color: var(--on-accent);
+        font-size: 13.5px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        box-shadow: 0 8px 24px -10px rgba(207, 227, 145, 0.6);
+        transition: background 120ms ease, transform 120ms ease, opacity 120ms ease;
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        background: var(--accent-hover);
+        transform: translateY(-1px);
+      }
+
+      .btn-primary:active:not(:disabled) {
+        transform: translateY(0);
+      }
+
+      .btn-primary:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+
+      .btn-primary.full {
+        width: 100%;
+      }
+
+      .btn-danger {
+        height: 40px;
+        padding: 0 20px;
+        border-radius: 11px;
+        border: 1px solid var(--danger-border);
+        background: rgba(239, 68, 68, 0.22);
+        color: #fee2e2;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 120ms ease;
+      }
+
+      .btn-danger:hover:not(:disabled) {
+        background: rgba(239, 68, 68, 0.34);
+      }
+
+      .hidden {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="titlebar" id="titlebar">
+      <div class="titlebar-left">
+        <span class="titlebar-label" id="tb-label">Rift Setup</span>
+      </div>
+      <div class="titlebar-controls">
+        <button class="lang-btn" id="lang-btn" type="button">RU</button>
+        <button class="win-btn" id="min-btn" type="button" aria-label="Minimize">
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+            <path d="M2 6h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+        </button>
+        <button class="win-btn close" id="close-btn" type="button" aria-label="Close">
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+            <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <main class="main">
+      <div class="brand-row">
+        <div class="logo-badge">
+          <svg width="32" height="32" viewBox="0 0 100 100" fill="none">
+            <path
+              d="M12 24C12 17.373 17.373 12 24 12H55.5C57.6 12 59.05 14.08 58.32 16.05L35.4 85.95C34.96 87.17 33.8 88 32.5 88H24C17.373 88 12 82.627 12 76V24Z"
+              fill="#F3F0E6"
+            />
+            <path
+              d="M62.6 12H69.5C71.55 12 72.98 14.02 72.3 15.96L49.4 85.96C48.97 87.18 47.82 88 46.52 88H39.7C37.65 88 36.22 85.98 36.9 84.04L59.8 14.04C60.23 12.82 61.38 12 62.6 12Z"
+              fill="#CFE391"
+            />
+            <path
+              d="M76.5 12H76C82.627 12 88 17.373 88 24V76C88 82.627 82.627 88 76 88H53.8C51.72 88 50.28 85.94 50.98 83.98L73.9 14.02C74.33 12.81 75.38 12 76.5 12Z"
+              fill="#4B4C48"
+            />
+          </svg>
+        </div>
+        <div class="brand-meta">
+          <div class="brand-title-line">
+            <span class="brand-title" id="brand-title">Rift</span>
+            <span class="version-pill" id="version-pill">v0.1.0</span>
+          </div>
+          <div class="brand-subtitle" id="brand-subtitle">Minecraft: Java Edition Launcher</div>
+        </div>
+      </div>
+
+      <!-- INSTALL FORM -->
+      <div class="card" id="install-card">
+        <div class="path-block">
+          <span class="field-label" id="lbl-path">Папка установки</span>
+          <div class="path-row">
+            <div class="path-value" id="path-box" title="">
+              <span class="path-text" id="path-text">...</span>
+            </div>
+            <button class="btn-secondary" id="browse-btn" type="button">Изменить</button>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="toggles">
+          <div class="toggle-row" id="opt-desktop">
+            <span class="toggle-title" id="lbl-desktop">Создать ярлык на рабочем столе</span>
+            <div class="switch on" id="sw-desktop"></div>
+          </div>
+          <div class="toggle-row" id="opt-startmenu">
+            <span class="toggle-title" id="lbl-startmenu">Добавить в меню Пуск</span>
+            <div class="switch on" id="sw-startmenu"></div>
+          </div>
+          <div class="toggle-row" id="opt-launch">
+            <span class="toggle-title" id="lbl-launch">Запустить Rift после установки</span>
+            <div class="switch on" id="sw-launch"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- UNINSTALL FORM -->
+      <div class="card hidden" id="uninstall-card">
+        <div class="path-block">
+          <span class="field-label" id="lbl-uninst-path">Установлен в</span>
+          <div class="path-value">
+            <span class="path-text" id="uninst-path-text">...</span>
+          </div>
+        </div>
+        <div class="divider"></div>
+        <div class="toggle-row" id="opt-remove-data">
+          <div class="toggle-copy">
+            <span class="toggle-title" id="lbl-remove-data">Удалить данные лаунчера</span>
+            <span class="toggle-hint" id="lbl-remove-data-hint">Сборки, миры, аккаунты и настройки останутся в сохранности, если выключено</span>
+          </div>
+          <div class="switch danger" id="sw-remove-data"></div>
+        </div>
+      </div>
+
+      <!-- PROGRESS / DONE PANEL -->
+      <div class="status-panel hidden" id="status-panel">
+        <div class="done-badge hidden" id="done-badge">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+            <path d="M4.5 10.5l3.7 3.7L15.5 6.8" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <div class="status-head">
+          <span class="status-text" id="status-text">Установка...</span>
+          <span class="status-pct" id="status-pct">0%</span>
+        </div>
+        <div class="progress-track" id="progress-track">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
+        <div class="status-sub" id="status-sub"></div>
+      </div>
+
+      <div class="error-box hidden" id="error-box"></div>
+
+      <!-- FOOTER -->
+      <div class="footer" id="footer-install">
+        <button class="btn-primary full" id="install-btn" type="button">Установить Rift</button>
+      </div>
+
+      <div class="footer hidden" id="footer-uninstall">
+        <div class="footer-actions">
+          <button class="btn-secondary" id="cancel-uninst-btn" type="button">Отмена</button>
+          <button class="btn-danger" id="uninstall-btn" type="button">Удалить Rift</button>
+        </div>
+      </div>
+
+      <div class="footer hidden" id="footer-done">
+        <button class="btn-primary full" id="done-btn" type="button">Запустить Rift</button>
+      </div>
+    </main>
+
+    <script>
+      const I18N = {
+        ru: {
+          tbInstall: "Установка Rift",
+          tbUninstall: "Удаление Rift",
+          subtitleInstall: "Лаунчер Minecraft: Java Edition",
+          subtitleUninstall: "Удаление программы с компьютера",
+          pathLabel: "Папка установки",
+          uninstPathLabel: "Расположение",
+          browse: "Изменить",
+          desktop: "Создать ярлык на рабочем столе",
+          startMenu: "Добавить в меню Пуск",
+          autoLaunch: "Запустить Rift после установки",
+          removeData: "Удалить данные лаунчера",
+          removeDataHint: "Сборки, миры и настройки сохранятся, если переключатель выключен",
+          installBtn: "Установить Rift",
+          reinstallBtn: "Обновить / переустановить Rift",
+          uninstallBtn: "Удалить Rift",
+          cancel: "Отмена",
+          launchBtn: "Запустить Rift",
+          closeBtn: "Закрыть",
+          steps: {
+            preparing: "Подготовка к установке...",
+            extracting: "Распаковка Rift...",
+            shortcuts: "Создание ярлыков...",
+            registering: "Регистрация в Windows...",
+            doneInstall: "Rift успешно установлен",
+            launching: "Запуск Rift...",
+            removing: "Удаление файлов Rift...",
+            doneUninstall: "Rift удалён с компьютера",
+          },
+        },
+        en: {
+          tbInstall: "Rift Setup",
+          tbUninstall: "Uninstall Rift",
+          subtitleInstall: "Minecraft: Java Edition Launcher",
+          subtitleUninstall: "Remove Rift from this computer",
+          pathLabel: "Install location",
+          uninstPathLabel: "Installed in",
+          browse: "Change",
+          desktop: "Create Desktop shortcut",
+          startMenu: "Add Start Menu shortcut",
+          autoLaunch: "Launch Rift after installation",
+          removeData: "Remove launcher data",
+          removeDataHint: "Instances, worlds, and settings are kept safe when turned off",
+          installBtn: "Install Rift",
+          reinstallBtn: "Update / Reinstall Rift",
+          uninstallBtn: "Uninstall Rift",
+          cancel: "Cancel",
+          launchBtn: "Launch Rift",
+          closeBtn: "Close",
+          steps: {
+            preparing: "Preparing installation...",
+            extracting: "Extracting Rift...",
+            shortcuts: "Creating shortcuts...",
+            registering: "Registering in Windows...",
+            doneInstall: "Rift is ready",
+            launching: "Launching Rift...",
+            removing: "Removing Rift files...",
+            doneUninstall: "Rift has been removed",
+          },
+        },
+      };
+
+      const state = {
+        lang: "ru",
+        mode: "install",
+        version: "0.1.0",
+        installDir: "",
+        alreadyInstalled: false,
+        desktopShortcut: true,
+        startMenuShortcut: true,
+        launchAfter: true,
+        removeData: false,
+        busy: false,
+        done: false,
+        lastStepKey: "preparing",
+      };
+
+      function post(cmd, payload = {}) {
+        window.ipc.postMessage(JSON.stringify({ cmd, ...payload }));
+      }
+
+      const $ = (id) => document.getElementById(id);
+
+      function applyTranslations() {
+        const t = I18N[state.lang] || I18N.en;
+        $("lang-btn").textContent = state.lang.toUpperCase();
+        $("tb-label").textContent = state.mode === "uninstall" ? t.tbUninstall : t.tbInstall;
+        $("brand-subtitle").textContent =
+          state.mode === "uninstall" ? t.subtitleUninstall : t.subtitleInstall;
+        $("lbl-path").textContent = t.pathLabel;
+        $("lbl-uninst-path").textContent = t.uninstPathLabel;
+        $("browse-btn").textContent = t.browse;
+        $("lbl-desktop").textContent = t.desktop;
+        $("lbl-startmenu").textContent = t.startMenu;
+        $("lbl-launch").textContent = t.autoLaunch;
+        $("lbl-remove-data").textContent = t.removeData;
+        $("lbl-remove-data-hint").textContent = t.removeDataHint;
+        $("install-btn").textContent = state.alreadyInstalled ? t.reinstallBtn : t.installBtn;
+        $("uninstall-btn").textContent = t.uninstallBtn;
+        $("cancel-uninst-btn").textContent = t.cancel;
+        $("done-btn").textContent = state.mode === "uninstall" ? t.closeBtn : t.launchBtn;
+        if (state.busy || state.done) {
+          $("status-text").textContent = t.steps[state.lastStepKey] || "";
+        }
+      }
+
+      function renderSwitches() {
+        $("sw-desktop").classList.toggle("on", state.desktopShortcut);
+        $("sw-startmenu").classList.toggle("on", state.startMenuShortcut);
+        $("sw-launch").classList.toggle("on", state.launchAfter);
+        $("sw-remove-data").classList.toggle("on", state.removeData);
+      }
+
+      function setInstallDir(dir) {
+        state.installDir = dir;
+        $("path-text").textContent = dir;
+        $("path-box").title = dir;
+        $("uninst-path-text").textContent = dir;
+      }
+
+      function showError(msg) {
+        const box = $("error-box");
+        if (!msg) {
+          box.classList.add("hidden");
+          box.textContent = "";
+          return;
+        }
+        box.textContent = msg;
+        box.classList.remove("hidden");
+      }
+
+      window.__riftInit = (cfg) => {
+        state.lang = cfg.lang === "ru" ? "ru" : "en";
+        state.mode = cfg.mode === "uninstall" ? "uninstall" : "install";
+        state.version = cfg.version || "0.1.0";
+        state.alreadyInstalled = Boolean(cfg.alreadyInstalled);
+        $("version-pill").textContent = `v${state.version}`;
+        setInstallDir(cfg.installDir || "");
+
+        if (state.mode === "uninstall") {
+          $("install-card").classList.add("hidden");
+          $("footer-install").classList.add("hidden");
+          $("uninstall-card").classList.remove("hidden");
+          $("footer-uninstall").classList.remove("hidden");
+        } else {
+          $("install-card").classList.remove("hidden");
+          $("footer-install").classList.remove("hidden");
+          $("uninstall-card").classList.add("hidden");
+          $("footer-uninstall").classList.add("hidden");
+        }
+
+        renderSwitches();
+        applyTranslations();
+        post("ready");
+      };
+
+      window.__riftFolderPicked = (dir) => {
+        if (dir) setInstallDir(dir);
+      };
+
+      window.__riftProgress = (stepKey, pct, detail) => {
+        state.lastStepKey = stepKey;
+        const t = I18N[state.lang] || I18N.en;
+        $("status-text").textContent = t.steps[stepKey] || stepKey;
+        $("status-pct").textContent = `${Math.max(0, Math.min(100, Math.round(pct)))}%`;
+        $("progress-fill").style.width = `${Math.max(0, Math.min(100, pct))}%`;
+        $("status-sub").textContent = detail || state.installDir;
+      };
+
+      window.__riftDone = (stepKey) => {
+        state.busy = false;
+        state.done = true;
+        state.lastStepKey = stepKey;
+        const t = I18N[state.lang] || I18N.en;
+        $("done-badge").classList.remove("hidden");
+        $("progress-track").classList.add("hidden");
+        $("status-pct").classList.add("hidden");
+        $("status-text").textContent = t.steps[stepKey] || "";
+        $("status-sub").textContent = state.mode === "uninstall" ? "" : state.installDir;
+        $("footer-done").classList.remove("hidden");
+        applyTranslations();
+      };
+
+      window.__riftError = (message) => {
+        state.busy = false;
+        showError(message);
+        $("status-panel").classList.add("hidden");
+        if (state.mode === "uninstall") {
+          $("uninstall-card").classList.remove("hidden");
+          $("footer-uninstall").classList.remove("hidden");
+        } else {
+          $("install-card").classList.remove("hidden");
+          $("footer-install").classList.remove("hidden");
+        }
+      };
+
+      // Drag window from titlebar
+      $("titlebar").addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        if (e.target.closest("button")) return;
+        post("drag");
+      });
+
+      $("lang-btn").addEventListener("click", () => {
+        state.lang = state.lang === "ru" ? "en" : "ru";
+        applyTranslations();
+      });
+
+      $("min-btn").addEventListener("click", () => post("minimize"));
+      $("close-btn").addEventListener("click", () => {
+        if (!state.busy) post("close");
+      });
+      $("cancel-uninst-btn").addEventListener("click", () => post("close"));
+
+      $("browse-btn").addEventListener("click", () => {
+        if (!state.busy) post("pick_folder", { current: state.installDir });
+      });
+
+      $("opt-desktop").addEventListener("click", () => {
+        state.desktopShortcut = !state.desktopShortcut;
+        renderSwitches();
+      });
+      $("opt-startmenu").addEventListener("click", () => {
+        state.startMenuShortcut = !state.startMenuShortcut;
+        renderSwitches();
+      });
+      $("opt-launch").addEventListener("click", () => {
+        state.launchAfter = !state.launchAfter;
+        renderSwitches();
+      });
+      $("opt-remove-data").addEventListener("click", () => {
+        state.removeData = !state.removeData;
+        renderSwitches();
+      });
+
+      $("install-btn").addEventListener("click", () => {
+        if (state.busy) return;
+        state.busy = true;
+        showError("");
+        $("install-card").classList.add("hidden");
+        $("footer-install").classList.add("hidden");
+        $("status-panel").classList.remove("hidden");
+        $("done-badge").classList.add("hidden");
+        $("progress-track").classList.remove("hidden");
+        $("status-pct").classList.remove("hidden");
+        window.__riftProgress("preparing", 5, state.installDir);
+        post("install", {
+          installDir: state.installDir,
+          desktopShortcut: state.desktopShortcut,
+          startMenuShortcut: state.startMenuShortcut,
+          launchAfter: state.launchAfter,
+        });
+      });
+
+      $("uninstall-btn").addEventListener("click", () => {
+        if (state.busy) return;
+        state.busy = true;
+        showError("");
+        $("uninstall-card").classList.add("hidden");
+        $("footer-uninstall").classList.add("hidden");
+        $("status-panel").classList.remove("hidden");
+        $("done-badge").classList.add("hidden");
+        $("progress-track").classList.remove("hidden");
+        $("status-pct").classList.remove("hidden");
+        window.__riftProgress("removing", 15, state.installDir);
+        post("uninstall", {
+          installDir: state.installDir,
+          removeData: state.removeData,
+        });
+      });
+
+      $("done-btn").addEventListener("click", () => {
+        if (state.mode === "uninstall") {
+          post("close");
+        } else {
+          post("launch_and_exit", { installDir: state.installDir });
+        }
+      });
+
+      // Notify Rust once DOM is loaded
+      window.addEventListener("DOMContentLoaded", () => {
+        post("init");
+      });
+    </script>
+  </body>
+</html>

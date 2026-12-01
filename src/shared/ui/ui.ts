@@ -1,0 +1,89 @@
+/**
+ * Canonical design-system class tokens and helpers for Rift Launcher.
+ * Anchored in the CSS custom properties defined in `src/index.css`.
+ */
+
+export const BTN_PRIMARY =
+  "h-9 px-4 rounded-xl bg-accent hover:bg-accent-hover active:bg-accent-active text-on-accent text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer btn-bevel disabled:opacity-45 disabled:pointer-events-none";
+
+export const BTN_PRIMARY_SM =
+  "h-8 px-3 rounded-xl bg-accent hover:bg-accent-hover active:bg-accent-active text-on-accent text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.985] cursor-pointer btn-bevel disabled:opacity-45 disabled:pointer-events-none";
+
+export const BTN_SECONDARY =
+  "h-9 px-3 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-secondary) hover:text-(color:--text-primary) text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none";
+
+export const BTN_SECONDARY_SM =
+  "h-8 px-2.5 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-secondary) hover:text-(color:--text-primary) text-[12px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none";
+
+export const BTN_ICON =
+  "w-9 h-9 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45 disabled:pointer-events-none";
+
+export const BTN_ICON_SM =
+  "w-8 h-8 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45 disabled:pointer-events-none";
+
+export const BTN_DANGER =
+  "h-9 px-4 rounded-xl bg-danger hover:bg-danger-hover text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer btn-bevel disabled:opacity-45 disabled:pointer-events-none";
+
+export const BTN_DANGER_SM =
+  "h-8 px-3 rounded-xl bg-danger hover:bg-danger-hover text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer btn-bevel disabled:opacity-45 disabled:pointer-events-none";
+
+export const INPUT_BASE =
+  "h-9 px-3 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) hover:border-(--border-default) focus:border-(--border-strong) text-[13px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors";
+
+export const INPUT_SM =
+  "h-8 px-2.5 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) hover:border-(--border-default) focus:border-(--border-strong) text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors";
+
+export const SEGMENT_TRACK_SURFACE =
+  "p-0.5 rounded-xl bg-(--bg-recessed) border border-(--border-subtle)";
+
+export const SEGMENT_TRACK = `inline-flex items-center ${SEGMENT_TRACK_SURFACE}`;
+
+/** Class helper for tabs inside a `SEGMENT_TRACK` container. */
+export function segmentTabClass(active: boolean, size: "sm" | "md" = "md"): string {
+  const sizeCls = size === "sm" ? "h-6.5 px-2 text-[11.5px]" : "h-7 px-2.5 text-[12px]";
+  const stateCls = active
+    ? "bg-(--bg-selected) text-(color:--text-primary) shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+    : "text-(color:--text-muted) hover:text-(color:--text-secondary)";
+  return `${sizeCls} rounded-[9px] font-medium inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer select-none ${stateCls}`;
+}
+
+export const POPOVER_SURFACE =
+  "rounded-xl bg-(--bg-elevated) border border-(--border-default) shadow-[0_12px_36px_rgba(0,0,0,0.62)] p-1 popover-enter";
+
+export const MENU_ITEM =
+  "w-full px-2.5 py-1.5 rounded-lg text-[12.5px] text-(color:--text-primary) hover:bg-(--bg-selected) flex items-center gap-2 transition-colors cursor-pointer text-left";
+
+export const MENU_ITEM_DANGER =
+  "w-full px-2.5 py-1.5 rounded-lg text-[12.5px] text-red-400 hover:bg-red-500/12 flex items-center gap-2 transition-colors cursor-pointer text-left";
+
+export const MENU_DIVIDER = "my-1 h-px bg-(--border-subtle)";
+
+export const MODAL_BACKDROP =
+  "fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4";
+
+export const MODAL_CARD =
+  "rounded-2xl bg-(--bg-elevated) border border-(--border-default) shadow-[0_24px_64px_rgba(0,0,0,0.72)]";
+
+export const SURFACE_CARD =
+  "rounded-xl bg-white/[0.025] border border-(--border-subtle)";
+
+export const SECTION_LABEL =
+  "text-[11px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)";
+
+/** Canonical selectable card/row surface inside sidebars. */
+export function sidebarItemClass(selected: boolean): string {
+  return `rounded-xl border transition-all cursor-pointer ${
+    selected
+      ? "bg-(--bg-selected) border-(--border-default)"
+      : "bg-white/[0.025] border-(--border-subtle) hover:bg-white/[0.05] hover:border-(--border-default)"
+  }`;
+}
+
+/** Accessible custom checkbox box matching accent theme. */
+export function checkboxClass(checked: boolean): string {
+  return `w-4 h-4 rounded-[5px] border flex items-center justify-center transition-colors shrink-0 ${
+    checked
+      ? "bg-accent border-accent text-on-accent"
+      : "bg-(--bg-recessed) border-(--border-default) hover:border-(--border-strong)"
+  }`;
+}
