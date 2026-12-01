@@ -84,10 +84,38 @@ jobs:
             target/x86_64-pc-windows-msvc/release/rift-launcher.exe
             installer/target/x86_64-pc-windows-msvc/release/rift-installer.exe
 
-  publish:
-    name: Publish OTA Release to Rift API
-    needs: [build-macos-arm64, build-windows-x64]
-    if: always() && (needs.build-macos-arm64.result == 'success' || needs.build-windows-x64.result == 'success')
+  publish-windows:
+    name: Publish Windows Release to Rift API
+    needs: [build-windows-x64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Download Windows x64 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-artifacts
+          path: .
+      - name: Publish Windows release to Rift API & S3
+        env:
+          RIFT_ADMIN_TOKEN: ${{ secrets.RIFT_ADMIN_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          RELEASE_NOTES: ${{ github.event.inputs.notes }}
+        run: |
+          if [ -n "$RELEASE_NOTES" ]; then
+            node scripts/publish-release.mjs --merge --notes "$RELEASE_NOTES"
+          else
+            node scripts/publish-release.mjs --merge
+          fi
+
+  publish-macos:
+    name: Publish macOS Release to Rift API
+    needs: [build-macos-arm64]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -97,18 +125,11 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Download macOS ARM64 artifacts
-        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: macos-arm64-artifacts
           path: target/aarch64-apple-darwin/release/bundle
-      - name: Download Windows x64 artifacts
-        continue-on-error: true
-        uses: actions/download-artifact@v4
-        with:
-          name: windows-x64-artifacts
-          path: .
-      - name: Publish release to Rift API & S3
+      - name: Publish macOS release to Rift API & S3
         env:
           RIFT_ADMIN_TOKEN: ${{ secrets.RIFT_ADMIN_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
