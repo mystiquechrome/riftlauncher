@@ -46,6 +46,7 @@ import { ScreenshotsView } from "@/features/panel/ScreenshotsView";
 import { ScreenshotsSidebar } from "@/features/panel/ScreenshotsSidebar";
 import { PlayersView } from "@/features/panel/PlayersView";
 import { PlayersSidebar } from "@/features/players/PlayersSidebar";
+import { useCompanionBridge } from "@/features/players/companionBridge";
 import { useSocialStore } from "@/features/players/socialStore";
 import { useUpdaterStore } from "@/shared/updater/updaterStore";
 
@@ -363,6 +364,9 @@ export function App() {
     accounts.find((a) => a.isActive) ?? accounts[0] ?? null;
   const hasAccounts = accounts.length > 0;
   const requiresAuth = !isLoadingAccounts && !hasAccounts;
+
+  // Bridge live social, profile, and instance state to connected Rift Companion Mod instances
+  useCompanionBridge(activeAccount, instances);
 
   // Connect live social & presence backend whenever the active account changes
   useEffect(() => {
@@ -890,10 +894,10 @@ export function App() {
         <div
           aria-hidden={!showRail}
           inert={!showRail}
-          className={`h-full shrink-0 overflow-hidden transition-[width,margin,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          className={`h-full shrink-0 transition-[width,margin,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             showRail
               ? "w-[50px] mr-2.5 opacity-100"
-              : "w-0 mr-0 opacity-0 pointer-events-none"
+              : "w-0 mr-0 overflow-hidden opacity-0 pointer-events-none"
           }`}
         >
           <NavRail

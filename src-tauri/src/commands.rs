@@ -980,9 +980,29 @@ pub async fn launch_instance(
     let close_on_launch = settings::load_settings(&core.db, &core.paths)
         .map(|s| s.close_on_launch)
         .unwrap_or(false);
+
+    // Ensure local Companion IPC server is running and issue a per-launch session token.
+    let instance_name = instances::get_instance(&core.db, &core.paths, &instance_id)
+        .map(|inst| inst.name)
+        .unwrap_or_else(|_| instance_id.clone());
+    let companion_ipc = match core.ipc.ensure_started().await {
+        Ok(_) => core.ipc.register_session(&instance_id, &instance_name),
+        Err(err) => {
+            eprintln!("[rift-ipc] failed to start local IPC server: {err}");
+            None
+        }
+    };
+    let ipc_server = Arc::clone(&core.ipc);
+    let ipc_token = companion_ipc.as_ref().map(|c| c.token.clone());
+
     let app_handle = app.clone();
 
     let sink: LaunchEventSink = Arc::new(move |event: LaunchEvent| {
+        if let LaunchEvent::Exited { .. } = &event {
+            if let Some(token) = ipc_token.as_deref() {
+                ipc_server.unregister_session(token);
+            }
+        }
         if close_on_launch {
             let visibility_change = match &event {
                 LaunchEvent::Started { instance_id, .. } => Some((instance_id.clone(), true)),
@@ -1021,6 +1041,7 @@ pub async fn launch_instance(
                 quick_play_singleplayer,
                 quick_play_multiplayer,
                 allow_offline_fallback: allow_offline_fallback.unwrap_or(false),
+                companion_ipc,
             },
             sink,
         )
@@ -1183,4 +1204,23 @@ pub fn open_folder(app: AppHandle, path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     app.opener().open_url(url, None::<&str>).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn companion_push_snapshot(core: State<'_, RiftCore>, snapshot_json: String) {
+    core.ipc.broadcast_snapshot(snapshot_json);
+}
+
+#[tauri::command]
+pub fn companion_send_toast(
+    core: State<'_, RiftCore>,
+    instance_id: Option<String>,
+    toast_json: String,
+) {
+    core.ipc.send_json(instance_id.as_deref(), toast_json);
+}
+
+#[tauri::command]
+pub fn companion_connected_instances(core: State<'_, RiftCore>) -> Vec<String> {
+    core.ipc.connected_instance_ids()
 }

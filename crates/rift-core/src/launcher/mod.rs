@@ -18,6 +18,7 @@ use tokio::sync::oneshot;
 use crate::accounts::{self, Account, AccountKind};
 use crate::error::{RiftError, RiftResult};
 use crate::instances::{self, Instance, ModLoader};
+use crate::ipc::CompanionLaunchConfig;
 use crate::launcher::events::{emit_log, emit_progress, emit_raw_log, LaunchEvent, LaunchEventSink};
 use crate::launcher::mojang::{evaluate_rules, ArgumentItem, PreparedVersion};
 use crate::mc_options;
@@ -29,6 +30,7 @@ pub struct LaunchOptions {
     pub quick_play_singleplayer: Option<String>,
     pub quick_play_multiplayer: Option<String>,
     pub allow_offline_fallback: bool,
+    pub companion_ipc: Option<CompanionLaunchConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -910,6 +912,23 @@ fn build_launch_args(
     if !jvm_args.iter().any(|a| a == "-cp" || a == "-classpath") {
         jvm_args.push("-cp".to_string());
         jvm_args.push(classpath_str);
+    }
+
+    // Inject Rift Companion local IPC system properties right before `-cp`
+    if let Some(ipc) = &options.companion_ipc {
+        let ipc_args = [
+            format!("-Drift.ipc.port={}", ipc.port),
+            format!("-Drift.ipc.token={}", ipc.token),
+            format!("-Drift.instance.id={}", ipc.instance_id),
+            format!("-Drift.instance.name={}", ipc.instance_name),
+        ];
+        if let Some(cp_idx) = jvm_args.iter().position(|a| a == "-cp" || a == "-classpath") {
+            for (offset, arg) in ipc_args.into_iter().enumerate() {
+                jvm_args.insert(cp_idx + offset, arg);
+            }
+        } else {
+            jvm_args.extend(ipc_args);
+        }
     }
 
     // Insert user custom JVM args right before `-cp` so they never break `-cp <value>`

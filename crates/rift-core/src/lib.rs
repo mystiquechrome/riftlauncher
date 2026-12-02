@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use error::RiftResult;
+use ipc::CompanionIpcServer;
 use launcher::LaunchManager;
 use modrinth::ModpackImportManager;
 use platform::PlatformInfo;
@@ -29,6 +30,7 @@ pub struct RiftCore {
     pub platform: PlatformInfo,
     pub launcher: Arc<LaunchManager>,
     pub modpack_imports: Arc<ModpackImportManager>,
+    pub ipc: Arc<CompanionIpcServer>,
 }
 
 impl RiftCore {
@@ -42,6 +44,7 @@ impl RiftCore {
         let platform = PlatformInfo::current();
         let launcher = Arc::new(LaunchManager::new());
         let modpack_imports = Arc::new(ModpackImportManager::new());
+        let ipc = Arc::new(CompanionIpcServer::new());
 
         Ok(Self {
             default_data_dir,
@@ -50,6 +53,7 @@ impl RiftCore {
             platform,
             launcher,
             modpack_imports,
+            ipc,
         })
     }
 }

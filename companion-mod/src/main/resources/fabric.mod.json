@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "riftcompanion",
+  "version": "${version}",
+  "name": "Rift Companion",
+  "description": "In-game profiles, friends, direct messages, skins, and modpack sync for Rift Launcher.",
+  "authors": [
+    "Rift"
+  ],
+  "contact": {},
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "app.rift.companion.RiftCompanionClient"
+    ]
+  },
+  "mixins": [
+    "riftcompanion.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

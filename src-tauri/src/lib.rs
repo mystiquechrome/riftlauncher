@@ -1,8 +1,10 @@
 mod commands;
 mod updater;
 
+use std::sync::Arc;
+use rift_core::ipc::{CompanionBridgeEvent, CompanionClientMessage};
 use rift_core::RiftCore;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 #[cfg(target_os = "macos")]
 const ZOOM_IN_ACCELERATOR: &str = "CmdOrCtrl+Equal";
@@ -120,6 +122,25 @@ pub fn run() {
                 }
             }
 
+            let companion_app = app.handle().clone();
+            core.ipc.set_event_sink(Arc::new(move |event: CompanionBridgeEvent| {
+                if let CompanionBridgeEvent::Action {
+                    message: CompanionClientMessage::OpenLauncherPage { .. },
+                    ..
+                } = &event
+                {
+                    let ui = companion_app.clone();
+                    let _ = companion_app.run_on_main_thread(move || {
+                        if let Some(window) = ui.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.unminimize();
+                            let _ = window.set_focus();
+                        }
+                    });
+                }
+                let _ = companion_app.emit("rift://companion-event", &event);
+            }));
+
             app.manage(core);
             Ok(())
         })
@@ -236,6 +257,9 @@ pub fn run() {
             commands::restart_app,
             commands::open_folder,
             commands::open_url,
+            commands::companion_push_snapshot,
+            commands::companion_send_toast,
+            commands::companion_connected_instances,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Rift");

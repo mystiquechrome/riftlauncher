@@ -139,7 +139,6 @@ function PackBanner({
   className: string;
   children?: React.ReactNode;
 }) {
-  const resource = "iconData" in pack;
   const theme = pickPackTheme(pack.displayName);
   const icon = getPackIcon(pack);
 
@@ -152,9 +151,7 @@ function PackBanner({
           alt=""
           aria-hidden="true"
           draggable={false}
-          className={`pointer-events-none absolute inset-0 w-full h-full object-cover scale-125 ${
-            resource ? "opacity-30 blur-[10px]" : "opacity-[0.26] blur-[18px]"
-          }`}
+          className="pointer-events-none absolute inset-0 w-full h-full object-cover scale-125 opacity-[0.26] blur-[6px]"
           onError={(event) => { event.currentTarget.hidden = true; }}
         />
       )}
@@ -204,6 +201,7 @@ function PackMetadata({ pack }: { pack: InstalledPack }) {
 
 function PackThumbnail({ pack, sizeClass }: { pack: InstalledPack; sizeClass: string }) {
   const resource = "iconData" in pack;
+  const FallbackIcon = resource ? ImageIcon : Sparkles;
   const theme = pickPackTheme(pack.displayName);
   const src = getPackIcon(pack);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -223,9 +221,7 @@ function PackThumbnail({ pack, sizeClass }: { pack: InstalledPack; sizeClass: st
 
   return (
     <div className={`${sizeClass} rounded-xl bg-white/[0.045] border border-white/[0.075] flex items-center justify-center shrink-0`}>
-      {resource
-        ? <ImageIcon className="w-5 h-5 text-white/30" />
-        : <Sparkles className={`w-4.5 h-4.5 ${theme.icon}`} />}
+      <FallbackIcon className={`w-4.5 h-4.5 ${theme.icon}`} />
     </div>
   );
 }
@@ -595,7 +591,7 @@ export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabPro
               <div
                 onMouseDown={selection.handleMouseDown}
                 onClickCapture={selection.handleClickCapture}
-                className={`grid grid-cols-1 gap-2.5 select-none ${shader ? "@[560px]:grid-cols-2" : "@[600px]:grid-cols-2"}`}
+                className="grid grid-cols-1 @[560px]:grid-cols-2 gap-2.5 select-none"
               >
                 {filtered.map((pack) => {
                   const isSelected = selection.files.has(pack.fileName);
@@ -608,7 +604,7 @@ export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabPro
                       aria-label={`${pack.displayName} — ${t("catalogTabOverview")}`}
                       className="rounded-xl shrink-0 cursor-pointer hover:opacity-85 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40"
                     >
-                      <PackThumbnail pack={pack} sizeClass={shader ? "w-11 h-11" : "w-[54px] h-[54px]"} />
+                      <PackThumbnail pack={pack} sizeClass="w-11 h-11" />
                     </button>
                   );
                   const checkbox = (
@@ -639,49 +635,38 @@ export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabPro
                             : "bg-white/[0.018] border-white/[0.05] opacity-60 hover:opacity-85"
                       }`}
                     >
-                      <PackBanner
-                        pack={pack}
-                        className={shader ? "h-[68px] px-3.5 pt-3" : "h-[38px] px-3.5 pt-2.5"}
-                      >
-                        {shader && (
-                          <div className="relative flex items-center gap-2.5">
-                            {thumbnail}
-                            {pack.enabled && (
-                              <span
-                                title={t("modsFilterEnabled")}
-                                className="w-2 h-2 rounded-full bg-accent-text shadow-[0_0_10px_var(--accent)]"
-                              />
-                            )}
-                          </div>
-                        )}
+                      <PackBanner pack={pack} className="h-[68px] px-3.5 pt-3">
+                        <div className="relative flex items-center gap-2.5">
+                          {thumbnail}
+                          {pack.enabled && (
+                            <span
+                              title={t("modsFilterEnabled")}
+                              className="w-2 h-2 rounded-full bg-accent-text shadow-[0_0_10px_var(--accent)]"
+                            />
+                          )}
+                        </div>
                         <div className="absolute top-3 right-3.5 flex items-center gap-2">
-                          {shader && togglePack(pack)}
+                          {togglePack(pack)}
                           {checkbox}
                         </div>
                       </PackBanner>
 
                       <div className="px-3.5 pt-1.5 pb-3 flex flex-col gap-2.5 flex-1 justify-between">
-                        <div className="flex items-start gap-3 min-w-0">
-                          {!shader && thumbnail}
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-start justify-between gap-2">
-                              <button
-                                type="button"
-                                data-pack-details
-                                onClick={() => openDetails(pack)}
-                                title={pack.displayName}
-                                className="text-left text-[13.5px] font-semibold text-(color:--text-primary) hover:text-white hover:underline decoration-white/30 underline-offset-2 truncate min-w-0 cursor-pointer focus-visible:outline-none focus-visible:underline"
-                              >
-                                {pack.displayName}
-                              </button>
-                              {!shader && togglePack(pack)}
-                            </div>
-                            {"description" in pack && pack.description ? (
-                              <p className="text-[11.5px] leading-[1.45] text-white/52 line-clamp-2 mt-1">{pack.description}</p>
-                            ) : (
-                              <p className="text-[11px] font-mono text-white/34 truncate mt-0.5">{pack.fileName}</p>
-                            )}
-                          </div>
+                        <div className="min-w-0">
+                          <button
+                            type="button"
+                            data-pack-details
+                            onClick={() => openDetails(pack)}
+                            title={pack.displayName}
+                            className="block max-w-full text-left text-[13.5px] font-semibold text-(color:--text-primary) hover:text-white hover:underline decoration-white/30 underline-offset-2 truncate cursor-pointer focus-visible:outline-none focus-visible:underline"
+                          >
+                            {pack.displayName}
+                          </button>
+                          {"description" in pack && pack.description ? (
+                            <p className="text-[11.5px] leading-[1.45] text-white/52 line-clamp-2 mt-1">{pack.description}</p>
+                          ) : (
+                            <p className="text-[11px] font-mono text-white/34 truncate mt-0.5">{pack.fileName}</p>
+                          )}
                         </div>
 
                         <div className="pt-2 border-t border-white/[0.055] flex items-center justify-between gap-2">

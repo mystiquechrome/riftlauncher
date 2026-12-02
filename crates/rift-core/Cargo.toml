@@ -9,6 +9,7 @@ license.workspace = true
 base64 = "0.22"
 chrono.workspace = true
 flate2 = "1.1"
+futures-util = "0.3"
 md5 = "0.7"
 reqwest.workspace = true
 rusqlite.workspace = true
@@ -20,6 +21,7 @@ sha2 = "0.10"
 tar = "0.4"
 thiserror.workspace = true
 tokio.workspace = true
+tokio-tungstenite = "0.26"
 toml = "1.2"
 uuid.workspace = true
 zip = { version = "2", default-features = false, features = ["deflate"] }
