@@ -19,6 +19,7 @@ import type { Account } from "@/shared/types";
 import { getFixedMenuCoords } from "@/shared/zoom";
 import { useLauncherStore, useT } from "@/app/store";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
+import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
 import {
   SidebarFooter,
   SidebarHeader,
@@ -68,6 +69,7 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
   const packs = useSocialStore((s) => s.packs);
   const posts = useSocialStore((s) => s.posts);
   const messages = useSocialStore((s) => s.messages);
+  const draftsByPeer = useSocialStore((s) => s.draftsByPeer);
   const selectedPlayerId = useSocialStore((s) => s.selectedPlayerId);
   const subView = useSocialStore((s) => s.subView);
   const typingPeerIds = useSocialStore((s) => s.typingPeerIds);
@@ -210,6 +212,17 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
     if (typingPeerIds[friend.id]) {
       return (
         <span className="text-accent-text">{t("playersTyping")}</span>
+      );
+    }
+    const draft = draftsByPeer[friend.id]?.trim();
+    if (draft) {
+      return (
+        <span>
+          <span className="text-rose-400/90 font-medium">
+            {lang === "ru" ? "Черновик: " : "Draft: "}
+          </span>
+          <span className="text-(color:--text-secondary)">{draft}</span>
+        </span>
       );
     }
     const unread = unreadByPeer[friend.id] ?? 0;
@@ -456,7 +469,7 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
               <button
                 type="button"
                 onClick={openDiscover}
-                className="mt-3 h-7.5 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] text-[11.5px] font-medium text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="mt-3 h-7.5 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] text-[11.5px] leading-none font-medium text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("playersFindPlayer")}</span>
@@ -687,19 +700,18 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
               </span>
             </button>
             <div className={MENU_DIVIDER} />
-            <button
-              type="button"
-              onClick={() => {
+            <ConfirmMorphMenuItem
+              onConfirm={() => {
                 const target = contextMenu.player;
                 setContextMenu(null);
                 removeFriend(target.id);
                 pushToast(`${t("playersFriendRemovedToast")} ${target.username}`);
               }}
+              label={t("playersRemoveFriend")}
+              confirmLabel={lang === "ru" ? "Точно удалить?" : "Confirm remove?"}
+              icon={<UserMinus className="w-3.5 h-3.5 shrink-0" />}
               className={MENU_ITEM_DANGER}
-            >
-              <UserMinus className="w-3.5 h-3.5" />
-              <span>{t("playersRemoveFriend")}</span>
-            </button>
+            />
           </div>,
           document.body
         )}

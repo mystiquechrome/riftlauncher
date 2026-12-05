@@ -185,3 +185,27 @@ export { VolumeLoudIcon as Volume2 } from "@solar-icons/react/bold-duotone/volum
 export { VolumeCrossIcon as VolumeX } from "@solar-icons/react/bold-duotone/volume-cross";
 export { WrenchIcon as Wrench } from "@solar-icons/react/bold-duotone/wrench";
 export { BoltIcon as Zap } from "@solar-icons/react/bold-duotone/bolt";
+
+export const Smile = forwardRef<SVGSVGElement, IconProps>(function SmileIcon(
+  { className, ...props },
+  ref
+) {
+  return (
+    <svg
+      ref={ref}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      {...props}
+    >
+      <circle cx="12" cy="12" r="9.5" />
+      <path d="M8.5 14.5c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2" />
+      <circle cx="9" cy="10" r="1" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="10" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+});

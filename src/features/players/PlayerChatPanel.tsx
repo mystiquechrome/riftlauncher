@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowDown,
@@ -15,6 +15,8 @@ import {
   RefreshCw,
   Reply,
   Send,
+  Share2,
+  Smile,
   Trash2,
   User,
   UserPlus,
@@ -24,11 +26,13 @@ import {
 import { riftApi } from "@/shared/api/rift";
 import type { Account, Instance } from "@/shared/types";
 import { formatFileSize } from "@/shared/i18n";
-import { ChatMessageList, type MsgContextMenu } from "./ChatMessageList";
+import { ChatMessageList, QUICK_REACTIONS, type MsgContextMenu } from "./ChatMessageList";
 import { useLauncherStore, useT } from "@/app/store";
+import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
 import { ImageLightbox, type LightboxImageItem } from "@/shared/ui/ImageLightbox";
 import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
+import { ShareToFriendModal } from "@/features/players/ShareToFriendPopover";
 import {
   BTN_SECONDARY_SM,
   MENU_DIVIDER,
@@ -55,19 +59,32 @@ import type {
   SharedModpack,
 } from "@/features/players/types";
 
+const EMOJI_PICKER_LIST = [
+  "😀", "😂", "😅", "😍", "😎", "🤔", "😢", "😡",
+  "👍", "👎", "❤️", "🔥", "🎉", "👀", "💀", "🙏",
+  "⚔️", "⛏️", "💎", "🛡️", "🏹", "🧱", "🌲", "📦",
+];
+
 interface PlayerChatPanelProps {
   peerId: string;
   activeAccount: Account | null;
   localInstances: Instance[];
   attachmentsOpen: boolean;
   onAttachmentsOpenChange: (open: boolean) => void;
+  searchQuery?: string;
+  activeSearchMatchId?: string | null;
+  searchJumpTick?: number;
 }
 
 export function PlayerChatPanel({
   peerId,
+  activeAccount,
   localInstances,
   attachmentsOpen,
   onAttachmentsOpenChange,
+  searchQuery = "",
+  activeSearchMatchId = null,
+  searchJumpTick = 0,
 }: PlayerChatPanelProps) {
   const { t, lang } = useT();
   const pushToast = useLauncherStore((s) => s.pushToast);
@@ -77,13 +94,19 @@ export function PlayerChatPanel({
   const packs = useSocialStore((s) => s.packs);
   const messages = useSocialStore((s) => s.messages);
   const pinnedMessageByPeer = useSocialStore((s) => s.pinnedMessageByPeer);
+  const draftsByPeer = useSocialStore((s) => s.draftsByPeer);
+  const historyHasMoreByPeer = useSocialStore((s) => s.historyHasMoreByPeer);
+  const loadingHistoryByPeer = useSocialStore((s) => s.loadingHistoryByPeer);
 
+  const setStoreDraft = useSocialStore((s) => s.setDraft);
+  const loadOlderMessages = useSocialStore((s) => s.loadOlderMessages);
   const markConversationRead = useSocialStore((s) => s.markConversationRead);
   const sendTyping = useSocialStore((s) => s.sendTyping);
   const sendMessage = useSocialStore((s) => s.sendMessage);
   const editMessage = useSocialStore((s) => s.editMessage);
   const deleteMessage = useSocialStore((s) => s.deleteMessage);
   const togglePinMessage = useSocialStore((s) => s.togglePinMessage);
+  const toggleMessageReaction = useSocialStore((s) => s.toggleMessageReaction);
   const openPackDetail = useSocialStore((s) => s.openPackDetail);
   const openPlayerProfile = useSocialStore((s) => s.openPlayerProfile);
   const syncInstalledPack = useSocialStore((s) => s.syncInstalledPack);
@@ -99,26 +122,35 @@ export function PlayerChatPanel({
     [messages, peerId]
   );
 
-  const [draft, setDraft] = useState("");
+  const [editDraft, setEditDraft] = useState("");
   const [replyToId, setReplyToId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [stagedPack, setStagedPack] = useState<SharedModpack | null>(null);
   const [stagingPackId, setStagingPackId] = useState<string | null>(null);
-  const [stagedImageData, setStagedImageData] = useState<string | null>(null);
+  const [stagedImages, setStagedImages] = useState<string[]>([]);
   const [stagedVideo, setStagedVideo] = useState<MediaVideo | null>(null);
   const [videoUploadProgress, setVideoUploadProgress] = useState<number | null>(
     null
   );
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [packPickerOpen, setPackPickerOpen] = useState(false);
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [chatDragOver, setChatDragOver] = useState(false);
   const [attachmentsTab, setAttachmentsTab] = useState<"packs" | "media">("packs");
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [menuPosition, setContextMenu] = useState<MsgContextMenu | null>(null);
+  const [forwardMsg, setForwardMsg] = useState<DirectMessage | null>(null);
+  const [firstUnreadId, setFirstUnreadId] = useState<string | null>(null);
+  const [unreadBelowCount, setUnreadBelowCount] = useState(0);
   const [lightbox, setLightbox] = useState<{
     images: LightboxImageItem[];
     index: number;
   } | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+
+  const draft = editingId ? editDraft : (draftsByPeer[peerId] ?? "");
+  const hasMoreHistory = historyHasMoreByPeer[peerId] !== false;
+  const loadingHistory = Boolean(loadingHistoryByPeer[peerId]);
 
   const menuMessage = menuPosition && thread.find((m) => (m.clientKey ?? m.id) === menuPosition.key);
   const contextMenu = menuPosition && menuMessage ? { ...menuPosition, msg: menuMessage } : null;
@@ -127,30 +159,40 @@ export function PlayerChatPanel({
   const viewportRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const attachRef = useRef<HTMLDivElement>(null);
+  const emojiRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const stickToBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const pendingJumpRef = useRef(false);
+  const prevThreadLenRef = useRef(thread.length);
   const lastTypingSentAtRef = useRef(0);
   const typingStopTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    const firstUnread = useSocialStore
+      .getState()
+      .messages.find((m) => m.peerId === peerId && m.senderId !== "me" && !m.read);
+    setFirstUnreadId(firstUnread?.id ?? null);
+    setUnreadBelowCount(0);
     markConversationRead(peerId);
     setReplyToId(null);
     setEditingId(null);
+    setEditDraft("");
     setStagedPack(null);
     setStagingPackId(null);
-    setStagedImageData(null);
+    setStagedImages([]);
     setStagedVideo(null);
     setVideoUploadProgress(null);
     setAttachMenuOpen(false);
     setPackPickerOpen(false);
+    setEmojiPickerOpen(false);
     onAttachmentsOpenChange(false);
     setHighlightedMsgId(null);
     setContextMenu(null);
     stickToBottomRef.current = true;
+    prevThreadLenRef.current = 0;
     return () => {
       if (typingStopTimerRef.current !== null) {
         window.clearTimeout(typingStopTimerRef.current);
@@ -162,6 +204,26 @@ export function PlayerChatPanel({
       }
     };
   }, [peerId, markConversationRead, onAttachmentsOpenChange, sendTyping]);
+
+  // Auto-resize composer textarea
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(120, Math.max(36, el.scrollHeight))}px`;
+  }, [draft, peerId]);
+
+  // Track newly arrived messages while scrolled up for "Jump to bottom" counter
+  useEffect(() => {
+    if (thread.length > prevThreadLenRef.current && !stickToBottomRef.current) {
+      const added = thread.slice(prevThreadLenRef.current);
+      const incomingCount = added.filter((m) => m.senderId !== "me").length;
+      if (incomingCount > 0) {
+        setUnreadBelowCount((c) => c + incomingCount);
+      }
+    }
+    prevThreadLenRef.current = thread.length;
+  }, [thread]);
 
   // Mark incoming messages read while chat is open
   useEffect(() => {
@@ -191,11 +253,26 @@ export function PlayerChatPanel({
       if (dist <= 32) {
         stickToBottomRef.current = true;
         setShowScrollBottom(false);
+        setUnreadBelowCount(0);
       } else if (vp.scrollTop < lastScrollTopRef.current - 2) {
         stickToBottomRef.current = false;
         setShowScrollBottom(dist > 120);
       } else if (!stickToBottomRef.current) {
         setShowScrollBottom(dist > 120);
+      }
+      if (vp.scrollTop < 64 && !stickToBottomRef.current) {
+        const prevHeight = vp.scrollHeight;
+        const prevTop = vp.scrollTop;
+        void loadOlderMessages(peerId).then(() => {
+          window.requestAnimationFrame(() => {
+            if (viewportRef.current) {
+              const delta = viewportRef.current.scrollHeight - prevHeight;
+              if (delta > 0) {
+                viewportRef.current.scrollTop = prevTop + delta;
+              }
+            }
+          });
+        });
       }
       lastScrollTopRef.current = vp.scrollTop;
     };
@@ -220,12 +297,15 @@ export function PlayerChatPanel({
   }, [peerId, attachmentsOpen]);
 
   useEffect(() => {
-    if (!attachMenuOpen && !packPickerOpen && !menuPosition) return;
+    if (!attachMenuOpen && !packPickerOpen && !emojiPickerOpen && !menuPosition) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (attachRef.current && !attachRef.current.contains(target)) {
         setAttachMenuOpen(false);
         setPackPickerOpen(false);
+      }
+      if (emojiRef.current && !emojiRef.current.contains(target)) {
+        setEmojiPickerOpen(false);
       }
       if (menuRef.current && !menuRef.current.contains(target)) {
         setContextMenu(null);
@@ -235,6 +315,7 @@ export function PlayerChatPanel({
       if (e.key === "Escape") {
         setAttachMenuOpen(false);
         setPackPickerOpen(false);
+        setEmojiPickerOpen(false);
         setContextMenu(null);
       }
     };
@@ -244,7 +325,7 @@ export function PlayerChatPanel({
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [attachMenuOpen, packPickerOpen, menuPosition]);
+  }, [attachMenuOpen, packPickerOpen, emojiPickerOpen, menuPosition]);
 
   // Allow Ctrl+V / Cmd+V screenshot paste anywhere while viewing an active chat
   useEffect(() => {
@@ -273,7 +354,7 @@ export function PlayerChatPanel({
               fit: "contain",
             })
               .then((data) => {
-                setStagedImageData(data);
+                setStagedImages((prev) => [...prev.slice(0, 5), data]);
                 inputRef.current?.focus();
               })
               .catch((err) => pushToast(err, "error"));
@@ -327,33 +408,50 @@ export function PlayerChatPanel({
     ? packs.find((p) => p.id === pinnedMsg.sharedPackId) ?? null
     : null;
 
-  const jumpToMessage = (messageId: string) => {
-    stickToBottomRef.current = false;
-    pendingJumpRef.current = attachmentsOpen;
-    onAttachmentsOpenChange(false);
-    window.requestAnimationFrame(() => {
+  const jumpToMessage = useCallback(
+    (messageId: string) => {
+      stickToBottomRef.current = false;
+      pendingJumpRef.current = attachmentsOpen;
+      onAttachmentsOpenChange(false);
       window.requestAnimationFrame(() => {
-        const el = viewportRef.current?.querySelector(
-          `[data-message-id="${CSS.escape(messageId)}"]`
-        );
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "center" });
-          setHighlightedMsgId(messageId);
-          window.setTimeout(() => {
-            setHighlightedMsgId((cur) => (cur === messageId ? null : cur));
-          }, 1400);
-        }
+        window.requestAnimationFrame(() => {
+          const el = viewportRef.current?.querySelector(
+            `[data-message-id="${CSS.escape(messageId)}"]`
+          );
+          if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "center" });
+            setHighlightedMsgId(messageId);
+            window.setTimeout(() => {
+              setHighlightedMsgId((cur) => (cur === messageId ? null : cur));
+            }, 1400);
+          }
+        });
       });
-    });
-  };
+    },
+    [attachmentsOpen, onAttachmentsOpenChange]
+  );
+
+  useEffect(() => {
+    if (!activeSearchMatchId) return;
+    jumpToMessage(activeSearchMatchId);
+  }, [activeSearchMatchId, searchJumpTick, jumpToMessage]);
+
+  const handleReplyFromList = useCallback((messageId: string) => {
+    setReplyToId(messageId);
+    setEditingId(null);
+    inputRef.current?.focus();
+  }, []);
 
   if (!peer) return null;
 
   const isFriend = peer.relation === "friend";
 
   const handleDraftChange = (next: string) => {
-    setDraft(next);
-    if (editingId) return;
+    if (editingId) {
+      setEditDraft(next);
+      return;
+    }
+    setStoreDraft(peerId, next);
     if (!next.trim()) {
       if (typingStopTimerRef.current !== null) {
         window.clearTimeout(typingStopTimerRef.current);
@@ -386,11 +484,11 @@ export function PlayerChatPanel({
       if (!trimmed) return;
       editMessage(editingId, trimmed);
       setEditingId(null);
-      setDraft("");
+      setEditDraft("");
       return;
     }
     if (videoUploadProgress !== null || stagingPackId !== null) return;
-    if (!trimmed && !stagedPack && !stagedImageData && !stagedVideo) return;
+    if (!trimmed && !stagedPack && stagedImages.length === 0 && !stagedVideo) return;
     if (typingStopTimerRef.current !== null) {
       window.clearTimeout(typingStopTimerRef.current);
       typingStopTimerRef.current = null;
@@ -420,23 +518,35 @@ export function PlayerChatPanel({
       viewportRef.current.scrollTop = viewportRef.current.scrollHeight;
     }
     stickToBottomRef.current = true;
+    setUnreadBelowCount(0);
+
+    const firstImg = stagedImages[0] ?? null;
     sendMessage({
       peerId,
       text: trimmed,
       sharedPackId: resolvedPackId,
-      imageData: stagedImageData ?? null,
+      imageData: firstImg,
       videoUrl: stagedVideo?.url ?? null,
       videoMeta: stagedVideo ?? null,
       replyToId,
       lang,
     });
-    setDraft("");
+    for (let i = 1; i < stagedImages.length; i++) {
+      sendMessage({
+        peerId,
+        text: "",
+        imageData: stagedImages[i],
+        lang,
+      });
+    }
+    setStoreDraft(peerId, "");
     setStagedPack(null);
     setStagingPackId(null);
-    setStagedImageData(null);
+    setStagedImages([]);
     setStagedVideo(null);
     setVideoUploadProgress(null);
     setReplyToId(null);
+    setEmojiPickerOpen(false);
     onAttachmentsOpenChange(false);
   };
 
@@ -447,7 +557,7 @@ export function PlayerChatPanel({
         height: 800,
         fit: "contain",
       });
-      setStagedImageData(data);
+      setStagedImages((prev) => [...prev.slice(0, 5), data]);
       setAttachMenuOpen(false);
       inputRef.current?.focus();
     } catch (err) {
@@ -497,10 +607,11 @@ export function PlayerChatPanel({
   };
 
   const handleAttachImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files ?? []);
     e.target.value = "";
-    if (!file) return;
-    await stageImageFile(file);
+    for (const file of files.slice(0, 6)) {
+      await stageImageFile(file);
+    }
   };
 
   const handleAttachVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -585,13 +696,47 @@ export function PlayerChatPanel({
   const canSubmit =
     videoUploadProgress === null &&
     stagingPackId === null &&
-    Boolean(draft.trim() || stagedPack || stagedImageData || stagedVideo);
+    Boolean(draft.trim() || stagedPack || stagedImages.length > 0 || stagedVideo);
 
   return (
-    <div className="h-full flex flex-col min-h-0 relative">
+    <div
+      onDragOver={(e) => {
+        if (!isFriend) return;
+        e.preventDefault();
+        if (!chatDragOver) setChatDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setChatDragOver(false);
+      }}
+      onDrop={(e) => {
+        if (!isFriend) return;
+        e.preventDefault();
+        setChatDragOver(false);
+        const files = Array.from(e.dataTransfer?.files ?? []);
+        for (const f of files) {
+          if (f.type.startsWith("image/")) {
+            void stageImageFile(f);
+          } else if (f.type.startsWith("video/")) {
+            void stageVideoFile(f);
+          }
+        }
+      }}
+      className="h-full flex flex-col min-h-0 relative"
+    >
+      {/* Drag & Drop visual overlay */}
+      {chatDragOver && (
+        <div className="pointer-events-none absolute inset-0 z-40 rounded-2xl border-2 border-dashed border-accent/70 bg-accent/[0.08] backdrop-blur-[2px] flex items-center justify-center">
+          <div className="px-4 py-2 rounded-xl bg-(--bg-elevated) border border-accent/40 text-[12.5px] font-medium text-(color:--text-primary)">
+            {lang === "ru"
+              ? "Отпустите, чтобы прикрепить фото или видео"
+              : "Drop to attach photo or video"}
+          </div>
+        </div>
+      )}
+
       {/* Telegram-style Pinned Strip (only shown when a message is pinned) */}
       {pinnedMsg && !attachmentsOpen && (
-        <div className="pb-2 mb-1 border-b border-white/[0.055] flex items-center gap-2 shrink-0">
+        <div className="pb-2 mb-1 border-b border-white/[0.055] flex items-center gap-2 shrink-0 mx-auto w-full max-w-[960px]">
           <div className="min-w-0 flex-1 flex items-center gap-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.055] border border-white/[0.06] px-2.5 py-1.5 transition-colors">
             <button
               type="button"
@@ -786,7 +931,7 @@ export function PlayerChatPanel({
                 {t("playersChatAttachmentsEmptyMedia")}
               </div>
             ) : (
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 @[680px]:grid-cols-4 @[980px]:grid-cols-5 @[1280px]:grid-cols-6 gap-2">
                 {chatMediaAttachments.map((item) =>
                   item.kind === "video" ? (
                     <div
@@ -835,8 +980,8 @@ export function PlayerChatPanel({
         <ScrollArea
           className="h-full"
           viewportRef={viewportRef}
-          viewportClassName="pr-1.5"
-          contentClassName="gap-1.5 py-2"
+          viewportClassName="pl-1 pr-3.5"
+          contentClassName="py-2.5 mx-auto w-full max-w-[960px]"
           fadeEdges
         >
           {thread.length === 0 && (
@@ -870,10 +1015,30 @@ export function PlayerChatPanel({
               </div>
             </div>
           )}
+          {hasMoreHistory && thread.length >= 25 && (
+            <div className="flex justify-center py-1.5">
+              <button
+                type="button"
+                disabled={loadingHistory}
+                onClick={() => void loadOlderMessages(peerId)}
+                className="h-7 px-3 rounded-full bg-white/[0.045] hover:bg-white/[0.09] border border-white/[0.07] text-[11px] text-(color:--text-secondary) flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {loadingHistory && <Loader2 className="w-3 h-3 animate-spin" />}
+                <span>
+                  {lang === "ru" ? "Загрузить ранние сообщения" : "Load older messages"}
+                </span>
+              </button>
+            </div>
+          )}
           <ChatMessageList
             thread={thread}
             peer={peer}
             highlightedMsgId={highlightedMsgId}
+            firstUnreadId={firstUnreadId}
+            searchQuery={searchQuery || undefined}
+            onJumpToMessage={jumpToMessage}
+            onReplyMessage={handleReplyFromList}
+            onToggleReaction={toggleMessageReaction}
             onContextMenu={setContextMenu}
             onLightbox={setLightbox}
           />
@@ -887,6 +1052,7 @@ export function PlayerChatPanel({
               onClick={() => {
                 stickToBottomRef.current = true;
                 setShowScrollBottom(false);
+                setUnreadBelowCount(0);
                 if (viewportRef.current) {
                   viewportRef.current.scrollTo({
                     top: viewportRef.current.scrollHeight,
@@ -898,6 +1064,11 @@ export function PlayerChatPanel({
             >
               <ArrowDown className="w-3.5 h-3.5 text-accent-text" />
               <span>{t("playersChatScrollBottom")}</span>
+              {unreadBelowCount > 0 && (
+                <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-accent text-on-accent text-[10px] font-semibold tabular-nums flex items-center justify-center">
+                  {unreadBelowCount}
+                </span>
+              )}
             </button>
           </div>
         )}
@@ -925,7 +1096,7 @@ export function PlayerChatPanel({
           )}
         </div>
       ) : (
-        <div className="mt-2 pt-2.5 border-t border-white/[0.06] shrink-0 space-y-2">
+        <div className="mt-2 pt-2.5 border-t border-white/[0.06] shrink-0 space-y-2 mx-auto w-full max-w-[960px]">
           {/* Reply or edit banner */}
           {(replyTarget || editingId) && (
             <div className="px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.07] flex items-center justify-between gap-2 text-[11.5px]">
@@ -957,7 +1128,7 @@ export function PlayerChatPanel({
                 onClick={() => {
                   setReplyToId(null);
                   setEditingId(null);
-                  setDraft("");
+                  setEditDraft("");
                 }}
                 className="text-white/40 hover:text-white cursor-pointer shrink-0"
               >
@@ -988,7 +1159,7 @@ export function PlayerChatPanel({
           )}
 
           {/* Telegram-style staged attachment preview (before sending) */}
-          {(stagedPack || stagedImageData || stagedVideo) && !editingId && (
+          {(stagedPack || stagedImages.length > 0 || stagedVideo) && !editingId && (
             <div className="flex flex-wrap items-center gap-2">
               {stagedPack && (
                 <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.045] border border-white/[0.09] max-w-full">
@@ -1040,22 +1211,27 @@ export function PlayerChatPanel({
                 </div>
               )}
 
-              {stagedImageData && (
-                <div className="relative w-14 h-12 rounded-xl overflow-hidden border border-white/[0.12]">
+              {stagedImages.map((img, idx) => (
+                <div
+                  key={`${img.slice(0, 24)}-${idx}`}
+                  className="relative w-14 h-12 rounded-xl overflow-hidden border border-white/[0.12]"
+                >
                   <img
-                    src={stagedImageData}
+                    src={img}
                     alt=""
                     className="w-full h-full object-cover"
                   />
                   <button
                     type="button"
-                    onClick={() => setStagedImageData(null)}
+                    onClick={() =>
+                      setStagedImages((prev) => prev.filter((_, i) => i !== idx))
+                    }
                     className="absolute top-0.5 right-0.5 w-4.5 h-4.5 rounded-md bg-black/70 text-white flex items-center justify-center cursor-pointer"
                   >
                     <X className="w-3 h-3" />
                   </button>
                 </div>
-              )}
+              ))}
             </div>
           )}
 
@@ -1066,6 +1242,7 @@ export function PlayerChatPanel({
                 ref={imageInputRef}
                 type="file"
                 accept="image/*"
+                multiple
                 onChange={(e) => void handleAttachImage(e)}
                 className="hidden"
               />
@@ -1128,7 +1305,7 @@ export function PlayerChatPanel({
               )}
 
               {packPickerOpen && (
-                <div className={`absolute bottom-11 left-0 z-40 w-[min(270px,calc(100vw-40px))] p-2 space-y-1.5 ${POPOVER_SURFACE}`}>
+                <div className={`absolute bottom-11 left-0 z-40 w-[min(270px,calc(100cqw-8px))] p-2 space-y-1.5 ${POPOVER_SURFACE}`}>
                   <div className="px-1 flex items-center justify-between">
                     <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-white/45">
                       {t("playersChatAttachPack")}
@@ -1202,7 +1379,7 @@ export function PlayerChatPanel({
               )}
             </div>
 
-            {/* Message textarea (supports Ctrl+V / Cmd+V screenshot & video paste) */}
+            {/* Message textarea (auto-grow, Ctrl+V media, Up-arrow to edit last, Esc to cancel) */}
             <textarea
               ref={inputRef}
               rows={1}
@@ -1213,11 +1390,80 @@ export function PlayerChatPanel({
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   handleSubmit();
+                } else if (e.key === "Escape" && (editingId || replyToId)) {
+                  e.preventDefault();
+                  setEditingId(null);
+                  setEditDraft("");
+                  setReplyToId(null);
+                } else if (
+                  e.key === "ArrowUp" &&
+                  !draft &&
+                  !editingId
+                ) {
+                  const lastMine = [...thread]
+                    .reverse()
+                    .find((m) => m.senderId === "me" && m.text && m.id !== m.clientKey);
+                  if (lastMine) {
+                    e.preventDefault();
+                    setEditingId(lastMine.id);
+                    setReplyToId(null);
+                    setEditDraft(lastMine.text);
+                  }
                 }
               }}
               placeholder={t("playersChatPlaceholder")}
-              className="flex-1 min-h-[36px] max-h-[112px] rounded-xl bg-(--bg-recessed) border border-white/[0.08] focus:border-white/22 px-3 py-2 text-[12.5px] text-(color:--text-primary) placeholder:text-white/32 focus:outline-none resize-none leading-snug"
+              className="flex-1 min-w-0 min-h-[36px] max-h-[120px] rounded-xl bg-(--bg-recessed) border border-white/[0.08] focus:border-white/22 px-3 py-2 text-[12.5px] text-(color:--text-primary) placeholder:text-white/32 focus:outline-none resize-none leading-snug overflow-y-auto rift-scroll-viewport"
             />
+
+            {/* Emoji picker button */}
+            <div ref={emojiRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setEmojiPickerOpen((v) => !v)}
+                title={lang === "ru" ? "Эмодзи" : "Emoji"}
+                className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                  emojiPickerOpen
+                    ? "bg-(--bg-selected) border-white/[0.16] text-(color:--text-primary)"
+                    : "bg-(--bg-recessed) border-white/[0.08] text-(color:--text-secondary) hover:text-(color:--text-primary) hover:border-white/[0.14]"
+                }`}
+              >
+                <Smile className="w-4 h-4" />
+              </button>
+
+              {emojiPickerOpen && (
+                <div
+                  className={`absolute bottom-11 right-0 z-40 w-[272px] max-w-[calc(100cqw-8px)] p-2 grid grid-cols-8 gap-1 ${POPOVER_SURFACE}`}
+                >
+                  {EMOJI_PICKER_LIST.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      data-emoji-btn
+                      onClick={() => {
+                        const el = inputRef.current;
+                        if (el) {
+                          const start = el.selectionStart ?? draft.length;
+                          const end = el.selectionEnd ?? draft.length;
+                          const next =
+                            draft.slice(0, start) + em + draft.slice(end);
+                          handleDraftChange(next);
+                          window.requestAnimationFrame(() => {
+                            el.focus();
+                            const pos = start + em.length;
+                            el.setSelectionRange(pos, pos);
+                          });
+                        } else {
+                          handleDraftChange(draft + em);
+                        }
+                      }}
+                      className="w-7 h-7 rounded-lg hover:bg-white/[0.1] flex items-center justify-center text-[15px] transition-transform hover:scale-110 cursor-pointer"
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
             {/* Send button */}
             <button
@@ -1240,8 +1486,31 @@ export function PlayerChatPanel({
             ref={menuRef}
             role="menu"
             style={{ top: contextMenu.y, left: contextMenu.x }}
-            className={`fixed z-50 w-[172px] ${POPOVER_SURFACE}`}
+            className={`fixed z-50 w-[196px] ${POPOVER_SURFACE}`}
           >
+            {/* Quick emoji reaction row */}
+            {!menuPending && (
+              <>
+                <div className="px-1.5 py-1 flex items-center justify-between gap-0.5">
+                  {QUICK_REACTIONS.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      data-emoji-btn
+                      onClick={() => {
+                        toggleMessageReaction(contextMenu.msg.id, em);
+                        setContextMenu(null);
+                      }}
+                      className="w-7 h-7 rounded-lg hover:bg-white/[0.1] flex items-center justify-center text-[14px] transition-transform hover:scale-115 cursor-pointer"
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+                <div className={MENU_DIVIDER} />
+              </>
+            )}
+
             <button
               type="button"
               disabled={Boolean(menuPending)}
@@ -1277,6 +1546,18 @@ export function PlayerChatPanel({
               <Reply className="w-3.5 h-3.5 text-(color:--text-muted)" />
               <span>{t("playersChatReply")}</span>
             </button>
+            <button
+              type="button"
+              disabled={Boolean(menuPending)}
+              onClick={() => {
+                setForwardMsg(contextMenu.msg);
+                setContextMenu(null);
+              }}
+              className={MENU_ITEM}
+            >
+              <Share2 className="w-3.5 h-3.5 text-(color:--text-muted)" />
+              <span>{lang === "ru" ? "Переслать" : "Forward"}</span>
+            </button>
             {contextMenu.msg.text && (
               <button
                 type="button"
@@ -1298,7 +1579,7 @@ export function PlayerChatPanel({
                 onClick={() => {
                   setEditingId(contextMenu.msg.id);
                   setReplyToId(null);
-                  setDraft(contextMenu.msg.text);
+                  setEditDraft(contextMenu.msg.text);
                   setContextMenu(null);
                   inputRef.current?.focus();
                 }}
@@ -1311,23 +1592,48 @@ export function PlayerChatPanel({
             {contextMenu.msg.senderId === "me" && (
               <>
                 <div className={MENU_DIVIDER} />
-                <button
-                  type="button"
+                <ConfirmMorphMenuItem
                   disabled={Boolean(menuPending)}
-                  onClick={() => {
+                  onConfirm={() => {
                     deleteMessage(contextMenu.msg.id);
                     setContextMenu(null);
                   }}
+                  label={t("playersChatDelete")}
+                  confirmLabel={lang === "ru" ? "Точно удалить?" : "Confirm delete?"}
+                  icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
                   className={MENU_ITEM_DANGER}
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>{t("playersChatDelete")}</span>
-                </button>
+                />
               </>
             )}
           </div>,
           document.body
         )}
+
+      {/* Forward message modal */}
+      {forwardMsg && (
+        <ShareToFriendModal
+          forwardMessage={{
+            text: forwardMsg.text,
+            fromUsername:
+              forwardMsg.forwardedFromUsername ??
+              (forwardMsg.senderId === "me"
+                ? activeAccount?.username ?? "player"
+                : peer.username),
+            sharedPackId: forwardMsg.sharedPackId,
+            sharedPostId: forwardMsg.sharedPostId,
+            imageData: forwardMsg.imageData,
+            videoUrl: forwardMsg.videoUrl,
+            videoMeta: forwardMsg.videoMeta,
+          }}
+          title={
+            forwardMsg.text.slice(0, 64) ||
+            (forwardMsg.sharedPackId
+              ? t("playersPacksSection")
+              : t("playersWallAttachImage"))
+          }
+          onClose={() => setForwardMsg(null)}
+        />
+      )}
 
       {lightbox && (
         <ImageLightbox

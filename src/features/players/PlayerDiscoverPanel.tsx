@@ -95,10 +95,10 @@ export function PlayerDiscoverPanel({ activeAccount }: PlayerDiscoverPanelProps)
             }}
             className={BTN_SECONDARY_SM}
           >
-            <span className="text-(color:--text-muted)">
+            <span className="hidden @[460px]:inline text-(color:--text-muted)">
               {t("playersDiscoverMyTag")}:
             </span>
-            <span className="font-mono text-(color:--text-primary)">
+            <span className="font-mono text-(color:--text-primary) max-w-[140px] truncate">
               {myUsername}
             </span>
             <Copy className="w-3.5 h-3.5 text-(color:--text-muted)" />
@@ -226,7 +226,7 @@ export function PlayerDiscoverPanel({ activeAccount }: PlayerDiscoverPanelProps)
               {t("playersNoMatches")}
             </div>
           ) : (
-            <div className="grid grid-cols-1 @[520px]:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 @[540px]:grid-cols-2 @[920px]:grid-cols-3 @[1300px]:grid-cols-4 gap-3">
               {searchResults.map((player) => {
                 const count = packCountFor(player);
                 const bannerColor = resolveBannerColor(player.bannerPreset);

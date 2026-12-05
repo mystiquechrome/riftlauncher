@@ -7,13 +7,16 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import net.minecraft.SharedConstants;
 
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executors;
@@ -83,6 +86,10 @@ public final class RiftIpcClient {
         return port > 0 && !token.isEmpty();
     }
 
+    public boolean isConnected() {
+        return socket != null && state.getConnectionStatus() == CompanionState.ConnectionStatus.CONNECTED;
+    }
+
     public void start() {
         if (!isConfigured()) {
             RiftCompanionClient.LOGGER.info(
@@ -142,12 +149,17 @@ public final class RiftIpcClient {
     }
 
     private void sendHandshake() {
+        String mcVer = "26.3";
+        try {
+            mcVer = SharedConstants.getCurrentVersion().name();
+        } catch (Throwable ignored) {
+        }
         JsonObject msg = new JsonObject();
         msg.addProperty("type", "handshake");
         msg.addProperty("token", token);
         msg.addProperty("instance_id", instanceId);
         msg.addProperty("mod_version", RiftCompanionClient.MOD_VERSION);
-        msg.addProperty("mc_version", "26.3");
+        msg.addProperty("mc_version", mcVer);
         sendJson(msg);
     }
 
@@ -173,41 +185,176 @@ public final class RiftIpcClient {
     }
 
     public void sendMessage(String peerId, String text) {
-        sendRichMessage(peerId, text, null, null, null);
+        sendRichMessage(peerId, text, null, null, null, null);
     }
 
-    public void sendRichMessage(String peerId, String text, String sharedPackId, String sharedPackName, String imageDataUrl) {
+    public void sendRichMessage(
+            String peerId,
+            String text,
+            String replyToId,
+            String sharedPackId,
+            String sharedPackName,
+            String imageDataUrl
+    ) {
+        sendRichMessage(peerId, text, replyToId, null, sharedPackId, sharedPackName, null, imageDataUrl);
+    }
+
+    public void sendRichMessage(
+            String peerId,
+            String text,
+            String replyToId,
+            String forwardedFromUsername,
+            String sharedPackId,
+            String sharedPackName,
+            String sharedPostId,
+            String imageDataUrl
+    ) {
         if (peerId == null || peerId.isBlank()) return;
         String trimmed = text != null ? text.trim() : "";
+        boolean hasReply = replyToId != null && !replyToId.isBlank();
+        boolean hasFwd = forwardedFromUsername != null && !forwardedFromUsername.isBlank();
         boolean hasPack = sharedPackId != null && !sharedPackId.isBlank();
+        boolean hasPost = sharedPostId != null && !sharedPostId.isBlank();
         boolean hasImg = imageDataUrl != null && !imageDataUrl.isBlank();
-        if (trimmed.isEmpty() && !hasPack && !hasImg) return;
+        if (trimmed.isEmpty() && !hasPack && !hasPost && !hasImg) return;
 
-        state.appendOptimisticMessage(peerId, trimmed, sharedPackId, sharedPackName, hasImg);
+        if (!hasFwd && !hasPost) {
+            state.appendOptimisticMessage(peerId, trimmed, replyToId, sharedPackId, sharedPackName, hasImg, imageDataUrl);
+        }
 
         JsonObject msg = new JsonObject();
         msg.addProperty("type", "send_message");
         msg.addProperty("peer_id", peerId);
         msg.addProperty("text", trimmed);
-        if (hasPack) {
-            msg.addProperty("shared_pack_id", sharedPackId);
-        }
-        if (hasImg) {
-            msg.addProperty("image_data", imageDataUrl);
-        }
+        if (hasReply) msg.addProperty("reply_to_id", replyToId);
+        if (hasFwd) msg.addProperty("forwarded_from_username", forwardedFromUsername);
+        if (hasPack) msg.addProperty("shared_pack_id", sharedPackId);
+        if (hasPost) msg.addProperty("shared_post_id", sharedPostId);
+        if (hasImg) msg.addProperty("image_data", imageDataUrl);
+        sendJson(msg);
+    }
+
+    public void editMessage(String messageId, String text) {
+        if (messageId == null || messageId.isBlank() || text == null || text.isBlank()) return;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "edit_message");
+        msg.addProperty("message_id", messageId);
+        msg.addProperty("text", text.trim());
+        sendJson(msg);
+    }
+
+    public void deleteMessage(String messageId) {
+        if (messageId == null || messageId.isBlank()) return;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "delete_message");
+        msg.addProperty("message_id", messageId);
+        sendJson(msg);
+    }
+
+    public void togglePinMessage(String peerId, String messageId) {
+        if (peerId == null || peerId.isBlank() || messageId == null || messageId.isBlank()) return;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "toggle_pin_message");
+        msg.addProperty("peer_id", peerId);
+        msg.addProperty("message_id", messageId);
+        sendJson(msg);
+    }
+
+    public void toggleMessageReaction(String messageId, String emoji) {
+        if (messageId == null || messageId.isBlank() || emoji == null || emoji.isBlank()) return;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "toggle_message_reaction");
+        msg.addProperty("message_id", messageId);
+        msg.addProperty("emoji", emoji);
+        sendJson(msg);
+    }
+
+    public void updateMyProfile(String bio, String bannerPreset, String presence) {
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "update_my_profile");
+        if (bio != null) msg.addProperty("bio", bio);
+        if (bannerPreset != null && !bannerPreset.isBlank()) msg.addProperty("banner_preset", bannerPreset);
+        if (presence != null && !presence.isBlank()) msg.addProperty("presence", presence);
         sendJson(msg);
     }
 
     public void createWallPost(String text, String imageDataUrl) {
+        createWallPost(text, imageDataUrl, null, "me");
+    }
+
+    public void createWallPost(String text, String imageDataUrl, String attachedPackId, String wallOwnerId) {
         String trimmed = text != null ? text.trim() : "";
         boolean hasImg = imageDataUrl != null && !imageDataUrl.isBlank();
-        if (trimmed.isEmpty() && !hasImg) return;
+        boolean hasPack = attachedPackId != null && !attachedPackId.isBlank();
+        if (trimmed.isEmpty() && !hasImg && !hasPack) return;
         JsonObject msg = new JsonObject();
         msg.addProperty("type", "create_wall_post");
         msg.addProperty("text", trimmed);
-        if (hasImg) {
-            msg.addProperty("image_data", imageDataUrl);
-        }
+        if (hasImg) msg.addProperty("image_data", imageDataUrl);
+        if (hasPack) msg.addProperty("attached_pack_id", attachedPackId);
+        if (wallOwnerId != null && !wallOwnerId.isBlank()) msg.addProperty("wall_owner_id", wallOwnerId);
+        sendJson(msg);
+    }
+
+    public void editWallPost(String postId, String text) {
+        if (postId == null || postId.isBlank() || text == null || text.isBlank()) return;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "edit_wall_post");
+        msg.addProperty("post_id", postId);
+        msg.addProperty("text", text.trim());
+        sendJson(msg);
+    }
+
+    public void deleteWallPost(String postId) {
+        if (postId == null || postId.isBlank()) return;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "delete_wall_post");
+        msg.addProperty("post_id", postId);
+        sendJson(msg);
+    }
+
+    public void togglePostLike(String postId) {
+        if (postId == null || postId.isBlank()) return;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "toggle_post_like");
+        msg.addProperty("post_id", postId);
+        sendJson(msg);
+    }
+
+    public void addPostComment(String postId, String text, String parentId, String replyToId) {
+        if (postId == null || postId.isBlank() || text == null || text.isBlank()) return;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "add_post_comment");
+        msg.addProperty("post_id", postId);
+        msg.addProperty("text", text.trim());
+        if (parentId != null && !parentId.isBlank()) msg.addProperty("parent_id", parentId);
+        if (replyToId != null && !replyToId.isBlank()) msg.addProperty("reply_to_id", replyToId);
+        sendJson(msg);
+    }
+
+    public void deletePostComment(String postId, String commentId) {
+        if (postId == null || postId.isBlank() || commentId == null || commentId.isBlank()) return;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "delete_post_comment");
+        msg.addProperty("post_id", postId);
+        msg.addProperty("comment_id", commentId);
+        sendJson(msg);
+    }
+
+    public void toggleCommentLike(String postId, String commentId) {
+        if (postId == null || postId.isBlank() || commentId == null || commentId.isBlank()) return;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "toggle_comment_like");
+        msg.addProperty("post_id", postId);
+        msg.addProperty("comment_id", commentId);
+        sendJson(msg);
+    }
+
+    public void togglePackLike(String packId) {
+        if (packId == null || packId.isBlank()) return;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "toggle_pack_like");
+        msg.addProperty("pack_id", packId);
         sendJson(msg);
     }
 
@@ -321,24 +468,36 @@ public final class RiftIpcClient {
     }
 
     private static CompanionState.FriendInfo parsePlayer(JsonObject f) {
+        List<String> mutuals = new ArrayList<>();
+        if (f.has("mutual_friend_ids") && f.get("mutual_friend_ids").isJsonArray()) {
+            for (JsonElement el : f.getAsJsonArray("mutual_friend_ids")) {
+                if (el.isJsonPrimitive()) mutuals.add(el.getAsString());
+            }
+        }
         return new CompanionState.FriendInfo(
                 str(f, "id", ""),
                 str(f, "username", "Player"),
                 str(f, "uuid", ""),
                 str(f, "bio", ""),
                 CompanionState.parseHexColor(str(f, "banner_color", "#3A4733"), 0x3A4733),
+                str(f, "banner_url", ""),
+                str(f, "custom_avatar_url", ""),
                 str(f, "presence", "offline"),
                 str(f, "playing_label", ""),
                 str(f, "server_address", ""),
                 str(f, "last_seen_at", ""),
                 dbl(f, "playtime_hours", 0.0),
+                integer(f, "friends_count", 0),
+                List.copyOf(mutuals),
                 str(f, "relation", "friend"),
                 bool(f, "is_favorite", false),
                 bool(f, "is_muted", false),
                 integer(f, "unread_count", 0),
                 bool(f, "typing", false),
                 str(f, "last_message_preview", ""),
-                str(f, "last_message_at", "")
+                str(f, "last_message_at", ""),
+                bool(f, "last_message_mine", false),
+                bool(f, "last_message_read", true)
         );
     }
 
@@ -355,7 +514,10 @@ public final class RiftIpcClient {
                     str(m, "username", "Player"),
                     str(m, "uuid", ""),
                     str(m, "bio", ""),
+                    str(m, "banner_preset", "pine"),
                     CompanionState.parseHexColor(str(m, "banner_color", "#3A4733"), 0x3A4733),
+                    str(m, "banner_url", ""),
+                    str(m, "custom_avatar_url", ""),
                     str(m, "presence", "in_game"),
                     dbl(m, "playtime_hours", 0.0),
                     integer(m, "friends_count", 0),
@@ -388,6 +550,8 @@ public final class RiftIpcClient {
                     str(inst, "loader_version", ""),
                     integer(inst, "mod_count", mods.size()),
                     lng(inst, "playtime_seconds", 0L),
+                    str(inst, "published_pack_id", ""),
+                    str(inst, "published_pack_name", ""),
                     List.copyOf(mods)
             );
         }
@@ -414,6 +578,18 @@ public final class RiftIpcClient {
             for (JsonElement el : root.getAsJsonArray("messages")) {
                 if (!el.isJsonObject()) continue;
                 JsonObject msg = el.getAsJsonObject();
+                List<CompanionState.ReactionInfo> reactions = new ArrayList<>();
+                if (msg.has("reactions") && msg.get("reactions").isJsonArray()) {
+                    for (JsonElement rel : msg.getAsJsonArray("reactions")) {
+                        if (!rel.isJsonObject()) continue;
+                        JsonObject ro = rel.getAsJsonObject();
+                        String em = str(ro, "emoji", "");
+                        int cnt = integer(ro, "count", 0);
+                        if (!em.isEmpty() && cnt > 0) {
+                            reactions.add(new CompanionState.ReactionInfo(em, cnt, bool(ro, "reacted_by_me", false)));
+                        }
+                    }
+                }
                 messages.add(new CompanionState.ChatMessage(
                         str(msg, "id", ""),
                         str(msg, "peer_id", ""),
@@ -421,11 +597,26 @@ public final class RiftIpcClient {
                         str(msg, "text", ""),
                         str(msg, "created_at", ""),
                         bool(msg, "read", true),
+                        bool(msg, "edited", false),
+                        str(msg, "reply_to_id", ""),
+                        str(msg, "forwarded_from_username", ""),
                         str(msg, "shared_pack_id", ""),
                         str(msg, "shared_pack_name", ""),
+                        str(msg, "shared_post_id", ""),
                         bool(msg, "has_image", false),
-                        bool(msg, "has_video", false)
+                        str(msg, "image_url", ""),
+                        bool(msg, "has_video", false),
+                        List.copyOf(reactions)
                 ));
+            }
+        }
+
+        Map<String, String> pinnedMessages = new HashMap<>();
+        if (root.has("pinned_messages") && root.get("pinned_messages").isJsonObject()) {
+            JsonObject pm = root.getAsJsonObject("pinned_messages");
+            for (String k : pm.keySet()) {
+                String v = str(pm, k, "");
+                if (!v.isBlank()) pinnedMessages.put(k, v);
             }
         }
 
@@ -439,12 +630,67 @@ public final class RiftIpcClient {
                         str(p, "owner_id", ""),
                         str(p, "owner_name", ""),
                         str(p, "name", ""),
+                        str(p, "description", ""),
                         str(p, "mc_version", ""),
                         str(p, "loader", ""),
                         integer(p, "mod_count", 0),
                         str(p, "revision", ""),
+                        str(p, "visibility", "friends"),
+                        integer(p, "likes", 0),
+                        bool(p, "liked_by_me", false),
                         bool(p, "installed", false),
                         bool(p, "update_available", false)
+                ));
+            }
+        }
+
+        List<CompanionState.WallPostInfo> posts = new ArrayList<>();
+        if (root.has("posts") && root.get("posts").isJsonArray()) {
+            for (JsonElement el : root.getAsJsonArray("posts")) {
+                if (!el.isJsonObject()) continue;
+                JsonObject po = el.getAsJsonObject();
+                List<String> imgs = new ArrayList<>();
+                if (po.has("images") && po.get("images").isJsonArray()) {
+                    for (JsonElement ie : po.getAsJsonArray("images")) {
+                        if (ie.isJsonPrimitive()) imgs.add(ie.getAsString());
+                    }
+                }
+                List<CompanionState.WallCommentInfo> cmts = new ArrayList<>();
+                if (po.has("comments") && po.get("comments").isJsonArray()) {
+                    for (JsonElement ce : po.getAsJsonArray("comments")) {
+                        if (!ce.isJsonObject()) continue;
+                        JsonObject co = ce.getAsJsonObject();
+                        cmts.add(new CompanionState.WallCommentInfo(
+                                str(co, "id", ""),
+                                str(co, "author_id", ""),
+                                str(co, "author_name", "Player"),
+                                str(co, "author_uuid", ""),
+                                str(co, "author_avatar_url", ""),
+                                str(co, "text", ""),
+                                str(co, "created_at", ""),
+                                integer(co, "likes", 0),
+                                bool(co, "liked_by_me", false),
+                                str(co, "parent_id", ""),
+                                str(co, "reply_to_id", "")
+                        ));
+                    }
+                }
+                posts.add(new CompanionState.WallPostInfo(
+                        str(po, "id", ""),
+                        str(po, "author_id", ""),
+                        str(po, "author_name", "Player"),
+                        str(po, "author_uuid", ""),
+                        str(po, "author_avatar_url", ""),
+                        str(po, "wall_owner_id", ""),
+                        str(po, "created_at", ""),
+                        str(po, "text", ""),
+                        bool(po, "edited", false),
+                        List.copyOf(imgs),
+                        integer(po, "video_count", 0),
+                        str(po, "attached_pack_id", ""),
+                        integer(po, "likes", 0),
+                        bool(po, "liked_by_me", false),
+                        List.copyOf(cmts)
                 ));
             }
         }
@@ -458,7 +704,9 @@ public final class RiftIpcClient {
                 List.copyOf(friends),
                 List.copyOf(discoverPlayers),
                 List.copyOf(messages),
-                List.copyOf(packs)
+                Map.copyOf(pinnedMessages),
+                List.copyOf(packs),
+                List.copyOf(posts)
         );
     }
 

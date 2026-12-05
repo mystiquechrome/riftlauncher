@@ -16,8 +16,10 @@ import {
   ImagePlus,
   Layers,
   Loader2,
+  Maximize2,
   MessageCircle,
   Package,
+  Paperclip,
   Pencil,
   Pipette,
   Plus,
@@ -37,6 +39,7 @@ import type { Account, Instance } from "@/shared/types";
 import { getFixedAnchorRect, getFixedViewportSize } from "@/shared/zoom";
 import { useLauncherStore, useT } from "@/app/store";
 import { AccentColorPicker } from "@/shared/ui/AccentColorPicker";
+import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
 import { ImageLightbox, type LightboxImageItem } from "@/shared/ui/ImageLightbox";
 import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
@@ -70,6 +73,8 @@ import {
 } from "@/features/players/demoArt";
 import { PlayerAvatar } from "@/features/players/PlayerAvatar";
 import { ProfileWallPostCard } from "@/features/players/ProfileWallPostCard";
+import { WallPostEditor } from "@/features/players/WallPostEditor";
+import type { WallPostText } from "@/features/players/wallPostText";
 import { ShareToFriendModal } from "@/features/players/ShareToFriendPopover";
 import { useSocialStore } from "@/features/players/socialStore";
 import { formatShortRelativeTime } from "@/features/players/time";
@@ -90,6 +95,21 @@ interface PlayerProfilePanelProps {
 }
 
 type ProfileTab = "wall" | "media" | "packs" | "friends_posts";
+
+function extractServerFromPlayingLabel(label?: string | null): string | null {
+  if (!label) return null;
+  const parts = label.split("·").map((s) => s.trim());
+  if (parts.length < 2) return null;
+  const candidate = parts[parts.length - 1];
+  if (
+    /^(localhost|(?:\d{1,3}\.){3}\d{1,3}|[a-z0-9-]+(?:\.[a-z0-9-]+)+)(:\d{1,5})?$/i.test(
+      candidate
+    )
+  ) {
+    return candidate;
+  }
+  return null;
+}
 
 function formatFileSizeMb(bytes: number): string {
   if (!bytes || bytes <= 0) return "";
@@ -127,9 +147,11 @@ export function PlayerProfilePanel({
   const publishLocalInstance = useSocialStore((s) => s.publishLocalInstance);
   const togglePackLike = useSocialStore((s) => s.togglePackLike);
   const createWallPost = useSocialStore((s) => s.createWallPost);
+  const editWallPost = useSocialStore((s) => s.editWallPost);
   const deleteWallPost = useSocialStore((s) => s.deleteWallPost);
   const togglePostLike = useSocialStore((s) => s.togglePostLike);
   const addPostComment = useSocialStore((s) => s.addPostComment);
+  const deletePostComment = useSocialStore((s) => s.deletePostComment);
   const toggleCommentLike = useSocialStore((s) => s.toggleCommentLike);
 
   const isMe = playerId === "me";
@@ -242,14 +264,19 @@ export function PlayerProfilePanel({
     images: LightboxImageItem[];
     index: number;
   } | null>(null);
+  const [videoModal, setVideoModal] = useState<MediaVideo | null>(null);
+  const [friendsExpanded, setFriendsExpanded] = useState(false);
+  const [composerDragOver, setComposerDragOver] = useState(false);
 
   // Wall composer state (own profile OR friend's wall)
-  const [postText, setPostText] = useState("");
+  const [postDraft, setPostDraft] = useState<WallPostText>({ text: "" });
   const [postImages, setPostImages] = useState<WallPostImage[]>([]);
   const [postVideos, setPostVideos] = useState<MediaVideo[]>([]);
   const [videoUploadProgress, setVideoUploadProgress] = useState<number | null>(null);
   const [postPackId, setPostPackId] = useState<string | null>(null);
-  const [packPickerOpen, setPackPickerOpen] = useState(false);
+  const [postAttachmentPicker, setPostAttachmentPicker] = useState<"types" | "packs" | null>(null);
+  const postAttachmentRef = useRef<HTMLDivElement>(null);
+  const postAttachmentButtonRef = useRef<HTMLButtonElement>(null);
   const postImageInputRef = useRef<HTMLInputElement>(null);
   const postVideoInputRef = useRef<HTMLInputElement>(null);
 
@@ -285,12 +312,36 @@ export function PlayerProfilePanel({
   useEffect(() => {
     setActiveTab("wall");
     setFriendMenuOpen(false);
-    setPackPickerOpen(false);
-    setPostText("");
+    setPostAttachmentPicker(null);
+    setFriendsExpanded(false);
+    setPostDraft({ text: "" });
     setPostImages([]);
     setPostVideos([]);
     setPostPackId(null);
   }, [playerId]);
+
+  useEffect(() => {
+    if (!postAttachmentPicker) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!postAttachmentRef.current?.contains(event.target as Node)) {
+        setPostAttachmentPicker(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setPostAttachmentPicker(null);
+      postAttachmentButtonRef.current?.focus();
+    };
+
+    window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [postAttachmentPicker]);
 
   useLayoutEffect(() => {
     if (!friendMenuOpen || !friendBtnRef.current) return;
@@ -469,10 +520,7 @@ export function PlayerProfilePanel({
     await attachImageBlob(file);
   };
 
-  const handlePostVideoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
+  const uploadVideoBlob = async (file: File) => {
     if (file.size > MAX_MEDIA_UPLOAD_BYTES) {
       pushToast(
         lang === "ru"
@@ -514,7 +562,14 @@ export function PlayerProfilePanel({
     }
   };
 
-  const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+  const handlePostVideoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    await uploadVideoBlob(file);
+  };
+
+  const handleComposerPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     const items = e.clipboardData?.items;
     if (!items) return;
     for (const item of Array.from(items)) {
@@ -531,25 +586,26 @@ export function PlayerProfilePanel({
 
   const handlePublishPost = () => {
     if (
-      !postText.trim() &&
-      postImages.length === 0 &&
-      postVideos.length === 0 &&
-      !postPackId
+      videoUploadProgress !== null ||
+      (!postDraft.text.trim() &&
+        postImages.length === 0 &&
+        postVideos.length === 0 &&
+        !postPackId)
     ) {
       return;
     }
     createWallPost({
-      text: postText,
+      ...postDraft,
       images: postImages,
       videos: postVideos,
       attachedPackId: postPackId,
       wallOwnerId: isMe ? "me" : playerId,
     });
-    setPostText("");
+    setPostDraft({ text: "" });
     setPostImages([]);
     setPostVideos([]);
     setPostPackId(null);
-    setPackPickerOpen(false);
+    setPostAttachmentPicker(null);
   };
 
   const handlePublishLocalInstance = async (inst: Instance) => {
@@ -604,8 +660,8 @@ export function PlayerProfilePanel({
               ? Users
               : EyeOff;
       return (
-        <span className="px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.07] text-[10.5px] text-white/65 inline-flex items-center gap-1">
-          <VisIcon className="w-2.5 h-2.5" />
+        <span className="px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.07] text-[10.5px] text-white/65 inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
+          <VisIcon className="w-2.5 h-2.5 shrink-0" />
           <span>
             {pack.visibility === "public"
               ? t("playersPackVisibilityPublic")
@@ -625,29 +681,29 @@ export function PlayerProfilePanel({
 
     if (hasUpdate) {
       return (
-        <span className="px-1.5 py-0.5 rounded-md bg-accent/18 border border-accent/35 text-[10.5px] font-medium text-accent-text inline-flex items-center gap-1">
-          <RefreshCw className="w-2.5 h-2.5" />
+        <span className="px-1.5 py-0.5 rounded-md bg-accent/18 border border-accent/35 text-[10.5px] font-medium text-accent-text inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
+          <RefreshCw className="w-2.5 h-2.5 shrink-0" />
           <span>v{pack.revision}</span>
         </span>
       );
     }
     if (isSynced) {
       return (
-        <span className="px-1.5 py-0.5 rounded-md bg-emerald-400/12 border border-emerald-400/25 text-[10.5px] text-emerald-300 inline-flex items-center gap-1">
-          <Check className="w-2.5 h-2.5" />
+        <span className="px-1.5 py-0.5 rounded-md bg-emerald-400/12 border border-emerald-400/25 text-[10.5px] text-emerald-300 inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
+          <Check className="w-2.5 h-2.5 shrink-0" />
           <span>{t("playersPackSynced")}</span>
         </span>
       );
     }
     if (pack.syncedLocalInstanceId) {
       return (
-        <span className="px-1.5 py-0.5 rounded-md bg-white/[0.06] text-[10.5px] text-white/65">
+        <span className="px-1.5 py-0.5 rounded-md bg-white/[0.06] text-[10.5px] text-white/65 shrink-0 whitespace-nowrap">
           {t("playersPackCopyInstalled")}
         </span>
       );
     }
     return (
-      <span className="px-1.5 py-0.5 rounded-md bg-white/[0.05] text-[10.5px] font-mono text-white/50">
+      <span className="px-1.5 py-0.5 rounded-md bg-white/[0.05] text-[10.5px] font-mono text-white/50 shrink-0 whitespace-nowrap">
         v{pack.revision}
       </span>
     );
@@ -663,15 +719,39 @@ export function PlayerProfilePanel({
 
   const renderComposer = () => {
     if (!canPostOnWall) return null;
+    const attachablePacks = postAttachmentPicker === "packs"
+      ? packs.filter((pack) => pack.ownerId === "me" || pack.visibility !== "private")
+      : [];
     const isDisabled =
-      (!postText.trim() &&
+      (!postDraft.text.trim() &&
         postImages.length === 0 &&
         postVideos.length === 0 &&
         !postPackId) ||
       videoUploadProgress !== null;
 
     return (
-      <div className="rounded-2xl bg-(--bg-recessed) border border-white/[0.08] p-3 space-y-2.5">
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!composerDragOver) setComposerDragOver(true);
+        }}
+        onDragLeave={() => setComposerDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setComposerDragOver(false);
+          const files = Array.from(e.dataTransfer?.files ?? []);
+          for (const f of files) {
+            if (f.type.startsWith("image/")) {
+              void attachImageBlob(f);
+            } else if (f.type.startsWith("video/")) {
+              void uploadVideoBlob(f);
+            }
+          }
+        }}
+        className={`rounded-2xl bg-(--bg-recessed) border p-3 space-y-2.5 transition-colors ${
+          composerDragOver ? "border-accent/60 bg-accent/[0.04]" : "border-white/[0.08]"
+        }`}
+      >
         <div className="flex items-start gap-2.5">
           <PlayerAvatar
             username={myUsername}
@@ -680,23 +760,17 @@ export function PlayerProfilePanel({
             customAvatarData={myProfile.customAvatarData}
             size="sm"
           />
-          <textarea
-            rows={2}
-            value={postText}
-            onChange={(e) => setPostText(e.target.value)}
+          <WallPostEditor
+            value={postDraft}
+            onChange={setPostDraft}
             onPaste={handleComposerPaste}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                e.preventDefault();
-                handlePublishPost();
-              }
-            }}
+            onSubmit={handlePublishPost}
             placeholder={
               isMe
                 ? t("playersWallPlaceholder")
                 : `${t("playersWallGuestPlaceholder")} (${displayName})`
             }
-            className="flex-1 resize-none bg-transparent text-[12.5px] text-(color:--text-primary) placeholder:text-white/30 focus:outline-none leading-relaxed pt-1"
+            className="min-w-0 flex-1 min-h-11 bg-transparent text-[12.5px] text-(color:--text-primary) leading-relaxed pt-1"
           />
         </div>
 
@@ -814,35 +888,8 @@ export function PlayerProfilePanel({
             );
           })()}
 
-        {/* Pack attachment selector dropdown */}
-        {packPickerOpen && (
-          <div className="rounded-xl bg-(--bg-panel) border border-white/[0.08] p-1.5 space-y-1">
-            {packs
-              .filter((p) => p.ownerId === "me" || p.visibility !== "private")
-              .slice(0, 6)
-              .map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => {
-                    setPostPackId(p.id);
-                    setPackPickerOpen(false);
-                  }}
-                  className="w-full px-2 py-1.5 rounded-lg hover:bg-white/[0.06] flex items-center justify-between text-left text-[12px] cursor-pointer"
-                >
-                  <span className="text-(color:--text-primary) truncate">
-                    {p.name}
-                  </span>
-                  <span className="text-[11px] font-mono text-(color:--text-muted)">
-                    {p.mcVersion} · {p.loader}
-                  </span>
-                </button>
-              ))}
-          </div>
-        )}
-
-        <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1 flex-wrap">
+        <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
+          <div ref={postAttachmentRef} className="relative shrink-0">
             <input
               ref={postImageInputRef}
               type="file"
@@ -858,47 +905,95 @@ export function PlayerProfilePanel({
               className="hidden"
             />
             <button
+              ref={postAttachmentButtonRef}
               type="button"
-              onClick={() => postImageInputRef.current?.click()}
-              className="h-7 px-2.5 rounded-lg bg-white/[0.045] hover:bg-white/[0.09] text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <ImagePlus className="w-3.5 h-3.5" />
-              <span>{t("playersWallAttachImage")}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={videoUploadProgress !== null}
-              onClick={() => postVideoInputRef.current?.click()}
-              title={t("playersWallVideoLimit")}
-              className="h-7 px-2.5 rounded-lg bg-white/[0.045] hover:bg-white/[0.09] disabled:opacity-45 text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Video className="w-3.5 h-3.5 text-accent-text" />
-              <span>{t("playersWallAttachVideo")}</span>
-              <span className="text-[10px] text-white/40 font-mono hidden @[480px]:inline">
-                ≤100MB
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPackPickerOpen((v) => !v)}
-              className={`h-7 px-2.5 rounded-lg text-[11.5px] flex items-center gap-1.5 transition-colors cursor-pointer ${
-                packPickerOpen
-                  ? "bg-white/[0.11] text-(color:--text-primary)"
-                  : "bg-white/[0.045] hover:bg-white/[0.09] text-(color:--text-secondary) hover:text-(color:--text-primary)"
+              onClick={() => setPostAttachmentPicker((picker) => picker ? null : "types")}
+              title={t("playersChatAttachments")}
+              aria-label={t("playersChatAttachments")}
+              aria-expanded={postAttachmentPicker !== null}
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                postAttachmentPicker
+                  ? "bg-(--bg-selected) border-white/[0.16] text-(color:--text-primary)"
+                  : "bg-(--bg-recessed) border-white/[0.08] text-(color:--text-secondary) hover:text-(color:--text-primary) hover:border-white/[0.14]"
               }`}
             >
-              <Layers className="w-3.5 h-3.5" />
-              <span>{t("playersWallAttachPack")}</span>
+              <Paperclip className="w-4 h-4" />
             </button>
+
+            {postAttachmentPicker === "types" && (
+              <div className={`absolute bottom-full left-0 z-40 mb-2 w-48 ${POPOVER_SURFACE}`}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPostAttachmentPicker("packs");
+                    postAttachmentButtonRef.current?.focus();
+                  }}
+                  className={MENU_ITEM}
+                >
+                  <Layers className="w-3.5 h-3.5 text-accent-text" />
+                  <span>{t("playersWallAttachPack")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPostAttachmentPicker(null);
+                    postAttachmentButtonRef.current?.focus();
+                    postImageInputRef.current?.click();
+                  }}
+                  className={MENU_ITEM}
+                >
+                  <ImagePlus className="w-3.5 h-3.5 text-(color:--text-muted)" />
+                  <span>{t("playersWallAttachImage")}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={videoUploadProgress !== null}
+                  onClick={() => {
+                    setPostAttachmentPicker(null);
+                    postAttachmentButtonRef.current?.focus();
+                    postVideoInputRef.current?.click();
+                  }}
+                  className={`${MENU_ITEM} disabled:opacity-45 disabled:cursor-default`}
+                >
+                  <Video className="w-3.5 h-3.5 text-accent-text" />
+                  <span>{t("playersWallAttachVideo")}</span>
+                </button>
+              </div>
+            )}
+
+            {postAttachmentPicker === "packs" && (
+              <div className={`absolute bottom-full left-0 z-40 mb-2 w-60 max-h-[200px] overflow-y-auto rift-scroll-viewport ${POPOVER_SURFACE}`}>
+                {attachablePacks.length === 0 && (
+                  <p className="px-2.5 py-1.5 text-[12px] text-(color:--text-muted)">
+                    {t("playersChatAttachmentsEmptyPacks")}
+                  </p>
+                )}
+                {attachablePacks.map((pack) => (
+                  <button
+                    key={pack.id}
+                    type="button"
+                    onClick={() => {
+                      setPostPackId(pack.id);
+                      setPostAttachmentPicker(null);
+                      postAttachmentButtonRef.current?.focus();
+                    }}
+                    className={`${MENU_ITEM} justify-between`}
+                  >
+                    <span className="truncate">{pack.name}</span>
+                    <span className="shrink-0 text-[11px] font-mono text-(color:--text-muted)">
+                      {pack.mcVersion} · {pack.loader}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <button
             type="button"
             disabled={isDisabled}
             onClick={handlePublishPost}
-            className="h-7.5 px-3.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-40 text-on-accent btn-bevel text-[12px] font-semibold transition-colors cursor-pointer"
+            className="h-7.5 px-3.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-40 text-on-accent btn-bevel text-[12px] leading-none font-semibold inline-flex items-center justify-center transition-colors cursor-pointer"
           >
             {t("playersWallPostBtn")}
           </button>
@@ -909,16 +1004,38 @@ export function PlayerProfilePanel({
 
   return (
     <div className="h-full flex flex-col min-h-0">
+      {/* Clean top back navigation strip outside the banner (never overlaps avatar) */}
+      {!isMe && (
+        <div className="pb-2.5 flex items-center justify-between gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              remotePlayer!.relation === "friend"
+                ? openPlayerChat(remotePlayer!.id)
+                : openDiscover()
+            }
+            className="h-7.5 pl-2 pr-2.5 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-[12px] leading-none font-medium text-(color:--text-secondary) hover:text-(color:--text-primary) inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>
+              {remotePlayer!.relation === "friend"
+                ? t("playersChatBackToMessages")
+                : t("playersFindPlayer")}
+            </span>
+          </button>
+        </div>
+      )}
+
       <ScrollArea
         className="flex-1 min-h-0"
         viewportClassName="pr-1"
-        contentClassName="gap-4 pb-5"
+        contentClassName="gap-4 pb-5 mx-auto w-full max-w-[1080px]"
         fadeEdges
       >
-        {/* Variant 2: Wide Cinematic Cover Banner + Integrated Reputation Pill */}
+        {/* Variant 2: Wide Cinematic Cover Banner */}
         <div className="rounded-2xl border border-(--border-subtle) overflow-hidden bg-white/[0.018]">
           <div
-            className="relative h-[142px] @[540px]:h-[164px] w-full overflow-hidden bg-(--bg-recessed)"
+            className="relative h-[152px] w-full overflow-hidden bg-(--bg-recessed)"
             style={
               displayBannerData
                 ? undefined
@@ -938,33 +1055,13 @@ export function PlayerProfilePanel({
               className="pointer-events-none absolute inset-0"
               style={{
                 background:
-                  "linear-gradient(to bottom, rgba(20,20,20,0.18) 0%, rgba(33,33,33,0.96) 100%)",
+                  "linear-gradient(to bottom, rgba(20,20,20,0.14) 0%, rgba(33,33,33,0.96) 100%)",
               }}
             />
-
-            {/* Top-left back pill when viewing a remote player */}
-            {!isMe && (
-              <button
-                type="button"
-                onClick={() =>
-                  remotePlayer!.relation === "friend"
-                    ? openPlayerChat(remotePlayer!.id)
-                    : openDiscover()
-                }
-                className="absolute top-3 left-3 h-8 px-2.5 rounded-xl bg-black/50 hover:bg-black/70 backdrop-blur-md border border-white/15 text-[12px] font-medium text-white/90 flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>
-                  {remotePlayer!.relation === "friend"
-                    ? t("playersChatBackToMessages")
-                    : t("playersFindPlayer")}
-                </span>
-              </button>
-            )}
           </div>
 
           {/* Overlapping Identity Hero */}
-          <div className="px-4 @[540px]:px-5 pb-4 -mt-11 relative space-y-3.5">
+          <div className="px-5 pb-4 -mt-11 relative space-y-3.5">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div className="flex items-end gap-3.5 min-w-0">
                 {isMe ? (
@@ -1006,84 +1103,91 @@ export function PlayerProfilePanel({
                 )}
 
                 <div className="min-w-0 pb-0.5">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h1 className="text-[20px] font-bold text-(color:--text-primary) leading-tight truncate">
+                  <div className="flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(displayName);
+                        pushToast(t("copied"));
+                      }}
+                      title={t("playersCopyTag")}
+                      className="text-[20px] font-bold text-(color:--text-primary) hover:text-accent-text transition-colors leading-tight truncate cursor-pointer text-left"
+                    >
                       {displayName}
-                    </h1>
+                    </button>
+                    <span className="sr-only">
+                      {displayPresence === "in_game"
+                        ? t("playersStatusInGame")
+                        : displayPresence === "online"
+                          ? t("playersStatusOnline")
+                          : displayPresence === "dnd"
+                            ? t("playersStatusDnd")
+                            : isMe
+                              ? t("playersStatusOffline")
+                              : `${t("playersLastSeen")} ${formatShortRelativeTime(remotePlayer!.lastSeenAt, lang)}`}
+                    </span>
                   </div>
 
-                  {/* Bio / Status Quote directly under name (VK vibe) */}
-                  {displayBio ? (
+                  {/* Bio / Status Quote directly under name */}
+                  {displayBio && (
                     <p className="mt-1 text-[12.5px] text-(color:--text-secondary) leading-snug max-w-[540px]">
                       {displayBio}
                     </p>
-                  ) : (
-                    <div className="mt-1 text-[12px]">
-                      {displayPresence === "online" ? (
-                        <span className="text-emerald-300/90">
-                          {t("playersStatusOnline")}
-                        </span>
-                      ) : displayPresence === "dnd" ? (
-                        <span className="text-amber-300/90">
-                          {t("playersStatusDnd")}
-                        </span>
-                      ) : (
-                        <span className="text-(color:--text-muted)">
-                          {!isMe
-                            ? `${t("playersLastSeen")} ${formatShortRelativeTime(remotePlayer!.lastSeenAt, lang)}`
-                            : t("playersStatusOffline")}
-                        </span>
-                      )}
-                    </div>
                   )}
 
-                  {/* In-game live pill */}
+                  {/* In-game live pill + clickable server IP */}
                   {!isMe &&
                     remotePlayer!.presence === "in_game" &&
-                    remotePlayer!.playingLabel && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (remotePlayer!.playingPackId) {
-                            openPackDetail(remotePlayer!.playingPackId);
-                          }
-                        }}
-                        className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent/12 border border-accent/25 text-[11.5px] text-accent-text hover:bg-accent/20 transition-colors cursor-pointer"
-                      >
-                        <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">
-                          {t("playersStatusInGame")}: {remotePlayer!.playingLabel}
-                        </span>
-                      </button>
-                    )}
+                    remotePlayer!.playingLabel && (() => {
+                      const serverIp = extractServerFromPlayingLabel(remotePlayer!.playingLabel);
+                      return (
+                        <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (remotePlayer!.playingPackId) {
+                                openPackDetail(remotePlayer!.playingPackId);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 max-w-full min-w-0 px-2.5 py-0.5 rounded-full bg-accent/12 border border-accent/25 text-[11.5px] text-accent-text hover:bg-accent/20 transition-colors cursor-pointer"
+                          >
+                            <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">
+                              {t("playersStatusInGame")}: {remotePlayer!.playingLabel}
+                            </span>
+                          </button>
+                          {serverIp && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(serverIp);
+                                pushToast(`${t("copied")}: ${serverIp}`);
+                              }}
+                              title={t("copy")}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11px] font-mono text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
+                            >
+                              <Copy className="w-2.5 h-2.5 opacity-70" />
+                              <span>{serverIp}</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
                 </div>
               </div>
 
               {/* Action buttons */}
               <div className="flex items-center gap-1.5 shrink-0 pb-0.5 flex-wrap">
                 {isMe ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={openEditor}
-                      className={BTN_SECONDARY_SM}
-                    >
-                      <Pencil className="w-3.5 h-3.5 text-(color:--text-muted)" />
-                      <span>{t("playersEditProfile")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(myUsername);
-                        pushToast(t("copied"));
-                      }}
-                      title={t("playersCopyTag")}
-                      aria-label={t("playersCopyTag")}
-                      className={BTN_ICON_SM}
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={openEditor}
+                    title={t("playersEditProfile")}
+                    aria-label={t("playersEditProfile")}
+                    className={BTN_ICON_SM}
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
                 ) : (
                   <>
                     {remotePlayer!.relation === "friend" ? (
@@ -1168,22 +1272,19 @@ export function PlayerProfilePanel({
                                 </span>
                               </button>
                               <div className={MENU_DIVIDER} />
-                              <button
-                                type="button"
-                                onClick={() => {
+                              <ConfirmMorphMenuItem
+                                onConfirm={() => {
                                   setFriendMenuOpen(false);
                                   removeFriend(remotePlayer!.id);
                                   pushToast(
                                     `${t("playersFriendRemovedToast")} ${remotePlayer!.username}`
                                   );
                                 }}
+                                label={t("playersRemoveFriend")}
+                                confirmLabel={lang === "ru" ? "Точно удалить?" : "Confirm remove?"}
+                                icon={<UserMinus className="w-3.5 h-3.5 shrink-0" />}
                                 className={MENU_ITEM_DANGER}
-                              >
-                                <UserMinus className="w-3.5 h-3.5 shrink-0" />
-                                <span className="truncate">
-                                  {t("playersRemoveFriend")}
-                                </span>
-                              </button>
+                              />
                             </div>,
                             document.body
                           )}
@@ -1241,7 +1342,7 @@ export function PlayerProfilePanel({
             </div>
 
             {/* Variant 2 Social Navigation Tabs */}
-            <div className="pt-1 flex items-center gap-4 @[520px]:gap-5 border-b border-white/[0.08] overflow-x-auto rift-scroll-viewport">
+            <div className="pt-1 flex items-center gap-3.5 @[520px]:gap-5 border-b border-white/[0.08] overflow-x-auto rift-scroll-viewport">
               {(
                 [
                   ["wall", t("playersWallTabAll"), wallPosts.length],
@@ -1259,7 +1360,10 @@ export function PlayerProfilePanel({
                   <button
                     key={tabId}
                     type="button"
-                    onClick={() => setActiveTab(tabId)}
+                    onClick={() => {
+                      setPostAttachmentPicker(null);
+                      setActiveTab(tabId);
+                    }}
                     className={`pb-2.5 border-b-2 text-[12.5px] transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                       active
                         ? "border-accent text-(color:--text-primary) font-semibold"
@@ -1277,9 +1381,9 @@ export function PlayerProfilePanel({
           </div>
         </div>
 
-        {/* Variant 2 Tab Content */}
+        {/* Variant 2 Tab Content — adaptive 2-column layout */}
         {activeTab === "wall" && (
-          <div className="grid grid-cols-1 @[680px]:grid-cols-[232px_1fr] gap-4 items-start">
+          <div className="grid grid-cols-1 @[480px]:grid-cols-[176px_minmax(0,1fr)] @[540px]:grid-cols-[210px_minmax(0,1fr)] @[660px]:grid-cols-[232px_minmax(0,1fr)] gap-3 @[600px]:gap-4 items-start">
             {/* Left Mini-Rail: Profile Info + Friends / Mutual Friends */}
             <aside className="space-y-3 min-w-0">
               {/* 1. Compact Profile Info Card */}
@@ -1337,29 +1441,46 @@ export function PlayerProfilePanel({
                         : "No mutual friends yet"}
                   </p>
                 ) : (
-                  <div className="grid grid-cols-3 gap-2">
-                    {railFriends.slice(0, 6).map((f) => (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-3 gap-2">
+                      {(friendsExpanded ? railFriends : railFriends.slice(0, 6)).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => openPlayerProfile(f.id)}
+                          className="group flex flex-col items-center gap-1 min-w-0 cursor-pointer"
+                        >
+                          <PlayerAvatar
+                            username={f.username}
+                            skinHeadData={f.skinHeadData}
+                            customAvatarData={f.customAvatarData}
+                            size="md"
+                            presence={f.presence}
+                            showPresenceDot
+                            ringClass="ring-(color:--bg-recessed)"
+                            className="group-hover:border-white/30 transition-colors"
+                          />
+                          <span className="text-[10.5px] text-(color:--text-secondary) group-hover:text-(color:--text-primary) truncate max-w-full leading-tight">
+                            {f.username}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                    {railFriends.length > 6 && (
                       <button
-                        key={f.id}
                         type="button"
-                        onClick={() => openPlayerProfile(f.id)}
-                        className="group flex flex-col items-center gap-1 min-w-0 cursor-pointer"
+                        onClick={() => setFriendsExpanded((v) => !v)}
+                        className="w-full h-7 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-[11px] font-medium text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
                       >
-                        <PlayerAvatar
-                          username={f.username}
-                          skinHeadData={f.skinHeadData}
-                          customAvatarData={f.customAvatarData}
-                          size="md"
-                          presence={f.presence}
-                          showPresenceDot
-                          ringClass="ring-(color:--bg-recessed)"
-                          className="group-hover:border-white/30 transition-colors"
-                        />
-                        <span className="text-[10.5px] text-(color:--text-secondary) group-hover:text-(color:--text-primary) truncate max-w-full leading-tight">
-                          {f.username}
-                        </span>
+                        {friendsExpanded
+                          ? lang === "ru"
+                            ? "Свернуть"
+                            : "Show less"
+                          : lang === "ru"
+                            ? `Показать всех (${railFriends.length})`
+                            : `Show all (${railFriends.length})`}
                       </button>
-                    ))}
+                    )}
                   </div>
                 )}
               </div>
@@ -1392,9 +1513,11 @@ export function PlayerProfilePanel({
                         renderPackStatusChip={renderPackStatusChip}
                         onOpenProfile={openPlayerProfile}
                         onOpenPack={openPackDetail}
+                        onEditPost={editWallPost}
                         onDeletePost={deleteWallPost}
                         onTogglePostLike={togglePostLike}
                         onAddComment={addPostComment}
+                        onDeleteComment={deletePostComment}
                         onToggleCommentLike={toggleCommentLike}
                         onSharePost={(p) =>
                           setShareTarget({
@@ -1422,19 +1545,19 @@ export function PlayerProfilePanel({
                 {t("playersWallMediaEmpty")}
               </div>
             ) : (
-              <div className="grid grid-cols-1 @[480px]:grid-cols-2 @[760px]:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-2 @[660px]:grid-cols-3 @[960px]:grid-cols-4 gap-2.5">
                 {profileMediaItems.map((item, idx) =>
                   item.kind === "video" ? (
                     <div
                       key={`media-vid-${item.postId}-${idx}`}
-                      className="rounded-xl overflow-hidden border border-white/[0.09] bg-black flex flex-col"
+                      className="group relative rounded-xl overflow-hidden border border-white/[0.09] bg-black flex flex-col"
                     >
                       <video
                         src={resolveRiftMediaUrl(item.video.url)}
                         controls
                         playsInline
                         preload="metadata"
-                        className="w-full h-44 object-cover bg-black"
+                        className="w-full aspect-[16/10] object-cover bg-black"
                       />
                       <div className="px-2.5 py-1.5 bg-(--bg-recessed) border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px] text-(color:--text-muted)">
                         <span className="inline-flex items-center gap-1 min-w-0 truncate">
@@ -1443,11 +1566,21 @@ export function PlayerProfilePanel({
                             {item.video.fileName || t("playersChatVideoLabel")}
                           </span>
                         </span>
-                        {item.video.sizeBytes > 0 && (
-                          <span className="font-mono shrink-0 text-white/45">
-                            {formatFileSizeMb(item.video.sizeBytes)}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {item.video.sizeBytes > 0 && (
+                            <span className="font-mono text-white/45">
+                              {formatFileSizeMb(item.video.sizeBytes)}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setVideoModal(item.video)}
+                            title={t("open")}
+                            className="w-5 h-5 rounded-md hover:bg-white/[0.1] text-white/55 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                          >
+                            <Maximize2 className="w-3 h-3" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ) : (
@@ -1472,7 +1605,7 @@ export function PlayerProfilePanel({
                           index: Math.max(0, imgIdx),
                         });
                       }}
-                      className="group relative h-44 rounded-xl overflow-hidden border border-white/[0.09] bg-(--bg-recessed) cursor-pointer"
+                      className="group relative aspect-[16/10] rounded-xl overflow-hidden border border-white/[0.09] bg-(--bg-recessed) cursor-pointer"
                     >
                       <img
                         src={resolveRiftMediaUrl(item.url)}
@@ -1524,7 +1657,7 @@ export function PlayerProfilePanel({
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 @[540px]:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 @[560px]:grid-cols-2 @[920px]:grid-cols-3 gap-2.5">
                 {profilePacks.map((pack) => (
                   <div
                     key={pack.id}
@@ -1641,9 +1774,11 @@ export function PlayerProfilePanel({
                       renderPackStatusChip={renderPackStatusChip}
                       onOpenProfile={openPlayerProfile}
                       onOpenPack={openPackDetail}
+                      onEditPost={editWallPost}
                       onDeletePost={deleteWallPost}
                       onTogglePostLike={togglePostLike}
                       onAddComment={addPostComment}
+                      onDeleteComment={deletePostComment}
                       onToggleCommentLike={toggleCommentLike}
                       onSharePost={(p) =>
                         setShareTarget({
@@ -1674,7 +1809,7 @@ export function PlayerProfilePanel({
               role="dialog"
               aria-modal="true"
               onClick={(e) => e.stopPropagation()}
-              className={`${MODAL_CARD} w-full max-w-[500px] p-4 space-y-3 popover-enter max-h-[calc(100vh-24px)] overflow-y-auto rift-scroll-viewport`}
+              className={`${MODAL_CARD} w-full max-w-[500px] p-4 space-y-3 popover-enter max-h-[calc(100vh-32px)] overflow-y-auto rift-scroll-viewport`}
             >
               {/* Hidden file inputs */}
               <input
@@ -1813,7 +1948,7 @@ export function PlayerProfilePanel({
                         {st === "online"
                           ? t("playersStatusOnline")
                           : st === "dnd"
-                            ? "dnd"
+                            ? t("playersStatusDnd")
                             : t("playersStatusOffline")}
                       </button>
                     ))}
@@ -2128,7 +2263,7 @@ export function PlayerProfilePanel({
               role="dialog"
               aria-modal="true"
               onClick={(e) => e.stopPropagation()}
-              className={`${MODAL_CARD} w-full max-w-[390px] p-4 space-y-3 popover-enter`}
+              className={`${MODAL_CARD} w-full max-w-[390px] max-h-[calc(100vh-32px)] overflow-y-auto rift-scroll-viewport p-4 space-y-3 popover-enter`}
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-[14px] font-semibold text-(color:--text-primary)">
@@ -2288,6 +2423,41 @@ export function PlayerProfilePanel({
           onClose={() => setLightbox(null)}
         />
       )}
+
+      {/* Full-size video viewer modal */}
+      {videoModal &&
+        createPortal(
+          <div
+            onClick={() => setVideoModal(null)}
+            className={MODAL_BACKDROP}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`${MODAL_CARD} w-full max-w-[780px] p-3 space-y-2 popover-enter`}
+            >
+              <div className="flex items-center justify-between gap-2 px-1">
+                <span className="text-[12.5px] font-medium text-(color:--text-primary) truncate">
+                  {videoModal.fileName || t("playersChatVideoLabel")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setVideoModal(null)}
+                  className="w-7 h-7 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <video
+                src={resolveRiftMediaUrl(videoModal.url)}
+                controls
+                autoPlay
+                playsInline
+                className="w-full max-h-[75vh] rounded-xl bg-black"
+              />
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

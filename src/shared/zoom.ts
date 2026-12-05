@@ -4,9 +4,9 @@ function isTauriWebview(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-export const MIN_UI_SCALE = 0.8;
-export const MAX_UI_SCALE = 1.3;
-export const UI_SCALE_STEP = 0.1;
+export const MIN_UI_SCALE = 0.85;
+export const MAX_UI_SCALE = 1.25;
+export const UI_SCALE_STEP = 0.05;
 export const DEFAULT_UI_SCALE = 1.1;
 
 const SCALE_STORAGE_KEY = "rift_ui_scale";
@@ -19,7 +19,7 @@ export function clampUiScale(value: number): number {
 
 export function stepUiScale(current: number, direction: "in" | "out"): number {
   const delta = direction === "in" ? UI_SCALE_STEP : -UI_SCALE_STEP;
-  const stepped = Math.round((current + delta) * 10) / 10;
+  const stepped = Math.round((current + delta) / UI_SCALE_STEP) * UI_SCALE_STEP;
   return clampUiScale(stepped);
 }
 

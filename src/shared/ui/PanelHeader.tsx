@@ -13,6 +13,7 @@ interface PanelHeaderProps {
   center?: ReactNode;
   actions?: ReactNode;
   bottom?: ReactNode;
+  bottomClassName?: string;
   progress?: number | null;
   className?: string;
 }
@@ -30,6 +31,7 @@ export function PanelHeader({
   center,
   actions,
   bottom,
+  bottomClassName = "",
   progress,
   className = "",
 }: PanelHeaderProps) {
@@ -95,7 +97,7 @@ export function PanelHeader({
         )}
       </div>
 
-      {bottom && <div className="mt-3">{bottom}</div>}
+      {bottom && <div className={`mt-3 ${bottomClassName}`}>{bottom}</div>}
 
       {progress !== null && progress !== undefined && (
         <div className="absolute left-0 right-0 -bottom-px h-[2px] bg-white/[0.06] overflow-hidden">

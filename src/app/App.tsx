@@ -6,7 +6,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   AlertCircle,
   Copy,
-  Download,
   Minus,
   Plus,
   WindowMaximize,
@@ -25,8 +24,9 @@ import {
 } from "@/shared/zoom";
 import { launchInstanceSession, type LaunchEventPayload } from "@/app/launch";
 import { cancelActiveModpackImport } from "@/app/modpackImport";
-import { useLauncherStore, useT, type ToastItem } from "@/app/store";
+import { useLauncherStore, useT } from "@/app/store";
 import { NavRail, isInstancesSectionMode } from "@/app/NavRail";
+import { TitlebarNotificationCenter } from "@/app/TitlebarNotificationCenter";
 import {
   VersionSidebar,
   sortInstancesFavoritesFirst,
@@ -47,6 +47,7 @@ import { ScreenshotsSidebar } from "@/features/panel/ScreenshotsSidebar";
 import { PlayersView } from "@/features/panel/PlayersView";
 import { PlayersSidebar } from "@/features/players/PlayersSidebar";
 import { useCompanionBridge } from "@/features/players/companionBridge";
+import { useCompanionUpdateNotifier } from "@/features/panel/useCompanionStatus";
 import { useSocialStore } from "@/features/players/socialStore";
 import { useUpdaterStore } from "@/shared/updater/updaterStore";
 
@@ -79,17 +80,16 @@ export function App() {
   const toasts = useLauncherStore((s) => s.toasts);
   const dismissToast = useLauncherStore((s) => s.dismissToast);
   const pushToast = useLauncherStore((s) => s.pushToast);
+  const notificationCenterOpen = useLauncherStore(
+    (s) => s.notificationCenterOpen
+  );
+  const setNotificationCenterOpen = useLauncherStore(
+    (s) => s.setNotificationCenterOpen
+  );
 
   const updateStatus = useUpdaterStore((s) => s.status);
-  const updateVersion = useUpdaterStore((s) => s.availableVersion);
-  const updateWaitingForGame = useUpdaterStore((s) => s.waitingForGameExit);
-  const updateDownloadedBytes = useUpdaterStore((s) => s.downloadedBytes);
-  const updateTotalBytes = useUpdaterStore((s) => s.totalBytes);
-  const updateDismissed = useUpdaterStore((s) => s.dismissedBanner);
   const checkForUpdate = useUpdaterStore((s) => s.checkForUpdate);
-  const installUpdate = useUpdaterStore((s) => s.installUpdate);
   const applyReadyUpdate = useUpdaterStore((s) => s.applyReadyUpdate);
-  const dismissUpdateBanner = useUpdaterStore((s) => s.dismissBanner);
 
   const queryClient = useQueryClient();
 
@@ -367,6 +367,8 @@ export function App() {
 
   // Bridge live social, profile, and instance state to connected Rift Companion Mod instances
   useCompanionBridge(activeAccount, instances);
+  // Watch bundled Rift Companion JAR for new builds and alert when existing instances are outdated
+  useCompanionUpdateNotifier();
 
   // Connect live social & presence backend whenever the active account changes
   useEffect(() => {
@@ -451,20 +453,13 @@ export function App() {
   // Account popover open state (shared with NavRail & global keyboard shortcuts)
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
-  const latestToast = toasts[toasts.length - 1] ?? null;
-  const [renderedToast, setRenderedToast] = useState<ToastItem | null>(null);
-  const [detailToast, setDetailToast] = useState<ToastItem | null>(null);
+  const [detailError, setDetailError] = useState<{
+    id: string;
+    message: string;
+    detail?: string;
+  } | null>(null);
 
-  useEffect(() => {
-    if (latestToast) {
-      setRenderedToast(latestToast);
-      return;
-    }
-    const timer = window.setTimeout(() => setRenderedToast(null), 160);
-    return () => window.clearTimeout(timer);
-  }, [latestToast]);
-
-  const isToastVisible = Boolean(latestToast);
+  const isToastVisible = toasts.length > 0 && !notificationCenterOpen;
 
   const [zoomHudVisible, setZoomHudVisible] = useState(false);
   const [zoomHudRendered, setZoomHudRendered] = useState(false);
@@ -513,9 +508,6 @@ export function App() {
   }, []);
 
   const isZoomHudShown = zoomHudVisible && !isToastVisible;
-  const hideBrandTitle = Boolean(
-    latestToast || renderedToast || zoomHudVisible || zoomHudRendered
-  );
 
   // Global keyboard shortcuts: Esc, ⌘N, ⌘,, ⌘↵, ⌘1..9
   useEffect(() => {
@@ -530,12 +522,16 @@ export function App() {
         target?.isContentEditable;
 
       if (e.key === "Escape") {
+        if (notificationCenterOpen) {
+          setNotificationCenterOpen(false);
+          return;
+        }
         if (accountMenuOpen) {
           setAccountMenuOpen(false);
           return;
         }
-        if (detailToast) {
-          setDetailToast(null);
+        if (detailError) {
+          setDetailError(null);
           return;
         }
         if (e.defaultPrevented) return;
@@ -616,8 +612,10 @@ export function App() {
   }, [
     isLoadingAccounts,
     requiresAuth,
+    notificationCenterOpen,
+    setNotificationCenterOpen,
     accountMenuOpen,
-    detailToast,
+    detailError,
     effectiveMode,
     selectedInstance,
     sessions,
@@ -632,14 +630,17 @@ export function App() {
     selectInstance,
   ]);
 
-  const handleCopyToast = async (toast: ToastItem) => {
-    try {
-      await navigator.clipboard.writeText(toast.detail ?? toast.message);
-      pushToast(t("copied"));
-    } catch {
-      // ignore
-    }
-  };
+  const handleCopyText = useCallback(
+    async (text: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        pushToast(t("copied"));
+      } catch {
+        // ignore
+      }
+    },
+    [pushToast, t]
+  );
 
   const settingsShortcut =
     platform?.os === "windows" || platform?.os === "linux" ? "Ctrl," : "⌘,";
@@ -710,19 +711,16 @@ export function App() {
           if (target.closest("button")) return;
           handleToggleMaximizeWindow();
         }}
-        style={{ height: "max(2.75rem, calc(44px / var(--app-zoom, 1)))" }}
+        style={{ height: "max(2.25rem, calc(44px / var(--app-zoom, 1)))" }}
         className="relative shrink-0 px-3.5 flex items-center justify-end"
       >
-        <span
-          data-tauri-drag-region
-          className={`pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-[13px] font-medium tracking-tight text-(color:--text-secondary) transition-opacity ${
-            hideBrandTitle ? "opacity-0 duration-0" : "opacity-100 duration-150"
-          }`}
-        >
-          rift
-        </span>
+        <TitlebarNotificationCenter
+          isZoomHudShown={isZoomHudShown || zoomHudRendered}
+          onInspectError={(item) => setDetailError(item)}
+          onCopyText={(text) => void handleCopyText(text)}
+        />
 
-        {zoomHudRendered && !renderedToast && (
+        {zoomHudRendered && !isToastVisible && (
           <div
             className={`pointer-events-none absolute inset-0 z-40 flex items-center justify-center transition-opacity duration-150 ${
               isZoomHudShown ? "opacity-100" : "opacity-0"
@@ -740,7 +738,7 @@ export function App() {
                 zoomHudHoveredRef.current = false;
                 scheduleZoomHudHide();
               }}
-              className={`toast-enter h-7 px-1.5 rounded-full text-white/85 text-[12px] font-medium flex items-center gap-0.5 hover:bg-white/[0.04] transition-colors ${
+              className={`toast-enter h-7 px-1.5 rounded-full text-(color:--text-primary) text-[12px] font-medium flex items-center gap-0.5 hover:bg-white/[0.04] transition-colors ${
                 isZoomHudShown ? "pointer-events-auto" : "pointer-events-none"
               }`}
             >
@@ -750,7 +748,7 @@ export function App() {
                 disabled={uiScale <= MIN_UI_SCALE}
                 title={`${t("zoomOut")} (${modKeyPrefix}−)`}
                 aria-label={t("zoomOut")}
-                className="w-5 h-5 rounded-md flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                className="w-5 h-5 rounded-md flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-white/[0.08] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
               >
                 <Minus className="w-3 h-3" />
               </button>
@@ -766,8 +764,8 @@ export function App() {
                 aria-label={t("zoomReset")}
                 className={`h-5 px-1.5 rounded-md tabular-nums text-[12px] leading-none transition-colors ${
                   uiScale === DEFAULT_UI_SCALE
-                    ? "text-white/80 cursor-default"
-                    : "text-white/90 hover:text-white hover:bg-white/[0.08] cursor-pointer"
+                    ? "text-(color:--text-secondary) cursor-default"
+                    : "text-(color:--text-primary) hover:bg-white/[0.08] cursor-pointer"
                 }`}
               >
                 {formatUiScalePercent(uiScale)}
@@ -778,81 +776,11 @@ export function App() {
                 disabled={uiScale >= MAX_UI_SCALE}
                 title={`${t("zoomIn")} (${modKeyPrefix}+)`}
                 aria-label={t("zoomIn")}
-                className="w-5 h-5 rounded-md flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                className="w-5 h-5 rounded-md flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-white/[0.08] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
               >
                 <Plus className="w-3 h-3" />
               </button>
             </div>
-          </div>
-        )}
-
-        {renderedToast && (
-          <div
-            className={`pointer-events-none absolute inset-0 z-40 flex items-center justify-center px-[max(140px,calc(150px/var(--app-zoom,1)))] transition-opacity duration-150 ${
-              isToastVisible ? "opacity-100" : "opacity-0"
-            }`}
-          >
-            {renderedToast.tone === "error" ? (
-              <div
-                key={renderedToast.id}
-                className={`toast-enter status-aura-error status-error-group h-7 px-3.5 rounded-full text-red-200/95 text-[12.5px] font-medium flex items-center gap-1.5 max-w-[min(520px,100%)] transition-colors ${
-                  isToastVisible ? "pointer-events-auto" : "pointer-events-none"
-                }`}
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-red-400 shadow-[0_0_9px_rgba(248,113,113,0.95)] shrink-0" />
-                <button
-                  type="button"
-                  onClick={() => setDetailToast(renderedToast)}
-                  title={t("details")}
-                  className="truncate leading-none hover:text-red-100 transition-colors cursor-pointer min-w-0"
-                >
-                  {renderedToast.message}
-                </button>
-                <div className="status-error-actions flex items-center gap-1 shrink-0">
-                  <span className="w-px h-3 bg-red-300/20 mx-0.5 shrink-0" />
-                  <button
-                    type="button"
-                    onClick={() => setDetailToast(renderedToast)}
-                    className="h-5 px-1.5 rounded-md hover:bg-red-400/15 text-[11.5px] font-normal text-red-300/80 hover:text-red-100 transition-colors cursor-pointer shrink-0"
-                  >
-                    {t("details")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyToast(renderedToast)}
-                    title={t("copy")}
-                    aria-label={t("copy")}
-                    className="w-5 h-5 rounded-md hover:bg-red-400/15 flex items-center justify-center text-red-300/65 hover:text-red-100 transition-colors cursor-pointer shrink-0"
-                  >
-                    <Copy className="w-3 h-3" />
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => dismissToast(renderedToast.id)}
-                  title={t("dismiss")}
-                  aria-label={t("dismiss")}
-                  className="w-5 h-5 rounded-md hover:bg-red-400/15 flex items-center justify-center text-red-300/50 hover:text-red-100 transition-colors cursor-pointer shrink-0"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            ) : (
-              <button
-                key={renderedToast.id}
-                type="button"
-                onClick={() => dismissToast(renderedToast.id)}
-                title={t("dismiss")}
-                className={`toast-enter status-aura-neutral h-7 px-4 rounded-full text-[12.5px] font-medium text-white/88 hover:text-white flex items-center gap-1.5 max-w-[min(460px,100%)] transition-colors cursor-pointer ${
-                  isToastVisible ? "pointer-events-auto" : "pointer-events-none"
-                }`}
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-accent-text shadow-[0_0_8px_var(--accent)] shrink-0" />
-                <span className="truncate leading-none">
-                  {renderedToast.message}
-                </span>
-              </button>
-            )}
           </div>
         )}
 
@@ -917,7 +845,7 @@ export function App() {
           inert={!showSidebar}
           className={`h-full shrink-0 overflow-hidden transition-[width,margin,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             showSidebar
-              ? "w-[188px] min-[760px]:w-[218px] mr-2.5 opacity-100"
+              ? "w-[212px] mr-2.5 opacity-100"
               : "w-0 mr-0 opacity-0 pointer-events-none"
           }`}
         >
@@ -1036,99 +964,8 @@ export function App() {
         </section>
       </div>
 
-      {/* Floating auto-update status pill */}
-      {!updateDismissed &&
-        (updateStatus === "available" ||
-          updateStatus === "downloading" ||
-          updateStatus === "ready" ||
-          updateStatus === "installing") &&
-        updateVersion && (
-          <div className="fixed bottom-4 right-4 z-50 w-[300px] rounded-2xl bg-[#181a1e]/95 backdrop-blur-xl border border-white/[0.1] shadow-[0_18px_48px_rgba(0,0,0,0.55)] p-3.5 space-y-2.5 popover-enter">
-            <div className="flex items-start justify-between gap-2.5">
-              <div className="min-w-0">
-                <div className="text-[12.5px] font-semibold text-white flex items-center gap-1.5">
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full bg-accent shrink-0 ${
-                      updateStatus === "downloading" ||
-                      updateStatus === "installing"
-                        ? "animate-pulse"
-                        : ""
-                    }`}
-                  />
-                  <span className="truncate">Rift v{updateVersion}</span>
-                </div>
-                <div className="text-[11px] text-white/55 mt-0.5">
-                  {updateStatus === "downloading"
-                    ? updateTotalBytes
-                      ? `${t("updateDownloading")} ${Math.min(
-                          100,
-                          Math.round(
-                            (updateDownloadedBytes / updateTotalBytes) * 100
-                          )
-                        )}%`
-                      : t("updateDownloading")
-                    : updateStatus === "ready" && updateWaitingForGame
-                      ? t("updateReadyWaitingGame")
-                      : updateStatus === "installing" ||
-                          updateStatus === "ready"
-                        ? t("updateInstalling")
-                        : t("updateBannerSubtitle")}
-                </div>
-              </div>
-              {updateStatus === "available" && (
-                <button
-                  type="button"
-                  onClick={dismissUpdateBanner}
-                  aria-label={t("dismiss")}
-                  className="w-6 h-6 rounded-lg flex items-center justify-center text-white/40 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            {updateStatus === "available" ? (
-              <button
-                type="button"
-                onClick={() => void installUpdate()}
-                className="w-full h-8 rounded-xl bg-accent hover:bg-accent-hover text-on-accent text-[12px] font-semibold btn-bevel inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>{t("updateInstallRestartBtn")}</span>
-              </button>
-            ) : updateStatus === "ready" && updateWaitingForGame ? (
-              <button
-                type="button"
-                onClick={() => void applyReadyUpdate({ force: true })}
-                className="w-full h-7 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] text-white/85 hover:text-white text-[11.5px] font-medium inline-flex items-center justify-center transition-colors cursor-pointer"
-              >
-                {t("updateRestartNowBtn")}
-              </button>
-            ) : (
-              <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
-                <div
-                  className="h-full bg-accent transition-[width] duration-150"
-                  style={{
-                    width:
-                      updateStatus === "installing" || updateStatus === "ready"
-                        ? "100%"
-                        : updateTotalBytes && updateTotalBytes > 0
-                          ? `${Math.min(
-                              100,
-                              Math.round(
-                                (updateDownloadedBytes / updateTotalBytes) * 100
-                              )
-                            )}%`
-                          : "35%",
-                  }}
-                />
-              </div>
-            )}
-          </div>
-        )}
-
       {/* Error detail modal */}
-      {detailToast &&
+      {detailError &&
         createPortal(
           <div className={MODAL_BACKDROP}>
             <div
@@ -1139,23 +976,27 @@ export function App() {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-red-300 text-[13.5px] font-semibold">
                   <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
-                  <span>{detailToast.message}</span>
+                  <span>{detailError.message}</span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setDetailToast(null)}
+                  onClick={() => setDetailError(null)}
                   className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-white/[0.08] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
               <pre className="max-h-48 overflow-auto rounded-xl bg-(--bg-recessed) border border-(--border-subtle) p-3 text-[11.5px] font-mono text-(color:--text-secondary) whitespace-pre-wrap break-words select-text">
-                {detailToast.detail ?? detailToast.message}
+                {detailError.detail ?? detailError.message}
               </pre>
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => void handleCopyToast(detailToast)}
+                  onClick={() =>
+                    void handleCopyText(
+                      detailError.detail ?? detailError.message
+                    )
+                  }
                   className={BTN_SECONDARY_SM}
                 >
                   <Copy className="w-3.5 h-3.5" />
@@ -1164,8 +1005,8 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    dismissToast(detailToast.id);
-                    setDetailToast(null);
+                    dismissToast(detailError.id);
+                    setDetailError(null);
                   }}
                   className={BTN_SECONDARY_SM}
                 >

@@ -49,4 +49,20 @@ jar {
     from("../LICENSE") {
         rename { "${it}_${project.base.archivesName.get()}" }
     }
+    finalizedBy("syncCompanionJarToLauncher")
+}
+
+tasks.register("syncCompanionJarToLauncher", Copy) {
+    dependsOn(tasks.named("jar"))
+    def targetDir = file("../src-tauri/resources/companion")
+    doFirst {
+        targetDir.mkdirs()
+        targetDir.listFiles()?.each { f ->
+            if (f.name.startsWith("${project.archives_base_name}-mc${project.minecraft_version}-") && f.name.endsWith(".jar")) {
+                f.delete()
+            }
+        }
+    }
+    from(tasks.named("jar").map { it.archiveFile })
+    into(targetDir)
 }

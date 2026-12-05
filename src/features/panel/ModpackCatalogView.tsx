@@ -1258,7 +1258,7 @@ export function ModpackCatalogView({
                               <span className="text-[13px] font-medium text-(color:--text-primary) group-hover:text-white truncate">
                                 {hit.title}
                               </span>
-                              <span className="text-[11px] text-white/32 truncate shrink-0">
+                              <span className="text-[11px] text-white/32 truncate max-w-[40%] shrink">
                                 {hit.author}
                               </span>
                             </div>

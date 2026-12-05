@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   Download,
@@ -16,6 +16,7 @@ import type { Account, SkinEntry, SkinProfileState } from "@/shared/types";
 import { useLauncherStore, useT } from "@/app/store";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { SkinPreviewThumb } from "@/shared/ui/SkinPreviewThumb";
+import { getSkinDisplayName, useSkinProfile } from "./skinProfile";
 import {
   SidebarHeader,
   SidebarIconButton,
@@ -85,15 +86,11 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
 
   const accountId = activeAccount?.id ?? null;
 
-  const { data: profileState, isLoading } = useQuery({
-    queryKey: ["skins-profile", accountId],
-    queryFn: () => riftApi.syncAccountSkins(accountId!),
-    enabled: Boolean(accountId),
-    networkMode: "always",
-    staleTime: 1000 * 60 * 5,
-  });
+  const { data: profileState } = useSkinProfile(activeAccount);
 
   const skins = profileState?.skins ?? [];
+  const username = activeAccount?.username ?? "";
+  const fromProfile = t("skinsFromProfile");
 
   // Keep selectedSkinId valid for the current account
   useEffect(() => {
@@ -266,10 +263,11 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
       if (!q) return true;
       return (
         s.name.toLowerCase().includes(q) ||
+        getSkinDisplayName(s, username, fromProfile).toLowerCase().includes(q) ||
         s.variant.toLowerCase().includes(q)
       );
     });
-  }, [skins, search, onlyFavorites]);
+  }, [skins, search, onlyFavorites, username, fromProfile]);
 
   const showSearch = skins.length >= 12 || search.length > 0;
 
@@ -319,19 +317,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
       )}
 
       {/* Wardrobe grid */}
-      {isLoading ? (
-        <div className="flex-1 grid grid-cols-2 gap-1.5 content-start animate-pulse">
-          {[0, 1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className="h-[132px] rounded-xl bg-white/[0.03] flex flex-col items-center justify-center gap-2 p-2"
-            >
-              <div className="w-11 h-22 rounded-lg bg-white/[0.05]" />
-              <div className="h-2.5 w-12 rounded bg-white/[0.05]" />
-            </div>
-          ))}
-        </div>
-      ) : skins.length === 0 ? (
+      {accountId && !profileState ? null : skins.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center px-3 py-6">
           <div className="w-10 h-10 rounded-xl bg-white/[0.04] flex items-center justify-center text-white/30 mb-2.5">
             <Shirt className="w-4.5 h-4.5" />
@@ -343,7 +329,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
             type="button"
             disabled={!accountId}
             onClick={toggleAddPopover}
-            className="mt-3.5 h-8 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] text-[12px] font-medium text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
+            className="mt-3.5 h-8 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] text-[12px] leading-none font-medium text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{t("skinsAddBtn")}</span>
@@ -375,13 +361,15 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
           <div className="grid grid-cols-2 gap-1.5">
             {visibleSkins.map((skin) => {
               const isSelected = skin.id === selectedSkinId;
+              const label = getSkinDisplayName(skin, username, fromProfile);
 
               return (
                 <div
                   key={skin.id}
                   role="button"
                   tabIndex={0}
-                  title={`${skin.name} · ${skin.variant}`}
+                  title={`${label} · ${skin.variant}`}
+                  aria-label={skin.isActive ? `${label} · ${t("skinsWornBadge")}` : label}
                   onClick={() => selectSkin(skin.id)}
                   onDoubleClick={() => {
                     if (!skin.isActive && !applyMutation.isPending) {
@@ -402,11 +390,10 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
                   }}
                   className={`group relative pt-3 pb-2 px-1.5 flex flex-col items-center gap-1.5 ${sidebarItemClass(isSelected)}`}
                 >
-                  {/* Worn dot */}
                   {skin.isActive && (
-                    <span
-                      title={t("skinsWornBadge")}
-                      className="w-1.5 h-1.5 rounded-full bg-accent-text shadow-[0_0_8px_var(--accent)] absolute top-2 left-2"
+                    <Check
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 text-accent-text absolute top-2 left-2"
                     />
                   )}
 
@@ -444,7 +431,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
                     variant={skin.variant}
                     mode="body"
                     size={44}
-                    alt={skin.name}
+                    alt=""
                     className="pointer-events-none"
                   />
 
@@ -455,7 +442,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
                         : "text-(color:--text-secondary)"
                     }`}
                   >
-                    {skin.name}
+                    {label}
                   </span>
                 </div>
               );

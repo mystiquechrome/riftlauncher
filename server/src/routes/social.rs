@@ -14,8 +14,9 @@ use crate::{
     auth::AuthUser,
     error::{ApiError, ApiResult},
     models::{
-        BootstrapResponse, DirectMessage, MeSummary, MediaVideo, MyProfileSettings, PlayerProfile,
-        SharedModItem, SharedModpack, WallComment, WallPost, WallPostImage, WsServerEvent,
+        BootstrapResponse, DirectMessage, MeSummary, MediaVideo, MessageReaction,
+        MyProfileSettings, PlayerProfile, SharedModItem, SharedModpack, WallComment, WallPost,
+        WallPostImage, WsServerEvent,
     },
     routes::accessories::fetch_equipped_for_user,
     state::AppState,
@@ -23,6 +24,42 @@ use crate::{
 };
 
 const MAX_MEDIA_BYTES: i64 = 100 * 1024 * 1024; // 100 MB
+
+async fn fetch_reactions_by_messages(
+    state: &AppState,
+    message_ids: &[String],
+) -> ApiResult<HashMap<String, Vec<MessageReaction>>> {
+    if message_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query_as::<_, (String, String, String)>(
+        r#"
+        SELECT message_id, emoji, user_id
+        FROM message_reactions
+        WHERE message_id = ANY($1)
+        ORDER BY created_at ASC
+        "#,
+    )
+    .bind(message_ids)
+    .fetch_all(&state.db)
+    .await?;
+
+    let mut by_msg: HashMap<String, Vec<MessageReaction>> = HashMap::new();
+    for (msg_id, emoji, user_id) in rows {
+        let list = by_msg.entry(msg_id).or_default();
+        if let Some(existing) = list.iter_mut().find(|r| r.emoji == emoji) {
+            if !existing.user_ids.contains(&user_id) {
+                existing.user_ids.push(user_id);
+            }
+        } else {
+            list.push(MessageReaction {
+                emoji,
+                user_ids: vec![user_id],
+            });
+        }
+    }
+    Ok(by_msg)
+}
 
 async fn fetch_pack_by_id(
     state: &AppState,
@@ -314,8 +351,8 @@ pub async fn bootstrap(
         })
         .collect();
 
-    // 5. Direct messages involving me (loaded first so DM-shared packs stay visible to both peers)
-    let dm_rows = sqlx::query_as::<
+    // 5. Direct messages involving me (latest 1000 in chronological order)
+    let mut dm_rows = sqlx::query_as::<
         _,
         (
             String,
@@ -329,28 +366,34 @@ pub async fn bootstrap(
             Option<String>,
             Option<String>,
             Option<String>,
+            Option<String>,
             Option<Value>,
             DateTime<Utc>,
         ),
     >(
         r#"
         SELECT id, sender_id, recipient_id, text, read_at, edited, reply_to_id,
-               shared_pack_id, shared_post_id, image_data, video_url, video_meta, created_at
+               forwarded_from_username, shared_pack_id, shared_post_id, image_data,
+               video_url, video_meta, created_at
         FROM direct_messages
         WHERE sender_id = $1 OR recipient_id = $1
-        ORDER BY created_at ASC
+        ORDER BY created_at DESC
         LIMIT 1000
         "#,
     )
     .bind(&auth.id)
     .fetch_all(&state.db)
     .await?;
+    dm_rows.reverse();
+
+    let dm_ids: Vec<String> = dm_rows.iter().map(|m| m.0.clone()).collect();
+    let mut reactions_by_msg = fetch_reactions_by_messages(&state, &dm_ids).await?;
 
     let mut dm_shared_pack_ids: HashSet<String> = HashSet::new();
     let messages: Vec<DirectMessage> = dm_rows
         .into_iter()
         .map(|m| {
-            if let Some(ref pid) = m.7 {
+            if let Some(ref pid) = m.8 {
                 dm_shared_pack_ids.insert(pid.clone());
             }
             let peer_id = if m.1 == auth.id {
@@ -359,7 +402,8 @@ pub async fn bootstrap(
                 m.1.clone()
             };
             let video_meta: Option<MediaVideo> =
-                m.11.and_then(|v| serde_json::from_value(v).ok());
+                m.12.and_then(|v| serde_json::from_value(v).ok());
+            let reactions = reactions_by_msg.remove(&m.0).unwrap_or_default();
             DirectMessage {
                 id: m.0,
                 peer_id,
@@ -368,12 +412,14 @@ pub async fn bootstrap(
                 read: m.4.is_some(),
                 edited: if m.5 { Some(true) } else { None },
                 reply_to_id: m.6,
-                shared_pack_id: m.7,
-                shared_post_id: m.8,
-                image_data: m.9,
-                video_url: m.10,
+                forwarded_from_username: m.7,
+                shared_pack_id: m.8,
+                shared_post_id: m.9,
+                image_data: m.10,
+                video_url: m.11,
                 video_meta,
-                created_at: m.12,
+                reactions,
+                created_at: m.13,
             }
         })
         .collect();
@@ -443,19 +489,22 @@ pub async fn bootstrap(
             String,
             String,
             String,
+            bool,
             Value,
             Value,
             Option<String>,
             DateTime<Utc>,
             i64,
             bool,
+            Option<String>,
         ),
     >(
         r#"
         SELECT wp.id, wp.author_id, COALESCE(wp.wall_owner_id, wp.author_id) AS wall_owner_id,
-               wp.text, wp.images, wp.videos, wp.attached_pack_id, wp.created_at,
+               wp.text, wp.edited, wp.images, wp.videos, wp.attached_pack_id, wp.created_at,
                (SELECT COUNT(*) FROM wall_post_likes l WHERE l.post_id = wp.id) AS likes,
-               EXISTS(SELECT 1 FROM wall_post_likes l WHERE l.post_id = wp.id AND l.user_id = $1) AS liked_by_me
+               EXISTS(SELECT 1 FROM wall_post_likes l WHERE l.post_id = wp.id AND l.user_id = $1) AS liked_by_me,
+               wp.formatted_html
         FROM wall_posts wp
         ORDER BY wp.created_at DESC
         LIMIT 250
@@ -517,20 +566,22 @@ pub async fn bootstrap(
     let posts: Vec<WallPost> = post_rows
         .into_iter()
         .map(|p| {
-            let images: Vec<WallPostImage> = serde_json::from_value(p.4).unwrap_or_default();
-            let videos: Vec<MediaVideo> = serde_json::from_value(p.5).unwrap_or_default();
+            let images: Vec<WallPostImage> = serde_json::from_value(p.5).unwrap_or_default();
+            let videos: Vec<MediaVideo> = serde_json::from_value(p.6).unwrap_or_default();
             let comments = comments_by_post.remove(&p.0).unwrap_or_default();
             WallPost {
                 id: p.0,
                 author_id: p.1,
                 wall_owner_id: p.2,
                 text: p.3,
+                formatted_html: p.11,
+                edited: if p.4 { Some(true) } else { None },
                 images,
                 videos,
-                attached_pack_id: p.6,
-                created_at: p.7,
-                likes: p.8,
-                liked_by_me: p.9,
+                attached_pack_id: p.7,
+                created_at: p.8,
+                likes: p.9,
+                liked_by_me: p.10,
                 comments,
             }
         })
@@ -1023,11 +1074,40 @@ pub async fn update_peer_prefs(
     }
     if let Some(pin) = req.pinned_message_id {
         sqlx::query("UPDATE user_peer_prefs SET pinned_message_id = $1 WHERE user_id = $2 AND peer_id = $3")
-            .bind(pin)
+            .bind(&pin)
             .bind(&auth.id)
             .bind(&peer_id)
             .execute(&state.db)
             .await?;
+
+        // Sync pinned message to both sides of the DM (like Telegram)
+        sqlx::query(
+            r#"
+            INSERT INTO user_peer_prefs (user_id, peer_id, pinned_message_id)
+            VALUES ($1, $2, $3)
+            ON CONFLICT (user_id, peer_id) DO UPDATE SET pinned_message_id = EXCLUDED.pinned_message_id
+            "#,
+        )
+        .bind(&peer_id)
+        .bind(&auth.id)
+        .bind(&pin)
+        .execute(&state.db)
+        .await?;
+
+        state.hub.send_to_user(
+            &peer_id,
+            &WsServerEvent::MessagePinned {
+                peer_id: auth.id.clone(),
+                message_id: pin.clone(),
+            },
+        );
+        state.hub.send_to_user(
+            &auth.id,
+            &WsServerEvent::MessagePinned {
+                peer_id: peer_id.clone(),
+                message_id: pin,
+            },
+        );
     }
 
     Ok(Json(json!({ "ok": true })))
@@ -1040,6 +1120,7 @@ pub struct SendMessageRequest {
     #[serde(default)]
     pub text: String,
     pub reply_to_id: Option<String>,
+    pub forwarded_from_username: Option<String>,
     pub shared_pack_id: Option<String>,
     pub shared_post_id: Option<String>,
     pub image_data: Option<String>,
@@ -1070,14 +1151,21 @@ pub async fn send_message(
         .as_ref()
         .and_then(|v| serde_json::to_value(v).ok());
 
+    let forwarded_from = req
+        .forwarded_from_username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(64).collect::<String>());
+
     let id = format!("msg_{}", uuid::Uuid::new_v4().simple());
     let created_at = sqlx::query_scalar::<_, DateTime<Utc>>(
         r#"
         INSERT INTO direct_messages (
-            id, sender_id, recipient_id, text, reply_to_id, shared_pack_id,
-            shared_post_id, image_data, video_url, video_meta
+            id, sender_id, recipient_id, text, reply_to_id, forwarded_from_username,
+            shared_pack_id, shared_post_id, image_data, video_url, video_meta
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         RETURNING created_at
         "#,
     )
@@ -1086,6 +1174,7 @@ pub async fn send_message(
     .bind(&req.peer_id)
     .bind(&trimmed)
     .bind(&req.reply_to_id)
+    .bind(&forwarded_from)
     .bind(&req.shared_pack_id)
     .bind(&req.shared_post_id)
     .bind(&req.image_data)
@@ -1118,11 +1207,13 @@ pub async fn send_message(
         read: false,
         edited: None,
         reply_to_id: req.reply_to_id.clone(),
+        forwarded_from_username: forwarded_from.clone(),
         shared_pack_id: req.shared_pack_id.clone(),
         shared_post_id: req.shared_post_id.clone(),
         image_data: req.image_data.clone(),
         video_url: req.video_url.clone(),
         video_meta: req.video_meta.clone(),
+        reactions: vec![],
     };
 
     let for_recipient = DirectMessage {
@@ -1247,6 +1338,171 @@ pub async fn mark_conversation_read(
         );
     }
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct MessagesHistoryQuery {
+    pub before: Option<DateTime<Utc>>,
+    pub limit: Option<i64>,
+}
+
+pub async fn list_messages_history(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(peer_id): Path<String>,
+    Query(query): Query<MessagesHistoryQuery>,
+) -> ApiResult<Json<Value>> {
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+    let fetch_limit = limit + 1;
+
+    let mut rows = sqlx::query_as::<
+        _,
+        (
+            String,
+            String,
+            String,
+            String,
+            Option<DateTime<Utc>>,
+            bool,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<Value>,
+            DateTime<Utc>,
+        ),
+    >(
+        r#"
+        SELECT id, sender_id, recipient_id, text, read_at, edited, reply_to_id,
+               forwarded_from_username, shared_pack_id, shared_post_id, image_data,
+               video_url, video_meta, created_at
+        FROM direct_messages
+        WHERE ((sender_id = $1 AND recipient_id = $2) OR (sender_id = $2 AND recipient_id = $1))
+          AND ($3::timestamptz IS NULL OR created_at < $3)
+        ORDER BY created_at DESC
+        LIMIT $4
+        "#,
+    )
+    .bind(&auth.id)
+    .bind(&peer_id)
+    .bind(query.before)
+    .bind(fetch_limit)
+    .fetch_all(&state.db)
+    .await?;
+
+    let has_more = rows.len() as i64 > limit;
+    if has_more {
+        rows.truncate(limit as usize);
+    }
+    rows.reverse();
+
+    let ids: Vec<String> = rows.iter().map(|m| m.0.clone()).collect();
+    let mut reactions_by_msg = fetch_reactions_by_messages(&state, &ids).await?;
+
+    let messages: Vec<DirectMessage> = rows
+        .into_iter()
+        .map(|m| {
+            let video_meta: Option<MediaVideo> =
+                m.12.and_then(|v| serde_json::from_value(v).ok());
+            let reactions = reactions_by_msg.remove(&m.0).unwrap_or_default();
+            DirectMessage {
+                id: m.0,
+                peer_id: peer_id.clone(),
+                sender_id: m.1,
+                text: m.3,
+                read: m.4.is_some(),
+                edited: if m.5 { Some(true) } else { None },
+                reply_to_id: m.6,
+                forwarded_from_username: m.7,
+                shared_pack_id: m.8,
+                shared_post_id: m.9,
+                image_data: m.10,
+                video_url: m.11,
+                video_meta,
+                reactions,
+                created_at: m.13,
+            }
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "messages": messages,
+        "hasMore": has_more,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct ToggleReactionRequest {
+    pub emoji: String,
+}
+
+pub async fn toggle_message_reaction(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(message_id): Path<String>,
+    Json(req): Json<ToggleReactionRequest>,
+) -> ApiResult<Json<Value>> {
+    let emoji = req.emoji.trim().chars().take(16).collect::<String>();
+    if emoji.is_empty() {
+        return Err(ApiError::BadRequest("Emoji cannot be empty".into()));
+    }
+
+    let row = sqlx::query_as::<_, (String, String)>(
+        "SELECT sender_id, recipient_id FROM direct_messages WHERE id = $1 AND (sender_id = $2 OR recipient_id = $2)",
+    )
+    .bind(&message_id)
+    .bind(&auth.id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| ApiError::NotFound("Message not found".into()))?;
+
+    let other_id = if row.0 == auth.id { row.1 } else { row.0 };
+
+    let deleted = sqlx::query(
+        "DELETE FROM message_reactions WHERE message_id = $1 AND user_id = $2 AND emoji = $3",
+    )
+    .bind(&message_id)
+    .bind(&auth.id)
+    .bind(&emoji)
+    .execute(&state.db)
+    .await?;
+
+    if deleted.rows_affected() == 0 {
+        sqlx::query(
+            "INSERT INTO message_reactions (message_id, user_id, emoji) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        )
+        .bind(&message_id)
+        .bind(&auth.id)
+        .bind(&emoji)
+        .execute(&state.db)
+        .await?;
+    }
+
+    let reactions = fetch_reactions_by_messages(&state, std::slice::from_ref(&message_id))
+        .await?
+        .remove(&message_id)
+        .unwrap_or_default();
+
+    state.hub.send_to_user(
+        &other_id,
+        &WsServerEvent::MessageReaction {
+            id: message_id.clone(),
+            peer_id: auth.id.clone(),
+            reactions: reactions.clone(),
+        },
+    );
+    state.hub.send_to_user(
+        &auth.id,
+        &WsServerEvent::MessageReaction {
+            id: message_id,
+            peer_id: other_id,
+            reactions: reactions.clone(),
+        },
+    );
+
+    Ok(Json(json!({ "reactions": reactions })))
 }
 
 #[derive(Deserialize)]
@@ -1459,6 +1715,8 @@ pub async fn publish_pack_revision(
             wall_owner_id: auth.id,
             created_at,
             text,
+            formatted_html: None,
+            edited: None,
             images: vec![],
             videos: vec![],
             attached_pack_id: Some(pack_id),
@@ -1525,6 +1783,7 @@ pub async fn toggle_pack_like(
 pub struct CreatePostRequest {
     #[serde(default)]
     pub text: String,
+    pub formatted_html: Option<String>,
     #[serde(default)]
     pub images: Vec<WallPostImage>,
     #[serde(default)]
@@ -1575,12 +1834,13 @@ pub async fn create_wall_post(
     };
 
     let id = format!("post_{}", uuid::Uuid::new_v4().simple());
+    let formatted_html = if trimmed.is_empty() { None } else { req.formatted_html };
     let images_json = serde_json::to_value(&req.images).unwrap_or_else(|_| json!([]));
     let videos_json = serde_json::to_value(&req.videos).unwrap_or_else(|_| json!([]));
     let created_at = sqlx::query_scalar::<_, DateTime<Utc>>(
         r#"
-        INSERT INTO wall_posts (id, author_id, wall_owner_id, text, images, videos, attached_pack_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        INSERT INTO wall_posts (id, author_id, wall_owner_id, text, images, videos, attached_pack_id, formatted_html)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         RETURNING created_at
         "#,
     )
@@ -1591,6 +1851,7 @@ pub async fn create_wall_post(
     .bind(&images_json)
     .bind(&videos_json)
     .bind(&req.attached_pack_id)
+    .bind(&formatted_html)
     .fetch_one(&state.db)
     .await?;
 
@@ -1600,6 +1861,8 @@ pub async fn create_wall_post(
         wall_owner_id,
         created_at,
         text: trimmed,
+        formatted_html,
+        edited: None,
         images: req.images,
         videos: req.videos,
         attached_pack_id: req.attached_pack_id,
@@ -1611,6 +1874,51 @@ pub async fn create_wall_post(
     state.hub.broadcast_all(&WsServerEvent::PostCreated(post.clone()));
 
     Ok(Json(post))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditPostRequest {
+    pub text: String,
+    pub formatted_html: Option<String>,
+}
+
+pub async fn edit_wall_post(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(post_id): Path<String>,
+    Json(req): Json<EditPostRequest>,
+) -> ApiResult<Json<Value>> {
+    let trimmed = req.text.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(ApiError::BadRequest("Post text cannot be empty".into()));
+    }
+
+    let res = sqlx::query(
+        "UPDATE wall_posts SET text = $1, formatted_html = $2, edited = TRUE WHERE id = $3 AND author_id = $4",
+    )
+    .bind(&trimmed)
+    .bind(&req.formatted_html)
+    .bind(&post_id)
+    .bind(&auth.id)
+    .execute(&state.db)
+    .await?;
+
+    if res.rows_affected() == 0 {
+        return Err(ApiError::NotFound("Post not found".into()));
+    }
+
+    state.hub.broadcast_all(&WsServerEvent::PostUpdated {
+        post_id,
+        text: trimmed.clone(),
+        formatted_html: req.formatted_html.clone(),
+    });
+
+    Ok(Json(json!({
+        "ok": true,
+        "text": trimmed,
+        "formattedHtml": req.formatted_html,
+    })))
 }
 
 pub async fn delete_wall_post(
@@ -1792,6 +2100,36 @@ pub async fn toggle_comment_like(
     }
 
     Ok(Json(json!({ "likedByMe": liked, "likes": likes })))
+}
+
+pub async fn delete_post_comment(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(comment_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let post_id = sqlx::query_scalar::<_, String>(
+        r#"
+        DELETE FROM wall_comments wc
+        USING wall_posts wp
+        WHERE wc.id = $1
+          AND wp.id = wc.post_id
+          AND (wc.author_id = $2 OR wp.author_id = $2 OR wp.wall_owner_id = $2)
+        RETURNING wc.post_id
+        "#,
+    )
+    .bind(&comment_id)
+    .bind(&auth.id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    if let Some(post_id) = post_id {
+        state.hub.broadcast_all(&WsServerEvent::CommentDeleted {
+            post_id,
+            comment_id,
+        });
+    }
+
+    Ok(Json(json!({ "ok": true })))
 }
 
 // ---------- Media & Video Uploads (up to 100 MB, S3 presigned + fallback) ----------

@@ -25,7 +25,7 @@ export function InstancePickerTrigger({
         event.currentTarget.focus();
         onOpen();
       }}
-      className={`flex w-full cursor-pointer items-center gap-3 px-4 text-[13px] enabled:hover:bg-white/[0.035] focus-visible:-outline-offset-2 disabled:cursor-default disabled:opacity-60 ${tall ? "min-h-15" : "min-h-12"}`}
+      className={`flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-[13px] enabled:hover:bg-white/[0.035] focus-visible:-outline-offset-2 disabled:cursor-default disabled:opacity-60 ${tall ? "min-h-15" : "min-h-12"}`}
     >
       <span aria-hidden="true" className="shrink-0 text-(--text-muted)">{icon}</span>
       <span className="flex-1 text-left">{label}</span>

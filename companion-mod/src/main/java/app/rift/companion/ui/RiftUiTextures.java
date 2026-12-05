@@ -41,6 +41,7 @@ public final class RiftUiTextures {
     public static final int BORDER_STRONG   = 0x3CFFFFFF; // ~24% white
 
     // ---- Warm Rift Text Hierarchy ----
+    public static final int FONT_CAP_H      = 7;
     public static final int TEXT_PRIMARY    = 0xFFF6F1E9;
     public static final int TEXT_SECONDARY  = 0xFFBBB9B3;
     public static final int TEXT_MUTED      = 0xFFA4A29C;
@@ -169,6 +170,82 @@ public final class RiftUiTextures {
         drawPanel(g, x, y, w, h, bg, border);
     }
 
+    /** Optical vertical center Y for Minecraft's 7px cap-height bitmap font (shadow=false). */
+    public static int centerTextY(int rectY, int rectH) {
+        return rectY + (rectH - FONT_CAP_H) / 2;
+    }
+
+    /** Draws left-aligned text optically centered vertically inside a box, always without drop shadow. */
+    public static void drawTextCenteredY(GuiGraphicsExtractor g, Font font, String text, int x, int rectY, int rectH, int color) {
+        g.text(font, text, x, centerTextY(rectY, rectH), color, false);
+    }
+
+    public static void drawTextCenteredY(GuiGraphicsExtractor g, Font font, net.minecraft.network.chat.Component text, int x, int rectY, int rectH, int color) {
+        g.text(font, text, x, centerTextY(rectY, rectH), color, false);
+    }
+
+    /** Draws horizontally centered text at an explicit Y coordinate, ALWAYS without drop shadow. */
+    public static void drawCenteredText(GuiGraphicsExtractor g, Font font, String text, int centerX, int y, int color) {
+        g.text(font, text, centerX - font.width(text) / 2, y, color, false);
+    }
+
+    public static void drawCenteredText(GuiGraphicsExtractor g, Font font, net.minecraft.network.chat.Component text, int centerX, int y, int color) {
+        g.text(font, text, centerX - font.width(text) / 2, y, color, false);
+    }
+
+    /** Draws text perfectly centered both horizontally and optically vertically inside a rectangle (no shadow). */
+    public static void drawTextCentered(
+            GuiGraphicsExtractor g,
+            Font font,
+            String text,
+            int rectX,
+            int rectY,
+            int rectW,
+            int rectH,
+            int color
+    ) {
+        int tx = rectX + (rectW - font.width(text)) / 2;
+        int ty = centerTextY(rectY, rectH);
+        g.text(font, text, tx, ty, color, false);
+    }
+
+    public static void drawTextCentered(
+            GuiGraphicsExtractor g,
+            Font font,
+            net.minecraft.network.chat.Component text,
+            int rectX,
+            int rectY,
+            int rectW,
+            int rectH,
+            int color
+    ) {
+        int tx = rectX + (rectW - font.width(text)) / 2;
+        int ty = centerTextY(rectY, rectH);
+        g.text(font, text, tx, ty, color, false);
+    }
+
+    /** Draws a 1:1 native 11x11 pixel icon + label centered together horizontally and vertically inside a button. */
+    public static void drawIconTextCentered(
+            GuiGraphicsExtractor g,
+            Font font,
+            RiftIcons.Icon icon,
+            String text,
+            int gap,
+            int rectX,
+            int rectY,
+            int rectW,
+            int rectH,
+            int iconColor,
+            int textColor
+    ) {
+        int tw = font.width(text);
+        int totalW = RiftIcons.NATIVE_SIZE + gap + tw;
+        int startX = rectX + (rectW - totalW) / 2;
+        int iconY = rectY + (rectH - RiftIcons.NATIVE_SIZE) / 2;
+        RiftIcons.draw(g, icon, startX, iconY, iconColor);
+        g.text(font, text, startX + RiftIcons.NATIVE_SIZE + gap, centerTextY(rectY, rectH), textColor, false);
+    }
+
     /** Compact square tag / badge. */
     public static void drawTag(
             GuiGraphicsExtractor g,
@@ -184,7 +261,7 @@ public final class RiftUiTextures {
         int padX = 5;
         int w = font.width(text) + padX * 2;
         drawPanel(g, x, y, w, h, bg, border);
-        g.text(font, text, x + padX, y + (h - 7) / 2, textColor, false);
+        drawTextCentered(g, font, text, x, y, w, h, textColor);
     }
 
     /** Crisp square Rift toggle switch (flat track + square sliding knob). */

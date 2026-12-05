@@ -56,9 +56,28 @@ pub enum CompanionClientMessage {
         #[serde(default)]
         reply_to_id: Option<String>,
         #[serde(default)]
+        forwarded_from_username: Option<String>,
+        #[serde(default)]
         shared_pack_id: Option<String>,
         #[serde(default)]
+        shared_post_id: Option<String>,
+        #[serde(default)]
         image_data: Option<String>,
+    },
+    EditMessage {
+        message_id: String,
+        text: String,
+    },
+    DeleteMessage {
+        message_id: String,
+    },
+    TogglePinMessage {
+        peer_id: String,
+        message_id: String,
+    },
+    ToggleMessageReaction {
+        message_id: String,
+        emoji: String,
     },
     MarkRead {
         peer_id: String,
@@ -69,6 +88,14 @@ pub enum CompanionClientMessage {
     },
     SetPresenceStatus {
         status: String,
+    },
+    UpdateMyProfile {
+        #[serde(default)]
+        bio: Option<String>,
+        #[serde(default)]
+        banner_preset: Option<String>,
+        #[serde(default)]
+        presence: Option<String>,
     },
     FriendAction {
         player_id: String,
@@ -82,6 +109,39 @@ pub enum CompanionClientMessage {
         text: String,
         #[serde(default)]
         image_data: Option<String>,
+        #[serde(default)]
+        attached_pack_id: Option<String>,
+        #[serde(default)]
+        wall_owner_id: Option<String>,
+    },
+    EditWallPost {
+        post_id: String,
+        text: String,
+    },
+    DeleteWallPost {
+        post_id: String,
+    },
+    TogglePostLike {
+        post_id: String,
+    },
+    AddPostComment {
+        post_id: String,
+        text: String,
+        #[serde(default)]
+        parent_id: Option<String>,
+        #[serde(default)]
+        reply_to_id: Option<String>,
+    },
+    DeletePostComment {
+        post_id: String,
+        comment_id: String,
+    },
+    ToggleCommentLike {
+        post_id: String,
+        comment_id: String,
+    },
+    TogglePackLike {
+        pack_id: String,
     },
     OpenLauncherPage {
         section: String,
@@ -128,6 +188,8 @@ struct IpcInner {
     clients: HashMap<String, mpsc::UnboundedSender<String>>,
     /// Latest JSON state snapshot pushed by the frontend, replayed to newly connected mods.
     last_snapshot_json: Option<String>,
+    /// Per-instance cached snapshots when multiple Minecraft windows are running.
+    last_snapshots_by_instance: HashMap<String, String>,
     /// Event sink installed by the host (Tauri) to deliver events to the UI.
     event_sink: Option<CompanionEventSink>,
 }
@@ -249,6 +311,23 @@ impl CompanionIpcServer {
         }
     }
 
+    /// Updates and sends a tailored `state_snapshot` JSON payload to a specific connected instance.
+    pub fn send_snapshot_to(&self, instance_id: &str, snapshot_json: String) {
+        let sender = {
+            let Ok(mut guard) = self.inner.lock() else {
+                return;
+            };
+            guard
+                .last_snapshots_by_instance
+                .insert(instance_id.to_string(), snapshot_json.clone());
+            guard.last_snapshot_json = Some(snapshot_json.clone());
+            guard.clients.get(instance_id).cloned()
+        };
+        if let Some(tx) = sender {
+            let _ = tx.send(snapshot_json);
+        }
+    }
+
     /// Sends an arbitrary JSON message (e.g. a `toast`) to all connected mods or a single instance.
     pub fn send_json(&self, instance_id: Option<&str>, payload_json: String) {
         let senders: Vec<mpsc::UnboundedSender<String>> = {
@@ -310,12 +389,17 @@ async fn handle_connection(stream: tokio::net::TcpStream, inner: Arc<Mutex<IpcIn
         guard.tokens.get(&token).cloned().map(|reg| {
             let (tx, rx) = mpsc::unbounded_channel::<String>();
             guard.clients.insert(reg.instance_id.clone(), tx.clone());
+            let cached_snapshot = guard
+                .last_snapshots_by_instance
+                .get(&reg.instance_id)
+                .cloned()
+                .or_else(|| guard.last_snapshot_json.clone());
             (
                 reg.instance_id,
                 reg.instance_name,
                 tx,
                 rx,
-                guard.last_snapshot_json.clone(),
+                cached_snapshot,
                 guard.event_sink.clone(),
             )
         })

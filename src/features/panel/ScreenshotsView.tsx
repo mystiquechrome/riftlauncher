@@ -273,7 +273,7 @@ function ScreenshotCard({
             <button
               type="button"
               onClick={() => setConfirmDelete(false)}
-              className="h-7 px-3 rounded-lg bg-white/[0.1] hover:bg-white/[0.18] text-[11.5px] text-white/85 cursor-pointer"
+              className="h-7 px-3 rounded-lg bg-white/[0.1] hover:bg-white/[0.18] text-[11.5px] leading-none text-white/85 inline-flex items-center justify-center cursor-pointer"
             >
               {t("cancel")}
             </button>
@@ -281,7 +281,7 @@ function ScreenshotCard({
               type="button"
               disabled={isDeleting}
               onClick={onDelete}
-              className="h-7 px-3 rounded-lg bg-danger hover:bg-danger-hover text-[11.5px] font-medium text-white cursor-pointer disabled:opacity-50"
+              className="h-7 px-3 rounded-lg bg-danger hover:bg-danger-hover text-[11.5px] leading-none font-medium text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
             >
               {t("delete")}
             </button>
@@ -556,7 +556,7 @@ function ScreenshotLightbox({
             ) : (
               <Copy className="w-3.5 h-3.5" />
             )}
-            <span className="hidden sm:inline">{t("screenshotsCopyImage")}</span>
+            <span className="hidden md:inline">{t("screenshotsCopyImage")}</span>
           </button>
 
           {isTauriRuntime() && (
@@ -567,7 +567,7 @@ function ScreenshotLightbox({
               className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11.5px] text-white/80 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <FolderOpen className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t("screenshotsReveal")}</span>
+              <span className="hidden md:inline">{t("screenshotsReveal")}</span>
             </button>
           )}
 
@@ -631,14 +631,14 @@ function ScreenshotLightbox({
 
         <div
           onClick={(e) => e.stopPropagation()}
-          className="relative max-w-full max-h-full flex items-center justify-center"
+          className="relative min-w-0 min-h-0 w-full h-full flex items-center justify-center"
         >
           {src ? (
             <img
               src={src}
               alt={current.fileName}
               draggable={false}
-              className="max-h-[calc(100vh-164px)] max-w-[calc(100vw-124px)] rounded-xl object-contain border border-white/[0.1] shadow-[0_24px_80px_rgba(0,0,0,0.75)]"
+              className="max-h-full max-w-full rounded-xl object-contain border border-white/[0.1] shadow-[0_24px_80px_rgba(0,0,0,0.75)]"
             />
           ) : (
             <div className="w-[360px] h-[200px] rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center">
@@ -670,19 +670,21 @@ function ScreenshotLightbox({
       {hasMultiple && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="shrink-0 px-4 py-2.5 border-t border-white/[0.06] flex items-center justify-center gap-1.5 overflow-x-auto"
+          className="shrink-0 px-4 py-2.5 border-t border-white/[0.06] flex overflow-x-auto rift-scroll-viewport"
         >
-          {stripItems.map((item, idx) => {
-            const realIndex = stripStart + idx;
-            return (
-              <FilmstripThumb
-                key={item.id}
-                item={item}
-                active={realIndex === safeIdx}
-                onClick={() => onIndexChange(realIndex)}
-              />
-            );
-          })}
+          <div className="mx-auto flex items-center gap-1.5">
+            {stripItems.map((item, idx) => {
+              const realIndex = stripStart + idx;
+              return (
+                <FilmstripThumb
+                  key={item.id}
+                  item={item}
+                  active={realIndex === safeIdx}
+                  onClick={() => onIndexChange(realIndex)}
+                />
+              );
+            })}
+          </div>
         </div>
       )}
     </div>,
@@ -859,8 +861,8 @@ export function ScreenshotsView({ instances }: ScreenshotsViewProps) {
 
   const gridClass =
     density === "compact"
-      ? "grid grid-cols-2 @[640px]:grid-cols-3 @[960px]:grid-cols-4 gap-2.5"
-      : "grid grid-cols-1 @[520px]:grid-cols-2 @[880px]:grid-cols-3 gap-3";
+      ? "grid grid-cols-2 @[640px]:grid-cols-3 @[960px]:grid-cols-4 @[1280px]:grid-cols-5 gap-2.5"
+      : "grid grid-cols-1 @[520px]:grid-cols-2 @[880px]:grid-cols-3 @[1200px]:grid-cols-4 gap-3";
 
   return (
     <div className="h-full flex flex-col">

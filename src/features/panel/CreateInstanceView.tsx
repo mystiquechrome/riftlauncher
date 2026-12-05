@@ -10,6 +10,7 @@ import {
   Layers2,
   Plus,
   SlidersHorizontal,
+  Sparkles,
   Upload,
   X,
 } from "@/shared/ui/icons";
@@ -44,6 +45,10 @@ import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
 import { ModpackCatalogView } from "@/features/panel/ModpackCatalogView";
 import { MrpackImportView } from "@/features/panel/MrpackImportView";
+import {
+  COMPANION_OVERVIEW_QUERY_KEY,
+  useCompanionOverview,
+} from "@/features/panel/useCompanionStatus";
 
 interface CreateInstanceViewProps {
   versions: MinecraftVersionSummary[];
@@ -82,6 +87,8 @@ export function CreateInstanceView({
   );
   const applyMcPreset =
     applyPresetOverride ?? (globalMcPreset?.defaultMode ?? "once") !== "off";
+  const { data: companionOverview } = useCompanionOverview();
+  const [installCompanion, setInstallCompanion] = useState(true);
   const draft = useLauncherStore((s) => s.createInstanceDraft);
   const updateDraft = useLauncherStore((s) => s.updateCreateInstanceDraft);
   const resetDraft = useLauncherStore((s) => s.resetCreateInstanceDraft);
@@ -234,16 +241,47 @@ export function CreateInstanceView({
       staleTime: 1000 * 60 * 15,
     });
 
+  const supportedCompanionMcVersions =
+    companionOverview?.supportedMcVersions ?? [];
+  const isCompanionCompatible =
+    loader === "fabric" &&
+    supportedCompanionMcVersions.some(
+      (v) => selectedVersion === v || selectedVersion.startsWith(`${v}.`)
+    );
+
   const mutation = useMutation({
     mutationFn: riftApi.createInstance,
     onSuccess: (created) => {
       queryClient.setQueryData<Instance[]>(["instances"], (old) =>
         old ? [created, ...old] : [created]
       );
+      const shouldInstallCompanion = isCompanionCompatible && installCompanion;
       resetDraft();
       selectInstance(created.id);
       void queryClient.invalidateQueries({ queryKey: ["instances"] });
+      void queryClient.invalidateQueries({ queryKey: COMPANION_OVERVIEW_QUERY_KEY });
       pushToast(`${t("createdToast")} ${created.name}`);
+      if (shouldInstallCompanion) {
+        void riftApi
+          .installOrUpdateCompanion(created.id)
+          .then((res) => {
+            void queryClient.invalidateQueries({
+              queryKey: ["instance-mods", created.id],
+            });
+            void queryClient.invalidateQueries({
+              queryKey: COMPANION_OVERVIEW_QUERY_KEY,
+            });
+            void queryClient.invalidateQueries({ queryKey: ["instances"] });
+            if (res.fabricApiError) {
+              pushToast(t("companionFapiWarnToast"), "error");
+            } else if (res.fabricApiInstalled) {
+              pushToast(t("companionInstalledWithFapiToast"));
+            } else {
+              pushToast(t("companionInstalledToast"));
+            }
+          })
+          .catch((err) => pushToast(err, "error"));
+      }
     },
     onError: (err) => pushToast(err, "error"),
   });
@@ -373,7 +411,12 @@ export function CreateInstanceView({
         />
 
         {/* Centered source choice list */}
-        <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-3">
+        <ScrollArea
+          className="flex-1 min-h-0"
+          contentClassName="items-center justify-center px-3 py-3"
+          trackInset={4}
+          fadeEdges
+        >
           <div className="w-full max-w-[390px] space-y-4">
             <div className="space-y-1.5">
               {/* Custom version & modloader */}
@@ -458,7 +501,7 @@ export function CreateInstanceView({
               </div>
             </div>
           </div>
-        </div>
+        </ScrollArea>
 
         {/* Subtle drag-drop footer hint */}
         <div className="shrink-0 text-center pb-0.5">
@@ -635,10 +678,10 @@ export function CreateInstanceView({
             <button
               type="button"
               onClick={openGameSettings}
-              className="h-6.5 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.11] text-[11px] text-white/70 hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
+              className="h-6.5 pl-2.5 pr-2 rounded-md bg-white/[0.05] hover:bg-white/[0.11] text-[11px] leading-none text-white/70 hover:text-white inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
             >
               <span>{t("mcSettingsConfigure")}</span>
-              <ArrowUpRight className="w-3 h-3 opacity-65" />
+              <ArrowUpRight className="w-3 h-3 opacity-65 shrink-0" />
             </button>
             <Switch
               checked={applyMcPreset}
@@ -647,6 +690,51 @@ export function CreateInstanceView({
             />
           </div>
         </div>
+
+        {/* Built-in Rift Companion mod toggle */}
+        {supportedCompanionMcVersions.length > 0 && (
+          <div
+            className={`mt-2.5 rounded-xl border border-(--border-default) bg-(--bg-control) px-3.5 py-2.5 flex items-center justify-between gap-3 transition-opacity ${
+              isCompanionCompatible ? "opacity-100" : "opacity-55"
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Sparkles
+                className={`size-4 shrink-0 ${
+                  isCompanionCompatible
+                    ? "text-accent-text"
+                    : "text-(--text-muted)"
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[12.5px] font-medium text-(--text-primary) truncate">
+                    {t("companionCreateToggleTitle")}
+                  </span>
+                  {companionOverview?.bundledVersion && (
+                    <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent-text text-[10px] font-mono tabular-nums leading-none shrink-0">
+                      v{companionOverview.bundledVersion}
+                    </span>
+                  )}
+                </div>
+                <div className="text-[11px] text-(--text-muted) truncate mt-0.5">
+                  {isCompanionCompatible
+                    ? t("companionCreateToggleDesc")
+                    : `${t("companionCreateOnlyHint")} ${supportedCompanionMcVersions.join(", ")}`}
+                </div>
+              </div>
+            </div>
+
+            <div className="shrink-0">
+              <Switch
+                checked={isCompanionCompatible && installCompanion}
+                disabled={!isCompanionCompatible}
+                onChange={(checked) => setInstallCompanion(checked)}
+                ariaLabel={t("companionCreateToggleTitle")}
+              />
+            </div>
+          </div>
+        )}
 
         <div className="mt-5 flex justify-end">
           <button

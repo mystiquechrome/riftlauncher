@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod companion;
 pub mod content;
 pub mod diagnostics;
 pub mod error;

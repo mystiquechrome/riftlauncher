@@ -166,11 +166,42 @@ export interface LastRunRecord {
   crashDismissed?: boolean;
 }
 
+export type NotificationKind =
+  | "system"
+  | "error"
+  | "message"
+  | "friend_request";
+
 export interface ToastItem {
   id: string;
+  kind: NotificationKind;
+  title?: string;
   message: string;
   detail?: string;
   tone: "neutral" | "error";
+  playerId?: string;
+  avatarUrl?: string | null;
+}
+
+export interface NotificationItem {
+  id: string;
+  kind: NotificationKind;
+  title?: string;
+  message: string;
+  detail?: string;
+  createdAt: number;
+  unread: boolean;
+  count: number;
+  playerId?: string;
+  avatarUrl?: string | null;
+}
+
+export interface PushPlayerNotificationInput {
+  kind: "message" | "friend_request";
+  playerId: string;
+  title: string;
+  message: string;
+  avatarUrl?: string | null;
 }
 
 const LANG_STORAGE_KEY = "rift_language";
@@ -240,6 +271,8 @@ interface LauncherUiState {
   lastRuns: Record<string, LastRunRecord>;
   offlineFallbackOffers: Record<string, { reason: string; offeredAt: number }>;
   toasts: ToastItem[];
+  notifications: NotificationItem[];
+  notificationCenterOpen: boolean;
   language: Language;
   accentColor: string;
   uiScale: number;
@@ -299,7 +332,14 @@ interface LauncherUiState {
   setOfflineFallbackOffer: (instanceId: string, reason: string) => void;
   clearOfflineFallbackOffer: (instanceId: string) => void;
   pushToast: (message: unknown, tone?: ToastItem["tone"]) => void;
+  pushPlayerNotification: (input: PushPlayerNotificationInput) => void;
   dismissToast: (id: string) => void;
+  setNotificationCenterOpen: (open: boolean) => void;
+  toggleNotificationCenter: () => void;
+  markAllNotificationsRead: () => void;
+  markPlayerNotificationsRead: (playerId: string) => void;
+  removeNotification: (id: string) => void;
+  clearNotifications: () => void;
 }
 
 export const useLauncherStore = create<LauncherUiState>((set, get) => ({
@@ -324,6 +364,8 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
   lastRuns: {},
   offlineFallbackOffers: {},
   toasts: [],
+  notifications: [],
+  notificationCenterOpen: false,
   language: readInitialLanguage(),
   accentColor: DEFAULT_ACCENT_COLOR,
   uiScale: INITIAL_UI_SCALE,
@@ -795,17 +837,136 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
       tone === "error" ? formatErrorMessage(rawMessage) : String(rawMessage);
     const detail =
       tone === "error" && fullRaw !== message ? fullRaw : undefined;
+    const kind: NotificationKind = tone === "error" ? "error" : "system";
+    const now = Date.now();
+    const isCenterOpen = get().notificationCenterOpen;
 
-    set((state) => ({
-      toasts: [...state.toasts.slice(-2), { id, message, detail, tone }],
-    }));
+    set((state) => {
+      const head = state.notifications[0];
+      let nextNotifications: NotificationItem[];
+      if (
+        head &&
+        head.kind === kind &&
+        head.message === message &&
+        head.detail === detail &&
+        !head.title
+      ) {
+        nextNotifications = [
+          {
+            ...head,
+            id,
+            createdAt: now,
+            count: head.count + 1,
+            unread: !state.notificationCenterOpen,
+          },
+          ...state.notifications.slice(1),
+        ];
+      } else {
+        nextNotifications = [
+          {
+            id,
+            kind,
+            message,
+            detail,
+            createdAt: now,
+            unread: !state.notificationCenterOpen,
+            count: 1,
+          },
+          ...state.notifications,
+        ].slice(0, 40);
+      }
 
-    if (tone === "neutral") {
+      const nextToasts = state.notificationCenterOpen
+        ? state.toasts
+        : [
+            ...state.toasts.slice(-4),
+            { id, kind, message, detail, tone },
+          ];
+
+      return {
+        toasts: nextToasts,
+        notifications: nextNotifications,
+      };
+    });
+
+    if (tone === "neutral" && !isCenterOpen) {
       window.setTimeout(() => {
         set((state) => ({
           toasts: state.toasts.filter((t) => t.id !== id),
         }));
-      }, 2800);
+      }, 3000);
+    }
+  },
+
+  pushPlayerNotification: (input) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const now = Date.now();
+    const isCenterOpen = get().notificationCenterOpen;
+
+    set((state) => {
+      const head = state.notifications[0];
+      let nextNotifications: NotificationItem[];
+      if (
+        head &&
+        head.kind === input.kind &&
+        head.playerId === input.playerId &&
+        head.message === input.message
+      ) {
+        nextNotifications = [
+          {
+            ...head,
+            id,
+            createdAt: now,
+            count: head.count + 1,
+            unread: !state.notificationCenterOpen,
+            avatarUrl: input.avatarUrl ?? head.avatarUrl,
+          },
+          ...state.notifications.slice(1),
+        ];
+      } else {
+        nextNotifications = [
+          {
+            id,
+            kind: input.kind,
+            title: input.title,
+            message: input.message,
+            createdAt: now,
+            unread: !state.notificationCenterOpen,
+            count: 1,
+            playerId: input.playerId,
+            avatarUrl: input.avatarUrl ?? null,
+          },
+          ...state.notifications,
+        ].slice(0, 40);
+      }
+
+      const nextToasts = state.notificationCenterOpen
+        ? state.toasts
+        : [
+            ...state.toasts.slice(-4),
+            {
+              id,
+              kind: input.kind,
+              title: input.title,
+              message: input.message,
+              tone: "neutral" as const,
+              playerId: input.playerId,
+              avatarUrl: input.avatarUrl ?? null,
+            },
+          ];
+
+      return {
+        toasts: nextToasts,
+        notifications: nextNotifications,
+      };
+    });
+
+    if (!isCenterOpen) {
+      window.setTimeout(() => {
+        set((state) => ({
+          toasts: state.toasts.filter((t) => t.id !== id),
+        }));
+      }, 4200);
     }
   },
 
@@ -813,6 +974,50 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
     set((state) => ({
       toasts: state.toasts.filter((t) => t.id !== id),
     })),
+
+  setNotificationCenterOpen: (open) =>
+    set((state) => ({
+      notificationCenterOpen: open,
+      ...(open
+        ? {
+            toasts: [],
+            notifications: state.notifications.map((n) =>
+              n.unread ? { ...n, unread: false } : n
+            ),
+          }
+        : {}),
+    })),
+
+  toggleNotificationCenter: () => {
+    const next = !get().notificationCenterOpen;
+    get().setNotificationCenterOpen(next);
+  },
+
+  markAllNotificationsRead: () =>
+    set((state) => ({
+      notifications: state.notifications.map((n) =>
+        n.unread ? { ...n, unread: false } : n
+      ),
+    })),
+
+  markPlayerNotificationsRead: (playerId) =>
+    set((state) => ({
+      toasts: state.toasts.filter((t) => t.playerId !== playerId),
+      notifications: state.notifications.map((n) =>
+        n.playerId === playerId && n.unread ? { ...n, unread: false } : n
+      ),
+    })),
+
+  removeNotification: (id) =>
+    set((state) => ({
+      notifications: state.notifications.filter((n) => n.id !== id),
+    })),
+
+  clearNotifications: () =>
+    set({
+      notifications: [],
+      toasts: [],
+    }),
 }));
 
 export function useT() {

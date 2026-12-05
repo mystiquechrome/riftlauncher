@@ -1,14 +1,18 @@
-import { useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   ChevronDown,
   ChevronUp,
   Heart,
   MessageSquare,
+  Pencil,
+  Reply,
   Send,
   Trash2,
   Video,
   X,
 } from "@/shared/ui/icons";
+import { ConfirmMorphIconButton } from "@/shared/ui/ConfirmMorphButton";
 import type { Account } from "@/shared/types";
 import type { LightboxImageItem } from "@/shared/ui/ImageLightbox";
 import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
@@ -17,6 +21,8 @@ import { resolveRiftMediaUrl } from "@/features/players/backendApi";
 import { DEMO_HEADS } from "@/features/players/demoArt";
 import { PlayerAvatar } from "@/features/players/PlayerAvatar";
 import { formatShortRelativeTime } from "@/features/players/time";
+import { WallPostEditor } from "@/features/players/WallPostEditor";
+import { sanitizeWallPostHtml, WALL_POST_TEXT_LAYOUT, type WallPostText } from "@/features/players/wallPostText";
 import type {
   MyProfileSettings,
   PlayerProfile,
@@ -26,6 +32,7 @@ import type {
 } from "@/features/players/types";
 
 const COMMENTS_PREVIEW_LIMIT = 4;
+const russianPluralRules = new Intl.PluralRules("ru");
 
 function formatBytesMb(bytes: number): string {
   if (!bytes || bytes <= 0) return "";
@@ -36,22 +43,26 @@ function formatBytesMb(bytes: number): string {
 
 function formatRepliesToggleLabel(count: number, lang: string): string {
   if (lang === "ru") {
-    const mod10 = count % 10;
-    const mod100 = count % 100;
-    let word = "ответов";
-    if (mod10 === 1 && mod100 !== 11) word = "ответ";
-    else if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
-      word = "ответа";
-    }
+    const plural = russianPluralRules.select(count);
+    const word = plural === "one" ? "ответ" : plural === "few" ? "ответа" : "ответов";
     return `Показать ${count} ${word}`;
   }
   return count === 1 ? "View 1 reply" : `View ${count} replies`;
 }
 
-interface ReplyTarget {
+function formatMoreCommentsLabel(count: number, lang: string): string {
+  if (lang === "ru") {
+    const plural = russianPluralRules.select(count);
+    const word = plural === "one" ? "комментарий" : plural === "few" ? "комментария" : "комментариев";
+    return `Ещё ${count} ${word}`;
+  }
+  return `${count} more ${count === 1 ? "comment" : "comments"}`;
+}
+
+interface CommentReply {
   parentId: string;
   replyToId: string;
-  username: string;
+  draft: string;
 }
 
 interface ProfileWallPostCardProps {
@@ -65,6 +76,7 @@ interface ProfileWallPostCardProps {
   renderPackStatusChip: (pack: SharedModpack) => React.ReactNode;
   onOpenProfile: (playerId: string) => void;
   onOpenPack: (packId: string) => void;
+  onEditPost?: (postId: string, text: string, formattedHtml?: string | null) => void;
   onDeletePost: (postId: string) => void;
   onTogglePostLike: (postId: string) => void;
   onAddComment: (
@@ -72,6 +84,7 @@ interface ProfileWallPostCardProps {
     text: string,
     reply?: { parentId?: string | null; replyToId?: string | null }
   ) => void;
+  onDeleteComment?: (postId: string, commentId: string) => void;
   onToggleCommentLike: (postId: string, commentId: string) => void;
   onSharePost: (post: WallPost) => void;
   onOpenLightbox: (images: LightboxImageItem[], index: number) => void;
@@ -88,9 +101,11 @@ export function ProfileWallPostCard({
   renderPackStatusChip,
   onOpenProfile,
   onOpenPack,
+  onEditPost,
   onDeletePost,
   onTogglePostLike,
   onAddComment,
+  onDeleteComment,
   onToggleCommentLike,
   onSharePost,
   onOpenLightbox,
@@ -99,9 +114,22 @@ export function ProfileWallPostCard({
   const [commentsOpen, setCommentsOpen] = useState(post.comments.length > 0);
   const [commentsExpanded, setCommentsExpanded] = useState(false);
   const [expandedThreads, setExpandedThreads] = useState<Record<string, boolean>>({});
-  const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
+  const [commentReply, setCommentReply] = useState<CommentReply | null>(null);
   const [commentDraft, setCommentDraft] = useState("");
+  const [editingPost, setEditingPost] = useState(false);
+  const [editPostDraft, setEditPostDraft] = useState<WallPostText>({ text: post.text });
   const commentInputRef = useRef<HTMLInputElement>(null);
+  const replyInputRef = useRef<HTMLInputElement>(null);
+  const replyButtonRef = useRef<HTMLButtonElement>(null);
+  const commentsListId = useId();
+  const replyFormId = useId();
+  const formattedHtml = useMemo(() => sanitizeWallPostHtml(post.formattedHtml), [post.formattedHtml]);
+
+  const savePostEdit = () => {
+    if (!editPostDraft.text.trim()) return;
+    onEditPost?.(post.id, editPostDraft.text, editPostDraft.formattedHtml);
+    setEditingPost(false);
+  };
 
   const resolveUser = (uid: string) => {
     if (uid === "me") {
@@ -144,27 +172,29 @@ export function ProfileWallPostCard({
     return { rootComments: roots, repliesByRoot: replies, commentById: byId };
   }, [post.comments]);
 
-  const hasHiddenComments = rootComments.length > COMMENTS_PREVIEW_LIMIT;
-  const visibleRootComments =
-    hasHiddenComments && !commentsExpanded
-      ? rootComments.slice(-COMMENTS_PREVIEW_LIMIT)
-      : rootComments;
+  const hiddenCommentCount = Math.max(0, rootComments.length - COMMENTS_PREVIEW_LIMIT);
+  const hiddenPreview = rootComments[hiddenCommentCount - 1];
+  const previewAuthor = hiddenPreview ? resolveUser(hiddenPreview.authorId) : null;
+  const recentRootComments = rootComments.slice(hiddenCommentCount);
+  const visibleRootComments = commentsExpanded ? rootComments : recentRootComments;
+  const activeReplyId = commentReply?.replyToId;
 
-  const handleReplyClick = (
-    rootCommentId: string,
-    targetCommentId: string,
-    username: string
-  ) => {
-    setCommentsOpen(true);
-    setReplyTarget({
-      parentId: rootCommentId,
-      replyToId: targetCommentId,
-      username,
-    });
-    window.requestAnimationFrame(() => commentInputRef.current?.focus());
+  useLayoutEffect(() => {
+    const input = replyInputRef.current;
+    if (!activeReplyId || !input) return;
+    input.focus({ preventScroll: true });
+    input.form?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeReplyId]);
+
+  const closeReply = () => {
+    setCommentReply(null);
+    replyButtonRef.current?.focus({ preventScroll: true });
   };
 
   const toggleThread = (rootId: string) => {
+    if (expandedThreads[rootId] && commentReply?.parentId === rootId && activeReplyId !== rootId) {
+      setCommentReply(null);
+    }
     setExpandedThreads((prev) => ({ ...prev, [rootId]: !prev[rootId] }));
   };
 
@@ -181,13 +211,15 @@ export function ProfileWallPostCard({
     const repliedUser = repliedComment
       ? resolveUser(repliedComment.authorId)
       : null;
+    const activeReply = commentReply?.replyToId === cmt.id ? commentReply : null;
+    const replyLabel = `${t("playersWallReplyTo")} @${cmtAuthor.username}`;
 
     return (
       <div key={cmt.id} className="flex items-start gap-2.5 group/cmt">
         <button
           type="button"
           onClick={() => onOpenProfile(cmt.authorId)}
-          className="shrink-0 mt-0.5 cursor-pointer"
+          className="flex shrink-0 cursor-pointer"
         >
           <PlayerAvatar
             username={cmtAuthor.username}
@@ -200,7 +232,7 @@ export function ProfileWallPostCard({
         </button>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 flex-wrap leading-tight">
+          <div className={`flex items-center gap-1.5 flex-wrap leading-tight ${isReply ? "min-h-5" : "min-h-6"}`}>
             <button
               type="button"
               onClick={() => onOpenProfile(cmt.authorId)}
@@ -232,27 +264,103 @@ export function ProfileWallPostCard({
             </span>
             <button
               type="button"
-              onClick={() => handleReplyClick(rootId, cmt.id, cmtAuthor.username)}
+              aria-expanded={activeReply !== null}
+              aria-controls={activeReply ? replyFormId : undefined}
+              onClick={(event) => {
+                if (activeReply) {
+                  closeReply();
+                  return;
+                }
+                replyButtonRef.current = event.currentTarget;
+                setCommentsOpen(true);
+                setCommentReply({ parentId: rootId, replyToId: cmt.id, draft: "" });
+              }}
               className="font-medium text-white/45 hover:text-(color:--text-primary) transition-colors cursor-pointer"
             >
               {t("playersChatReply")}
             </button>
           </div>
+          {activeReply && (
+            <form
+              id={replyFormId}
+              aria-label={replyLabel}
+              className="mt-2 flex items-center gap-1 rounded-xl border border-accent/20 bg-accent/[0.04] py-1 ps-2 pe-1 focus-within:border-accent/40"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const text = activeReply.draft.trim();
+                if (!text) return;
+                onAddComment(post.id, text, {
+                  parentId: activeReply.parentId,
+                  replyToId: activeReply.replyToId,
+                });
+                setExpandedThreads((prev) => ({ ...prev, [activeReply.parentId]: true }));
+                closeReply();
+              }}
+            >
+              <Reply aria-hidden="true" className="w-3.5 h-3.5 shrink-0 text-accent-text opacity-75" />
+              <input
+                ref={replyInputRef}
+                type="text"
+                value={activeReply.draft}
+                onChange={(event) => setCommentReply({ ...activeReply, draft: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeReply();
+                  }
+                }}
+                aria-label={replyLabel}
+                placeholder={`${replyLabel}…`}
+                className="h-7 min-w-0 flex-1 bg-transparent px-1 text-[12px] text-(color:--text-primary) placeholder:text-(color:--text-muted) outline-none"
+              />
+              <button
+                type="button"
+                onClick={closeReply}
+                aria-label={t("cancel")}
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-(color:--text-muted) hover:bg-white/[0.08] hover:text-(color:--text-primary) cursor-pointer"
+              >
+                <X aria-hidden="true" className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="submit"
+                disabled={!activeReply.draft.trim()}
+                aria-label={t("playersChatSend")}
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-accent text-on-accent hover:bg-accent-hover disabled:bg-white/[0.06] disabled:text-(color:--text-muted) disabled:opacity-65 transition-colors cursor-pointer disabled:cursor-default"
+              >
+                <Send aria-hidden="true" className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => onToggleCommentLike(post.id, cmt.id)}
-          aria-label="Like comment"
-          className={`mt-0.5 px-1.5 py-1 rounded-lg flex items-center gap-1 text-[11px] tabular-nums transition-colors cursor-pointer shrink-0 ${
-            cmt.likedByMe
-              ? "text-accent-text bg-accent/12"
-              : "text-white/35 hover:text-white/80 hover:bg-white/[0.06]"
-          }`}
-        >
-          <Heart className={`w-3 h-3 ${cmt.likedByMe ? "fill-current" : ""}`} />
-          {cmt.likes > 0 && <span>{cmt.likes}</span>}
-        </button>
+        <div className="flex items-center gap-0.5 shrink-0">
+          {(cmt.authorId === "me" || isOwnWall || post.authorId === "me") &&
+            onDeleteComment && (
+              <div className="opacity-0 group-hover/cmt:opacity-100 focus-within:opacity-100 transition-opacity">
+                <ConfirmMorphIconButton
+                  onConfirm={() => onDeleteComment(post.id, cmt.id)}
+                  title={t("playersChatDelete")}
+                  confirmTitle={lang === "ru" ? "Нажмите ещё раз для удаления" : "Click again to delete"}
+                  icon={<Trash2 className="w-3 h-3" />}
+                  sizeClass="w-6 h-6 rounded-md"
+                />
+              </div>
+            )}
+          <button
+            type="button"
+            onClick={() => onToggleCommentLike(post.id, cmt.id)}
+            aria-label="Like comment"
+            className={`mt-0.5 px-1.5 py-1 rounded-lg flex items-center gap-1 text-[11px] tabular-nums transition-colors cursor-pointer shrink-0 ${
+              cmt.likedByMe
+                ? "text-accent-text bg-accent/12"
+                : "text-white/35 hover:text-white/80 hover:bg-white/[0.06]"
+            }`}
+          >
+            <Heart className={`w-3 h-3 ${cmt.likedByMe ? "fill-current" : ""}`} />
+            {cmt.likes > 0 && <span>{cmt.likes}</span>}
+          </button>
+        </div>
       </div>
     );
   };
@@ -266,7 +374,7 @@ export function ProfileWallPostCard({
             <button
               type="button"
               onClick={() => onOpenProfile(post.authorId)}
-              className="shrink-0 cursor-pointer"
+              className="flex shrink-0 cursor-pointer"
             >
               <PlayerAvatar
                 username={author.username}
@@ -291,30 +399,78 @@ export function ProfileWallPostCard({
                   </span>
                 )}
               </div>
-              <div className="text-[11px] text-(color:--text-muted) mt-0.5 leading-tight">
-                {formatShortRelativeTime(post.createdAt, lang)}
+              <div className="text-[11px] text-(color:--text-muted) mt-0.5 leading-tight flex items-center gap-1.5">
+                <span>{formatShortRelativeTime(post.createdAt, lang)}</span>
+                {post.edited && (
+                  <span className="text-white/35">· {t("playersChatEdited")}</span>
+                )}
               </div>
             </div>
           </div>
 
-          {canDelete && (
-            <button
-              type="button"
-              onClick={() => onDeletePost(post.id)}
-              title={t("playersWallDeletePost")}
-              aria-label={t("playersWallDeletePost")}
-              className="w-7 h-7 rounded-lg text-white/35 hover:text-red-300 hover:bg-red-500/12 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
+          <div className="flex items-center gap-1 shrink-0">
+            {post.authorId === "me" && onEditPost && !editingPost && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditPostDraft({ text: post.text, formattedHtml: post.formattedHtml });
+                  setEditingPost(true);
+                }}
+                title={t("playersChatEdit")}
+                aria-label={t("playersChatEdit")}
+                className="w-7 h-7 rounded-lg text-white/35 hover:text-(color:--text-primary) hover:bg-white/[0.08] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {canDelete && (
+              <ConfirmMorphIconButton
+                onConfirm={() => onDeletePost(post.id)}
+                title={t("playersWallDeletePost")}
+                confirmTitle={lang === "ru" ? "Нажмите ещё раз для удаления" : "Click again to delete"}
+                icon={<Trash2 className="w-3.5 h-3.5" />}
+              />
+            )}
+          </div>
         </div>
 
-        {/* Body Text */}
-        {post.text && (
-          <p className="text-[13px] text-(color:--text-primary)/92 leading-relaxed whitespace-pre-wrap break-words select-text">
-            {post.text}
-          </p>
+        {/* Body Text / Inline Editor */}
+        {editingPost ? (
+          <div className="space-y-2">
+            <WallPostEditor
+              autoFocus
+              value={editPostDraft}
+              onChange={setEditPostDraft}
+              onSubmit={savePostEdit}
+              onCancel={() => setEditingPost(false)}
+              placeholder={t("playersWallPlaceholder")}
+              className="w-full min-h-20 rounded-xl bg-(--bg-recessed) border border-white/[0.12] focus:border-accent/50 px-3 py-2 text-[13px] text-(color:--text-primary) leading-relaxed"
+            />
+            <div className="flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => setEditingPost(false)}
+                className="h-7 px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-[11.5px] text-(color:--text-secondary) cursor-pointer transition-colors"
+              >
+                {t("cancel")}
+              </button>
+              <button
+                type="button"
+                disabled={!editPostDraft.text.trim()}
+                onClick={savePostEdit}
+                className="h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-40 text-on-accent btn-bevel text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Check className="w-3 h-3" />
+                <span>{t("save")}</span>
+              </button>
+            </div>
+          </div>
+        ) : post.text && (
+          <div className={`text-[13px] text-(color:--text-primary)/92 leading-relaxed select-text ${WALL_POST_TEXT_LAYOUT}`}>
+            {formattedHtml
+              ? <div dangerouslySetInnerHTML={{ __html: formattedHtml }} />
+              : post.text}
+          </div>
         )}
 
         {/* Video Attachments (up to 100 MB) */}
@@ -410,7 +566,7 @@ export function ProfileWallPostCard({
         )}
 
         {/* Clean Pill Action Bar */}
-        <div className="pt-1 flex items-center justify-between gap-2">
+        <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -457,41 +613,76 @@ export function ProfileWallPostCard({
             title={t("playersPackShareInChat")}
             className="h-7.5 px-2.5 rounded-full text-[11.5px] text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-white/[0.07] flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <Send className="w-3.5 h-3.5" />
-            <span className="hidden @[460px]:inline">
+            <Send className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden @[500px]:inline">
               {t("playersPackShareInChat")}
             </span>
           </button>
         </div>
       </div>
 
-      {/* TikTok-style Threaded Comments Footer Band */}
       {(commentsOpen || post.comments.length > 0) && (
-        <div className="px-3.5 py-3 border-t border-white/[0.06] bg-black/[0.16] space-y-3">
-          {hasHiddenComments && (
-            <button
-              type="button"
-              onClick={() => setCommentsExpanded((v) => !v)}
-              className="inline-flex items-center gap-1 text-[11.5px] font-medium text-accent-text/90 hover:text-accent-text transition-colors cursor-pointer"
-            >
-              {commentsExpanded ? (
-                <>
-                  <ChevronUp className="w-3.5 h-3.5" />
-                  <span>{t("playersWallHideComments")}</span>
-                </>
-              ) : (
-                <>
-                  <ChevronDown className="w-3.5 h-3.5" />
-                  <span>
-                    {t("playersWallShowAllComments")} ({post.comments.length})
-                  </span>
-                </>
+        <div className="px-3.5 py-3 border-t border-white/[0.06] bg-black/[0.16] flex flex-col gap-3">
+          {hiddenPreview && previewAuthor && (
+            <div className={`relative isolate grid place-items-center ${commentsExpanded ? "min-h-8" : "min-h-13"}`}>
+              {!commentsExpanded && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl select-none"
+                >
+                  <div className="flex items-start gap-2.5 px-0.5 pt-1.5 opacity-65 blur-[1.4px] [mask-image:linear-gradient(to_bottom,transparent,black_30%,black_58%,transparent)]">
+                    <PlayerAvatar {...previewAuthor} size="xs" />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[12px] font-semibold text-(color:--text-primary)">
+                        {previewAuthor.username}
+                      </div>
+                      <p className="truncate text-[12.5px] text-(color:--text-secondary)">
+                        {hiddenPreview.text}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,var(--bg-panel)_12%,transparent_73%)]" />
+                </div>
               )}
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    commentsExpanded &&
+                    commentReply &&
+                    !recentRootComments.some((root) => root.id === commentReply.parentId)
+                  ) {
+                    setCommentReply(null);
+                  }
+                  setCommentsExpanded(!commentsExpanded);
+                }}
+                aria-controls={commentsListId}
+                aria-expanded={commentsExpanded}
+                className="relative flex min-h-8 max-w-full items-center gap-2 rounded-full border border-accent/20 bg-(--bg-elevated) px-3 text-center text-[11.5px] font-medium text-accent-text shadow-sm hover:border-accent/40 hover:bg-(--bg-selected) transition-colors cursor-pointer"
+              >
+                {!commentsExpanded && (
+                  <span aria-hidden="true" className="flex shrink-0">
+                    <PlayerAvatar
+                      {...previewAuthor}
+                      size="xs"
+                      className="!w-4 !h-4 !rounded-[5px]"
+                    />
+                  </span>
+                )}
+                <span>
+                  {commentsExpanded
+                    ? t("playersWallHideComments")
+                    : formatMoreCommentsLabel(hiddenCommentCount, lang)}
+                </span>
+                {commentsExpanded
+                  ? <ChevronUp aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                  : <ChevronDown aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />}
+              </button>
+            </div>
           )}
 
           {visibleRootComments.length > 0 && (
-            <div className="space-y-3">
+            <div id={commentsListId} className="space-y-3">
               {visibleRootComments.map((root) => {
                 const replies = repliesByRoot.get(root.id) ?? [];
                 const isThreadOpen = Boolean(expandedThreads[root.id]);
@@ -538,91 +729,39 @@ export function ProfileWallPostCard({
             </div>
           )}
 
-          {/* Reply context pill + Clean pill comment input */}
-          <div className="space-y-1.5 pt-0.5">
-            {replyTarget && (
-              <div className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-white/[0.045] text-[11px] text-(color:--text-muted)">
-                <span className="truncate">
-                  {lang === "ru" ? "Ответ пользователю " : "Replying to "}
-                  <span className="font-semibold text-(color:--text-primary)">
-                    @{replyTarget.username}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setReplyTarget(null)}
-                  aria-label="Cancel reply"
-                  className="w-4 h-4 rounded-full hover:bg-white/[0.1] flex items-center justify-center text-white/50 hover:text-white transition-colors cursor-pointer shrink-0"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            )}
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!commentDraft.trim()) return;
-                const activeReply = replyTarget;
-                onAddComment(
-                  post.id,
-                  commentDraft,
-                  activeReply
-                    ? {
-                        parentId: activeReply.parentId,
-                        replyToId: activeReply.replyToId,
-                      }
-                    : undefined
-                );
-                setCommentDraft("");
-                setReplyTarget(null);
-                if (activeReply) {
-                  setExpandedThreads((prev) => ({
-                    ...prev,
-                    [activeReply.parentId]: true,
-                  }));
-                } else if (rootComments.length >= COMMENTS_PREVIEW_LIMIT) {
-                  setCommentsExpanded(true);
-                }
-              }}
-              className="flex items-center gap-2"
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!commentDraft.trim()) return;
+              onAddComment(post.id, commentDraft);
+              setCommentDraft("");
+            }}
+            className="flex items-center gap-2 pt-0.5"
+          >
+            <PlayerAvatar
+              username={myUsername}
+              account={activeAccount}
+              skinHeadData={DEMO_HEADS.selfFallback}
+              customAvatarData={myProfile.customAvatarData}
+              size="xs"
+            />
+            <input
+              ref={commentInputRef}
+              type="text"
+              value={commentDraft}
+              onChange={(e) => setCommentDraft(e.target.value)}
+              placeholder={t("playersWallCommentPlaceholder")}
+              className="flex-1 min-w-0 h-8 px-3 rounded-full bg-(--bg-recessed) border border-white/[0.08] focus:border-white/20 text-[12px] text-(color:--text-primary) placeholder:text-white/30 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!commentDraft.trim()}
+              aria-label={t("playersChatSend")}
+              className="h-8 w-8 rounded-full bg-white/[0.07] hover:bg-accent hover:text-on-accent disabled:opacity-35 text-(color:--text-secondary) flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
-              <PlayerAvatar
-                username={myUsername}
-                account={activeAccount}
-                skinHeadData={DEMO_HEADS.selfFallback}
-                customAvatarData={myProfile.customAvatarData}
-                size="xs"
-              />
-              <input
-                ref={commentInputRef}
-                type="text"
-                value={commentDraft}
-                onChange={(e) => setCommentDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape" && replyTarget) {
-                    setReplyTarget(null);
-                  }
-                }}
-                placeholder={
-                  replyTarget
-                    ? lang === "ru"
-                      ? `Ответить @${replyTarget.username}…`
-                      : `Reply to @${replyTarget.username}…`
-                    : t("playersWallCommentPlaceholder")
-                }
-                className="flex-1 h-8 px-3 rounded-full bg-(--bg-recessed) border border-white/[0.08] focus:border-white/20 text-[12px] text-(color:--text-primary) placeholder:text-white/30 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={!commentDraft.trim()}
-                aria-label={t("playersChatSend")}
-                className="h-8 w-8 rounded-full bg-white/[0.07] hover:bg-accent hover:text-on-accent disabled:opacity-35 text-(color:--text-secondary) flex items-center justify-center transition-colors cursor-pointer shrink-0"
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
-            </form>
-          </div>
+              <Send className="w-3.5 h-3.5" />
+            </button>
+          </form>
         </div>
       )}
     </article>

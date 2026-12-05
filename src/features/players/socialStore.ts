@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { useLauncherStore } from "@/app/store";
+import { translate } from "@/shared/i18n";
 import type { Account, Instance, Language } from "@/shared/types";
 import { renderSkinHeadDataUrl } from "@/shared/ui/AccountAvatar";
 import {
@@ -212,6 +213,9 @@ interface SocialStoreState {
   posts: WallPost[];
   messages: DirectMessage[];
   pinnedMessageByPeer: Record<string, string>;
+  draftsByPeer: Record<string, string>;
+  historyHasMoreByPeer: Record<string, boolean>;
+  loadingHistoryByPeer: Record<string, boolean>;
   equippedAccessories: EquippedAccessory[];
   accessoriesCatalog: Accessory[];
 
@@ -291,11 +295,13 @@ interface SocialStoreState {
   // Wall posts & comments
   createWallPost: (input: {
     text: string;
+    formattedHtml?: string | null;
     images: WallPostImage[];
     videos?: MediaVideo[];
     attachedPackId?: string | null;
     wallOwnerId?: string | null;
   }) => void;
+  editWallPost: (postId: string, nextText: string, formattedHtml?: string | null) => void;
   deleteWallPost: (postId: string) => void;
   togglePostLike: (postId: string) => void;
   addPostComment: (
@@ -303,15 +309,19 @@ interface SocialStoreState {
     text: string,
     reply?: { parentId?: string | null; replyToId?: string | null }
   ) => void;
+  deletePostComment: (postId: string, commentId: string) => void;
   toggleCommentLike: (postId: string, commentId: string) => void;
 
   // Messages 1-on-1
+  setDraft: (peerId: string, text: string) => void;
+  loadOlderMessages: (peerId: string) => Promise<void>;
   markConversationRead: (peerId: string) => void;
   sendTyping: (peerId: string, isTyping: boolean) => void;
   sendMessage: (input: {
     peerId: string;
     text: string;
     replyToId?: string | null;
+    forwardedFromUsername?: string | null;
     sharedPackId?: string | null;
     sharedPostId?: string | null;
     imageData?: string | null;
@@ -322,6 +332,7 @@ interface SocialStoreState {
   editMessage: (messageId: string, nextText: string) => void;
   deleteMessage: (messageId: string) => void;
   togglePinMessage: (peerId: string, messageId: string) => void;
+  toggleMessageReaction: (messageId: string, emoji: string) => void;
 
   // Accessories (Rift Companion sync)
   loadAccessoriesCatalog: () => Promise<void>;
@@ -427,14 +438,16 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
               senderId: normalizeOwner(event.payload.senderId, myId),
             };
             const isFromPeer = incoming.senderId !== "me";
-            const isPlayersOpen =
-              useLauncherStore.getState().panelMode === "players";
+            const launcherState = useLauncherStore.getState();
+            const isPlayersOpen = launcherState.panelMode === "players";
             const isViewing =
               isPlayersOpen &&
               state.subView === "chat" &&
               state.selectedPlayerId === incoming.peerId;
+            let wasAdded = false;
             set((s) => {
               if (s.messages.some((m) => m.id === incoming.id)) return s;
+              wasAdded = true;
               const nextTyping = { ...s.typingPeerIds };
               if (isFromPeer) delete nextTyping[incoming.peerId];
 
@@ -450,6 +463,35 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
               void riftBackendApi
                 .markConversationRead(state.authToken, incoming.peerId)
                 .catch(() => {});
+            } else if (
+              wasAdded &&
+              isFromPeer &&
+              state.myProfile.presence !== "dnd"
+            ) {
+              const peer = get().players.find((p) => p.id === incoming.peerId);
+              if (!peer?.isMuted) {
+                const lang = launcherState.language;
+                const trimmed = incoming.text.trim();
+                const preview = trimmed
+                  ? trimmed
+                  : incoming.imageData
+                    ? translate(lang, "notificationsPhotoAttachment")
+                    : incoming.videoUrl
+                      ? translate(lang, "notificationsVideoAttachment")
+                      : incoming.sharedPackId
+                        ? translate(lang, "notificationsPackAttachment")
+                        : incoming.sharedPostId
+                          ? translate(lang, "notificationsPostAttachment")
+                          : "...";
+                launcherState.pushPlayerNotification({
+                  kind: "message",
+                  playerId: incoming.peerId,
+                  title: peer?.username ?? "player",
+                  message: preview,
+                  avatarUrl:
+                    peer?.customAvatarData || peer?.skinHeadData || null,
+                });
+              }
             }
             break;
           }
@@ -482,6 +524,25 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
                 m.peerId === peerId && m.senderId === "me" && m.id !== m.clientKey
                   ? { ...m, read: true }
                   : m
+              ),
+            }));
+            break;
+          }
+          case "message:pinned": {
+            const { peerId, messageId } = event.payload;
+            set((s) => {
+              const next = { ...s.pinnedMessageByPeer };
+              if (messageId) next[peerId] = messageId;
+              else delete next[peerId];
+              return { pinnedMessageByPeer: next };
+            });
+            break;
+          }
+          case "message:reaction": {
+            const { id, reactions } = event.payload;
+            set((s) => ({
+              messages: s.messages.map((m) =>
+                m.id === id ? { ...m, reactions } : m
               ),
             }));
             break;
@@ -580,16 +641,41 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
                   (p) =>
                     p.id.startsWith("post_tmp_") &&
                     p.text === incomingPost.text &&
-                    p.wallOwnerId === incomingPost.wallOwnerId
+                    p.wallOwnerId === incomingPost.wallOwnerId &&
+                    (incomingPost.formattedHtml === undefined ||
+                      (p.formattedHtml ?? null) === incomingPost.formattedHtml)
                 );
                 if (tmpIdx !== -1) {
                   const next = s.posts.slice();
-                  next[tmpIdx] = incomingPost;
+                  next[tmpIdx] = {
+                    ...incomingPost,
+                    formattedHtml: incomingPost.formattedHtml === undefined
+                      ? next[tmpIdx].formattedHtml
+                      : incomingPost.formattedHtml,
+                  };
                   return { posts: next };
                 }
               }
               return { posts: [incomingPost, ...s.posts] };
             });
+            break;
+          }
+          case "post:updated": {
+            const { postId, text, formattedHtml } = event.payload;
+            set((s) => ({
+              posts: s.posts.map((p) =>
+                p.id === postId
+                  ? {
+                      ...p,
+                      text,
+                      formattedHtml: formattedHtml === undefined && p.text === text
+                        ? p.formattedHtml
+                        : formattedHtml,
+                      edited: true,
+                    }
+                  : p
+              ),
+            }));
             break;
           }
           case "post:deleted": {
@@ -668,6 +754,22 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             }));
             break;
           }
+          case "comment:deleted": {
+            const { postId, commentId } = event.payload;
+            set((s) => ({
+              posts: s.posts.map((p) =>
+                p.id === postId
+                  ? {
+                      ...p,
+                      comments: p.comments.filter(
+                        (c) => c.id !== commentId && c.parentId !== commentId
+                      ),
+                    }
+                  : p
+              ),
+            }));
+            break;
+          }
           case "pong":
             break;
         }
@@ -710,6 +812,9 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     posts: [],
     messages: [],
     pinnedMessageByPeer: {},
+    draftsByPeer: {},
+    historyHasMoreByPeer: {},
+    loadingHistoryByPeer: {},
     equippedAccessories: [],
     accessoriesCatalog: [],
 
@@ -796,13 +901,49 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       lastBootstrapRefreshAt = Date.now();
       try {
         const before = get().messages;
+        const prevIncomingIds = new Set(
+          get()
+            .players.filter((p) => p.relation === "incoming")
+            .map((p) => p.id)
+        );
         const hydrated = normalizeBootstrap(await riftBackendApi.bootstrap(token));
         await Promise.all(sendQueues.values());
         if (get().authToken !== token) return;
-        set((state) => ({
-          ...hydrated,
-          messages: reconcileMessageHistory(before, state.messages, hydrated.messages),
-        }));
+        set((state) => {
+          const currentPosts = new Map(state.posts.map((post) => [post.id, post]));
+          return {
+            ...hydrated,
+            posts: hydrated.posts.map((post) => {
+              const current = currentPosts.get(post.id);
+              if (post.formattedHtml === undefined && current?.formattedHtml && current.text === post.text) {
+                return { ...post, formattedHtml: current.formattedHtml };
+              }
+              return post;
+            }),
+            messages: reconcileMessageHistory(before, state.messages, hydrated.messages),
+          };
+        });
+        if (hydrated.myProfile.presence !== "dnd") {
+          const launcherState = useLauncherStore.getState();
+          for (const pl of hydrated.players) {
+            if (
+              pl.relation === "incoming" &&
+              !prevIncomingIds.has(pl.id) &&
+              !pl.isMuted
+            ) {
+              launcherState.pushPlayerNotification({
+                kind: "friend_request",
+                playerId: pl.id,
+                title: pl.username,
+                message: translate(
+                  launcherState.language,
+                  "notificationsFriendRequest"
+                ),
+                avatarUrl: pl.customAvatarData || pl.skinHeadData || null,
+              });
+            }
+          }
+        }
       } catch {
         // ignore transient refresh failure
       }
@@ -989,6 +1130,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     },
 
     acceptFriendRequest: (playerId) => {
+      useLauncherStore.getState().markPlayerNotificationsRead(playerId);
       set((state) => ({
         players: state.players.map((p) =>
           p.id === playerId
@@ -1009,6 +1151,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     },
 
     declineFriendRequest: (playerId) => {
+      useLauncherStore.getState().markPlayerNotificationsRead(playerId);
       set((state) => ({
         players: state.players.map((p) =>
           p.id === playerId ? { ...p, relation: "none" as const } : p
@@ -1381,7 +1524,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       }));
     },
 
-    createWallPost: ({ text, images, videos = [], attachedPackId, wallOwnerId }) => {
+    createWallPost: ({ text, formattedHtml, images, videos = [], attachedPackId, wallOwnerId }) => {
       const trimmed = text.trim();
       if (
         !trimmed &&
@@ -1399,6 +1542,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         wallOwnerId: ownerId,
         createdAt: new Date().toISOString(),
         text: trimmed,
+        formattedHtml,
         images,
         videos,
         attachedPackId: attachedPackId ?? null,
@@ -1413,6 +1557,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         void riftBackendApi
           .createWallPost(token, {
             text: trimmed,
+            formattedHtml,
             images,
             videos,
             attachedPackId,
@@ -1423,6 +1568,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
               const normalized: WallPost = {
                 ...saved,
                 authorId: "me",
+                formattedHtml: saved.formattedHtml === undefined ? formattedHtml : saved.formattedHtml,
                 wallOwnerId: normalizeOwner(
                   saved.wallOwnerId ?? saved.authorId,
                   myId
@@ -1438,6 +1584,20 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             });
           })
           .catch(() => {});
+      }
+    },
+
+    editWallPost: (postId, nextText, formattedHtml) => {
+      const trimmed = nextText.trim();
+      if (!trimmed) return;
+      set((state) => ({
+        posts: state.posts.map((p) =>
+          p.id === postId ? { ...p, text: trimmed, formattedHtml, edited: true } : p
+        ),
+      }));
+      const token = get().authToken;
+      if (token && !postId.startsWith("post_tmp_")) {
+        void riftBackendApi.editWallPost(token, postId, trimmed, formattedHtml).catch(() => {});
       }
     },
 
@@ -1531,6 +1691,25 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       }
     },
 
+    deletePostComment: (postId, commentId) => {
+      set((state) => ({
+        posts: state.posts.map((p) =>
+          p.id === postId
+            ? {
+                ...p,
+                comments: p.comments.filter(
+                  (c) => c.id !== commentId && c.parentId !== commentId
+                ),
+              }
+            : p
+        ),
+      }));
+      const token = get().authToken;
+      if (token && !commentId.startsWith("cmt_tmp_")) {
+        void riftBackendApi.deletePostComment(token, commentId).catch(() => {});
+      }
+    },
+
     toggleCommentLike: (postId, commentId) => {
       set((state) => ({
         posts: state.posts.map((p) => {
@@ -1573,7 +1752,62 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       }
     },
 
+    setDraft: (peerId, text) => {
+      set((state) => {
+        if (!text) {
+          if (!(peerId in state.draftsByPeer)) return state;
+          const { [peerId]: _removed, ...rest } = state.draftsByPeer;
+          return { draftsByPeer: rest };
+        }
+        return { draftsByPeer: { ...state.draftsByPeer, [peerId]: text } };
+      });
+    },
+
+    loadOlderMessages: async (peerId) => {
+      const state = get();
+      const token = state.authToken;
+      if (!token) return;
+      if (state.loadingHistoryByPeer[peerId]) return;
+      if (state.historyHasMoreByPeer[peerId] === false) return;
+
+      const peerMsgs = state.messages.filter((m) => m.peerId === peerId);
+      const oldest = peerMsgs[0];
+      const before = oldest ? (oldest.serverCreatedAt ?? oldest.createdAt) : undefined;
+
+      set((s) => ({
+        loadingHistoryByPeer: { ...s.loadingHistoryByPeer, [peerId]: true },
+      }));
+      try {
+        const res = await riftBackendApi.listMessagesHistory(token, peerId, before, 50);
+        const myId = get().myUserId;
+        const normalized = res.messages.map((m) => ({
+          ...m,
+          senderId: normalizeOwner(m.senderId, myId),
+        }));
+        set((s) => {
+          const existingIds = new Set(s.messages.map((m) => m.id));
+          const fresh = normalized.filter((m) => !existingIds.has(m.id));
+          return {
+            messages: fresh.length > 0 ? [...fresh, ...s.messages] : s.messages,
+            historyHasMoreByPeer: {
+              ...s.historyHasMoreByPeer,
+              [peerId]: res.hasMore,
+            },
+            loadingHistoryByPeer: {
+              ...s.loadingHistoryByPeer,
+              [peerId]: false,
+            },
+          };
+        });
+      } catch {
+        set((s) => ({
+          loadingHistoryByPeer: { ...s.loadingHistoryByPeer, [peerId]: false },
+        }));
+      }
+    },
+
     markConversationRead: (peerId) => {
+      useLauncherStore.getState().markPlayerNotificationsRead(peerId);
       const hasUnread = get().messages.some(
         (m) => m.peerId === peerId && m.senderId !== "me" && !m.read
       );
@@ -1601,6 +1835,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       peerId,
       text,
       replyToId,
+      forwardedFromUsername,
       sharedPackId,
       sharedPostId,
       imageData,
@@ -1629,11 +1864,13 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         createdAt: new Date().toISOString(),
         read: false,
         replyToId: replyToId ?? null,
+        forwardedFromUsername: forwardedFromUsername ?? null,
         sharedPackId: sharedPackId ?? null,
         sharedPostId: sharedPostId ?? null,
         imageData: imageData ?? null,
         videoUrl: videoUrl ?? null,
         videoMeta: videoMeta ?? null,
+        reactions: [],
       };
 
       set((state) => ({ messages: [...state.messages, optimistic] }));
@@ -1646,6 +1883,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             peerId,
             text: trimmed,
             replyToId,
+            forwardedFromUsername,
             sharedPackId,
             sharedPostId,
             imageData,
@@ -1729,6 +1967,47 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       if (token) {
         void riftBackendApi
           .updatePeerPrefs(token, peerId, { pinnedMessageId: nextPinnedId })
+          .catch(() => {});
+      }
+    },
+
+    toggleMessageReaction: (messageId, emoji) => {
+      const myId = get().myUserId ?? "me";
+      set((state) => ({
+        messages: state.messages.map((m) => {
+          if (m.id !== messageId) return m;
+          const prev = m.reactions ?? [];
+          const existing = prev.find((r) => r.emoji === emoji);
+          let next;
+          if (existing) {
+            const hasMe = existing.userIds.includes(myId) || existing.userIds.includes("me");
+            if (hasMe) {
+              const filtered = existing.userIds.filter((u) => u !== myId && u !== "me");
+              next = filtered.length > 0
+                ? prev.map((r) => (r.emoji === emoji ? { ...r, userIds: filtered } : r))
+                : prev.filter((r) => r.emoji !== emoji);
+            } else {
+              next = prev.map((r) =>
+                r.emoji === emoji ? { ...r, userIds: [...r.userIds, myId] } : r
+              );
+            }
+          } else {
+            next = [...prev, { emoji, userIds: [myId] }];
+          }
+          return { ...m, reactions: next };
+        }),
+      }));
+      const token = get().authToken;
+      if (token && !messageId.startsWith("msg_tmp_")) {
+        void riftBackendApi
+          .toggleMessageReaction(token, messageId, emoji)
+          .then((res) => {
+            set((state) => ({
+              messages: state.messages.map((m) =>
+                m.id === messageId ? { ...m, reactions: res.reactions } : m
+              ),
+            }));
+          })
           .catch(() => {});
       }
     },

@@ -18,6 +18,7 @@ import {
   Power,
   RefreshCw,
   Search,
+  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -33,13 +34,14 @@ import {
   BTN_PRIMARY,
   BTN_SECONDARY,
   BTN_SECONDARY_SM,
-  INPUT_SM,
+  INPUT_XS,
   MENU_DIVIDER,
   MENU_ITEM,
   MENU_ITEM_DANGER,
   MODAL_BACKDROP,
   MODAL_CARD,
   POPOVER_SURFACE,
+  POPOVER_SURFACE_STATIC,
   SEGMENT_TRACK,
   segmentTabClass,
 } from "@/shared/ui/ui";
@@ -86,6 +88,17 @@ import {
   InstalledPacksTab,
   WorldsTab,
 } from "@/features/panel/InstanceContentTabs";
+import { ConfirmMorphIconButton } from "@/shared/ui/ConfirmMorphButton";
+import {
+  COMPANION_OVERVIEW_QUERY_KEY,
+  dismissCompanionInstallPrompt,
+  dismissCompanionUpdateForBuild,
+  formatCompanionVersionDiff,
+  isCompanionInstallPromptDismissed,
+  isCompanionUpdateDismissed,
+  useCompanionMutations,
+  useInstanceCompanionStatus,
+} from "@/features/panel/useCompanionStatus";
 
 interface InstanceOverviewProps {
   instance: Instance;
@@ -202,9 +215,12 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   } | null>(null);
   const modContextMenuRef = useRef<HTMLDivElement>(null);
 
-  const [confirmDeleteMod, setConfirmDeleteMod] = useState<string | null>(null);
-  const cancelDeleteModBtnRef = useRef<HTMLButtonElement>(null);
   const [isDraggingMods, setIsDraggingMods] = useState(false);
+  const [companionDismissTick, setCompanionDismissTick] = useState(0);
+
+  const { status: companionStatus } = useInstanceCompanionStatus(instance.id);
+  const { installOrUpdateMutation: companionInstallMutation } =
+    useCompanionMutations();
 
   const [descExpanded, setDescExpanded] = useState(false);
   const [descClamped, setDescClamped] = useState(false);
@@ -226,7 +242,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     setModContextMenu(null);
     lastClickedModRef.current = null;
     lastSelectionActionRef.current = "select";
-    setConfirmDeleteMod(null);
     setDescExpanded(false);
     setConfirmStopArmed(false);
     setModUpdatesByFile({});
@@ -353,6 +368,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   const checkModUpdatesMutation = useMutation({
     mutationFn: () => riftApi.checkInstanceModUpdates(instance.id),
     onSuccess: (updates) => {
+      void queryClient.invalidateQueries({ queryKey: COMPANION_OVERVIEW_QUERY_KEY });
       const next: Record<string, ModUpdateInfo> = {};
       for (const u of updates) {
         next[u.fileName] = u;
@@ -436,6 +452,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     },
     onSuccess: (updated) => {
       queryClient.setQueryData(["instance-mods", instance.id], updated);
+      void queryClient.invalidateQueries({ queryKey: COMPANION_OVERVIEW_QUERY_KEY });
     },
     onError: (err, _fileName, ctx) => {
       if (ctx?.previous) {
@@ -450,6 +467,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       riftApi.installInstanceMods(instance.id, filePaths),
     onSuccess: (updated) => {
       queryClient.setQueryData(["instance-mods", instance.id], updated);
+      void queryClient.invalidateQueries({ queryKey: COMPANION_OVERVIEW_QUERY_KEY });
       pushToast(t("saved"));
     },
     onError: (err) => pushToast(err, "error"),
@@ -460,7 +478,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       riftApi.deleteInstanceMod(instance.id, fileName),
     onSuccess: (updated) => {
       queryClient.setQueryData(["instance-mods", instance.id], updated);
-      setConfirmDeleteMod(null);
+      void queryClient.invalidateQueries({ queryKey: COMPANION_OVERVIEW_QUERY_KEY });
     },
     onError: (err) => pushToast(err, "error"),
   });
@@ -470,6 +488,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       riftApi.deleteInstanceMods(instance.id, fileNames),
     onSuccess: (updated, fileNames) => {
       queryClient.setQueryData(["instance-mods", instance.id], updated);
+      void queryClient.invalidateQueries({ queryKey: COMPANION_OVERVIEW_QUERY_KEY });
       setSelectedModFiles(new Set());
       setConfirmDeleteSelected(false);
       setConfirmBulkModalOpen(false);
@@ -488,6 +507,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     }) => riftApi.setInstanceModsEnabled(instance.id, fileNames, enabled),
     onSuccess: (updated) => {
       queryClient.setQueryData(["instance-mods", instance.id], updated);
+      void queryClient.invalidateQueries({ queryKey: COMPANION_OVERVIEW_QUERY_KEY });
     },
     onError: (err) => pushToast(err, "error"),
   });
@@ -618,8 +638,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       if (
         e.key === "Escape" &&
         !confirmBulkModalOpen &&
-        !modContextMenu &&
-        !confirmDeleteMod
+        !modContextMenu
       ) {
         if (confirmDeleteSelected) {
           setConfirmDeleteSelected(false);
@@ -635,7 +654,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     confirmDeleteSelected,
     confirmBulkModalOpen,
     modContextMenu,
-    confirmDeleteMod,
   ]);
 
   const filteredMods = useMemo(() => {
@@ -680,19 +698,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       filteredMods.every((m) => selectedModFiles.has(m.fileName)),
     [filteredMods, selectedModFiles]
   );
-
-  const confirmingMod =
-    filteredMods.find((m) => m.fileName === confirmDeleteMod) ?? null;
-
-  useConfirmShortcuts({
-    active: confirmingMod !== null && !confirmBulkModalOpen,
-    cancelRef: cancelDeleteModBtnRef,
-    onConfirm: () => {
-      if (!confirmingMod || deleteModMutation.isPending) return;
-      deleteModMutation.mutate(confirmingMod.fileName);
-    },
-    onCancel: () => setConfirmDeleteMod(null),
-  });
 
   useConfirmShortcuts({
     active: confirmBulkModalOpen && selectedModFiles.size > 0,
@@ -1087,6 +1092,18 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     modpackUpdate && modpackUpdate.latestVersionId !== dismissedModpackUpdateId
   );
 
+  const showCompanionUpdateBanner = Boolean(
+    companionDismissTick >= 0 &&
+      companionStatus?.updateAvailable &&
+      !isCompanionUpdateDismissed(instance.id, companionStatus.bundledSha256)
+  );
+  const showCompanionInstallBanner = Boolean(
+    !showCompanionUpdateBanner &&
+      companionStatus?.supported &&
+      !companionStatus.installed &&
+      !isCompanionInstallPromptDismissed(instance.id)
+  );
+
   return (
     <div
       onDragOver={(e) => {
@@ -1140,7 +1157,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
             <button
               type="button"
               onClick={handleLaunchOfflineFallback}
-              className="h-7 px-3 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/30 text-[11.5px] font-medium text-amber-100 flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="h-7 px-3 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/30 text-[11.5px] leading-none font-medium text-amber-100 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <Play className="w-3 h-3 fill-current" />
               <span>{t("offlineFallbackLaunchBtn")}</span>
@@ -1406,8 +1423,107 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
         </div>
       )}
 
+      {/* Built-in Rift Companion update banner */}
+      {showCompanionUpdateBanner && companionStatus && (
+        <div className="mt-2.5 rounded-xl bg-accent/[0.08] border border-accent-text/24 px-3 py-2 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2 shrink-0 view-enter">
+          <div className="flex items-center gap-2 min-w-0">
+            <ArrowUpCircle className="w-3.5 h-3.5 text-accent-text shrink-0" />
+            <span className="text-[12px] text-white/88 truncate">
+              {t("companionUpdateBannerTitle")}:{" "}
+              <span className="font-mono tabular-nums text-accent-text font-medium">
+                {formatCompanionVersionDiff(
+                  companionStatus,
+                  t("companionNewBuildTag")
+                )}
+              </span>
+            </span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0 ml-auto">
+            <button
+              type="button"
+              disabled={companionInstallMutation.isPending}
+              onClick={() => companionInstallMutation.mutate(instance.id)}
+              className="h-6 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {companionInstallMutation.isPending ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Download className="w-3 h-3" />
+              )}
+              <span>
+                {companionInstallMutation.isPending
+                  ? t("companionUpdatingBtn")
+                  : t("companionUpdateBtn")}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                dismissCompanionUpdateForBuild(
+                  instance.id,
+                  companionStatus.bundledSha256
+                );
+                setCompanionDismissTick((n) => n + 1);
+              }}
+              aria-label={t("dismiss")}
+              className="w-6 h-6 rounded-lg hover:bg-white/[0.08] text-white/40 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Built-in Rift Companion install offer banner for compatible Fabric 26.3 instances */}
+      {showCompanionInstallBanner && companionStatus && (
+        <div className="mt-2.5 rounded-xl bg-white/[0.035] border border-white/[0.09] px-3 py-2 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2 shrink-0 view-enter">
+          <div className="flex items-center gap-2 min-w-0">
+            <Sparkles className="w-3.5 h-3.5 text-accent-text shrink-0" />
+            <div className="min-w-0">
+              <span className="text-[12px] font-medium text-white/88">
+                {t("companionInstallPromptTitle")}
+              </span>
+              <span className="hidden @[520px]:inline text-[11.5px] text-white/45 ml-2">
+                {t("companionInstallPromptDesc")}{" "}
+                {companionStatus.supportedMcVersions.join(", ")}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0 ml-auto">
+            <button
+              type="button"
+              disabled={companionInstallMutation.isPending}
+              onClick={() => companionInstallMutation.mutate(instance.id)}
+              className="h-6 px-2.5 rounded-lg bg-accent/18 hover:bg-accent/28 border border-accent-text/24 text-[11px] font-medium text-accent-text flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {companionInstallMutation.isPending ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Plus className="w-3 h-3" />
+              )}
+              <span>
+                {companionInstallMutation.isPending
+                  ? t("companionAddingBtn")
+                  : t("companionAddBtn")}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                dismissCompanionInstallPrompt(instance.id);
+                setCompanionDismissTick((n) => n + 1);
+              }}
+              aria-label={t("dismiss")}
+              className="w-6 h-6 rounded-lg hover:bg-white/[0.08] text-white/40 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Segmented instance content tab bar */}
-      <div className="pt-3 pb-1 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 shrink-0">
+      <div className="pt-3 pb-1 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-1 @[580px]:gap-x-2 shrink-0">
         <div />
 
         <div
@@ -1418,7 +1534,9 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             const hasUpdatesBadge =
-              tab.id === "mods" && availableModUpdates.length > 0;
+              tab.id === "mods" &&
+              (availableModUpdates.length > 0 ||
+                Boolean(companionStatus?.updateAvailable));
 
             return (
               <button
@@ -1427,12 +1545,12 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setInstanceOverviewTab(tab.id)}
-                className={`${segmentTabClass(isActive)} px-2 @[400px]:px-3 text-[11px] @[400px]:text-[11.5px] whitespace-nowrap shrink-0`}
+                className={`${segmentTabClass(isActive, "custom")} px-2 @[520px]:px-3 text-[11px] @[520px]:text-[11.5px] whitespace-nowrap shrink-0`}
               >
                 <Icon
                   active={isActive}
                   size={15}
-                  className={`hidden @[380px]:block shrink-0 ${
+                  className={`hidden @[480px]:block shrink-0 ${
                     isActive ? "text-accent-text" : "opacity-65"
                   }`}
                 />
@@ -1488,7 +1606,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
           mods={mods}
         />
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col pt-3 view-enter">
+        <div className="flex-1 min-h-0 flex flex-col pt-3 mx-auto w-full max-w-[1160px] view-enter">
           {/* Quiet mods toolbar (hidden when empty) */}
           {mods.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pb-2 shrink-0">
@@ -1540,7 +1658,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
 
                   {filterMenuOpen && (
                     <div className="absolute left-0 top-full pt-1 z-40">
-                      <div className={`w-[144px] ${POPOVER_SURFACE}`}>
+                      <div className={`w-[144px] ${POPOVER_SURFACE_STATIC}`}>
                         {(
                           [
                             {
@@ -1605,7 +1723,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                       value={modSearch}
                       onChange={(e) => setModSearch(e.target.value)}
                       placeholder={t("modsSearchPlaceholder")}
-                      className={`w-full ${INPUT_SM} h-7 pl-7 pr-6 rounded-lg`}
+                      className={`w-full ${INPUT_XS} pl-7 pr-6`}
                     />
                     {modSearch && (
                       <button
@@ -1625,7 +1743,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                     type="button"
                     disabled={updateModsMutation.isPending}
                     onClick={handleUpdateAllMods}
-                    className="h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] font-medium btn-bevel flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                    className="h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] leading-none font-medium btn-bevel inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
                   >
                     {updatingModFile === "__all__" ? (
                       <Loader2 className="w-3 h-3 animate-spin" />
@@ -1715,6 +1833,9 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                   {filteredMods.map((mod, idx) => {
                     const iconSrc = mod.iconData ?? mod.iconUrl;
                     const isSelected = selectedModFiles.has(mod.fileName);
+                    const isCompanionMod = mod.modId === "riftcompanion";
+                    const hasCompanionRowUpdate =
+                      isCompanionMod && Boolean(companionStatus?.updateAvailable);
                     const modUpdate = modUpdatesByFile[mod.fileName];
                     const isUpdatingThis =
                       updatingModFile === mod.fileName ||
@@ -1784,12 +1905,33 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                               {mod.displayName}
                             </button>
                             {cleanVersion && (
-                              <span className="text-[11.5px] text-white/35 tabular-nums shrink-0">
+                              <span
+                                title={cleanVersion}
+                                className="text-[11.5px] text-white/35 tabular-nums max-w-[140px] truncate shrink-0"
+                              >
                                 {cleanVersion}
                               </span>
                             )}
+                            {isCompanionMod && (
+                              <span className="px-1.5 py-0.5 rounded bg-accent/14 text-accent-text text-[10px] font-medium leading-none shrink-0">
+                                {t("companionBuiltinBadge")}
+                              </span>
+                            )}
+                            {hasCompanionRowUpdate && companionStatus && (
+                              <span className="text-[11px] font-mono tabular-nums text-accent-text max-w-[120px] truncate shrink-0">
+                                →{" "}
+                                {companionStatus.bundledVersion &&
+                                companionStatus.bundledVersion !==
+                                  companionStatus.installedVersion
+                                  ? companionStatus.bundledVersion
+                                  : t("companionNewBuildTag")}
+                              </span>
+                            )}
                             {modUpdate && (
-                              <span className="text-[11px] font-mono tabular-nums text-accent-text shrink-0">
+                              <span
+                                title={modUpdate.latestVersionNumber}
+                                className="text-[11px] font-mono tabular-nums text-accent-text max-w-[120px] truncate shrink-0"
+                              >
                                 → {modUpdate.latestVersionNumber}
                               </span>
                             )}
@@ -1799,7 +1941,26 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                           </div>
                         </div>
 
-                        {modUpdate && confirmDeleteMod !== mod.fileName && (
+                        {hasCompanionRowUpdate && (
+                          <button
+                            type="button"
+                            disabled={companionInstallMutation.isPending}
+                            onClick={() =>
+                              companionInstallMutation.mutate(instance.id)
+                            }
+                            title={t("companionUpdateBannerTitle")}
+                            className="h-6 px-2 rounded-md bg-accent/16 hover:bg-accent/28 border border-accent-text/22 text-[11px] font-medium text-accent-text flex items-center gap-1 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                          >
+                            {companionInstallMutation.isPending ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <ArrowUpCircle className="w-3 h-3" />
+                            )}
+                            <span>{t("updateModBtn")}</span>
+                          </button>
+                        )}
+
+                        {modUpdate && !hasCompanionRowUpdate && (
                           <button
                             type="button"
                             disabled={updateModsMutation.isPending}
@@ -1816,37 +1977,15 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                           </button>
                         )}
 
-                        {confirmDeleteMod === mod.fileName ? (
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              ref={cancelDeleteModBtnRef}
-                              type="button"
-                              onClick={() => setConfirmDeleteMod(null)}
-                              className="h-6 px-2 rounded-md bg-white/[0.07] text-[11px] text-white/80 cursor-pointer"
-                            >
-                              {t("cancel")}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                deleteModMutation.mutate(mod.fileName)
-                              }
-                              className="h-6 px-2 rounded-md bg-danger hover:bg-danger-hover text-[11px] font-medium text-white cursor-pointer"
-                            >
-                              {t("delete")}
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteMod(mod.fileName)}
-                            title={t("deleteMod")}
-                            aria-label={`${t("deleteMod")} ${mod.displayName}`}
-                            className="w-7 h-7 rounded-lg flex items-center justify-center text-white/25 hover:text-red-400 hover:bg-red-500/10 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all cursor-pointer shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <ConfirmMorphIconButton
+                          onConfirm={() => deleteModMutation.mutate(mod.fileName)}
+                          disabled={deleteModMutation.isPending}
+                          title={t("deleteMod")}
+                          confirmTitle={t("delete")}
+                          icon={<Trash2 className="w-3.5 h-3.5" />}
+                          className="text-white/25 hover:text-red-400 hover:bg-red-500/10 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                          confirmClassName="bg-red-500/24 border border-red-400/50 text-red-200 hover:bg-red-500/35 opacity-100 scale-[1.04]"
+                        />
 
                         <Switch
                           checked={mod.enabled}
@@ -1865,7 +2004,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
 
             {/* Bulk selection bar */}
             {selectedModFiles.size > 0 && (
-              <div className="mt-2 pt-2 border-t border-white/[0.065] flex items-center justify-between gap-2 shrink-0 view-enter">
+              <div className="mt-2 pt-2 border-t border-white/[0.065] flex flex-wrap items-center justify-between gap-2 shrink-0 view-enter">
                 <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"

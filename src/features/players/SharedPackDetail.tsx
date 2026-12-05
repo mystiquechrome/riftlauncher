@@ -115,7 +115,7 @@ export function SharedPackDetail({
         <button
           type="button"
           onClick={closePackDetail}
-          className="h-8 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] text-[12px] text-(color:--text-primary) cursor-pointer"
+          className="h-8 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] text-[12px] leading-none text-(color:--text-primary) inline-flex items-center justify-center cursor-pointer"
         >
           {t("back")}
         </button>
@@ -274,10 +274,11 @@ export function SharedPackDetail({
             <button
               type="button"
               onClick={() => setShareOpen(true)}
+              title={t("playersPackShareInChat")}
               className={BTN_SECONDARY_SM}
             >
               <Send className="w-3.5 h-3.5" />
-              <span className="hidden @[460px]:inline">
+              <span className="hidden @[540px]:inline">
                 {t("playersPackShareInChat")}
               </span>
             </button>
@@ -297,7 +298,7 @@ export function SharedPackDetail({
       <ScrollArea
         className="flex-1 min-h-0 mt-3"
         viewportClassName="pr-1"
-        contentClassName="gap-4 pb-3"
+        contentClassName="gap-4 pb-3 mx-auto w-full max-w-[1080px]"
         fadeEdges
       >
         {pack.description && (
@@ -404,13 +405,13 @@ export function SharedPackDetail({
 
             {/* Publish new revision for friends to sync */}
             <div className="pt-2.5 border-t border-white/[0.06] space-y-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="text"
                   value={updateNote}
                   onChange={(e) => setUpdateNote(e.target.value)}
                   placeholder={t("playersPackUpdateNotePlaceholder")}
-                  className={`flex-1 ${INPUT_SM}`}
+                  className={`flex-1 min-w-[160px] ${INPUT_SM}`}
                 />
                 <button
                   type="button"
@@ -419,7 +420,7 @@ export function SharedPackDetail({
                     setUpdateNote("");
                     pushToast(`${t("playersPackPublishedToast")} ${pack.name}`);
                   }}
-                  className={BTN_PRIMARY_SM}
+                  className={`${BTN_PRIMARY_SM} shrink-0`}
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>{t("playersPackPublishUpdate")}</span>
@@ -459,7 +460,7 @@ export function SharedPackDetail({
                 type="button"
                 disabled={isSyncing}
                 onClick={handleSync}
-                className="h-9 px-4 rounded-xl bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent btn-bevel text-[12.5px] font-semibold flex items-center gap-2 transition-colors cursor-pointer shrink-0"
+                className="h-9 px-4 rounded-xl bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent btn-bevel text-[12.5px] leading-none font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
               >
                 {isSyncing ? (
                   <>
@@ -572,7 +573,7 @@ export function SharedPackDetail({
               </button>
             </div>
 
-            <div className="flex flex-col @[520px]:flex-row @[520px]:items-center justify-between gap-2 pt-1.5 border-t border-(--border-subtle)">
+            <div className="pt-1.5 border-t border-(--border-subtle)">
               <div className="flex flex-wrap items-center gap-2">
                 <label className="inline-flex items-center gap-2 text-[11.5px] text-(color:--text-secondary) cursor-pointer select-none">
                   <input
@@ -596,10 +597,10 @@ export function SharedPackDetail({
                 <button
                   type="button"
                   onClick={openGameSettings}
-                  className="h-6 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.07] text-[11px] text-white/70 hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  className="h-6 pl-2.5 pr-2 rounded-md bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.07] text-[11px] leading-none text-white/70 hover:text-white inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
                 >
                   <span>{t("mcSettingsConfigure")}</span>
-                  <ArrowUpRight className="w-3 h-3 opacity-65" />
+                  <ArrowUpRight className="w-3 h-3 opacity-65 shrink-0" />
                 </button>
               </div>
             </div>
@@ -637,7 +638,7 @@ export function SharedPackDetail({
                 value={modSearch}
                 onChange={(e) => setModSearch(e.target.value)}
                 placeholder={t("modsSearchPlaceholder")}
-                className={`w-full ${INPUT_SM} h-7.5 pl-8 pr-6`}
+                className={`w-full ${INPUT_SM} pl-8 pr-6`}
               />
               {modSearch && (
                 <button
@@ -651,7 +652,7 @@ export function SharedPackDetail({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 @[480px]:grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-1 @[480px]:grid-cols-2 @[880px]:grid-cols-3 gap-1.5">
             {visibleMods.map((mod) => (
               <div
                 key={`${mod.name}-${mod.version}`}

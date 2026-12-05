@@ -91,6 +91,9 @@ pub struct WallPost {
     pub wall_owner_id: String,
     pub created_at: DateTime<Utc>,
     pub text: String,
+    pub formatted_html: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edited: Option<bool>,
     pub images: Vec<WallPostImage>,
     #[serde(default)]
     pub videos: Vec<MediaVideo>,
@@ -131,6 +134,13 @@ pub struct PlayerProfile {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MessageReaction {
+    pub emoji: String,
+    pub user_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DirectMessage {
     pub id: String,
     pub peer_id: String,
@@ -143,6 +153,8 @@ pub struct DirectMessage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub forwarded_from_username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub shared_pack_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shared_post_id: Option<String>,
@@ -152,6 +164,8 @@ pub struct DirectMessage {
     pub video_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video_meta: Option<MediaVideo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<MessageReaction>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -258,6 +272,20 @@ pub enum WsServerEvent {
         #[serde(rename = "peerId")]
         peer_id: String,
     },
+    #[serde(rename = "message:pinned")]
+    MessagePinned {
+        #[serde(rename = "peerId")]
+        peer_id: String,
+        #[serde(rename = "messageId")]
+        message_id: Option<String>,
+    },
+    #[serde(rename = "message:reaction")]
+    MessageReaction {
+        id: String,
+        #[serde(rename = "peerId")]
+        peer_id: String,
+        reactions: Vec<MessageReaction>,
+    },
     #[serde(rename = "typing")]
     Typing {
         #[serde(rename = "peerId")]
@@ -296,6 +324,14 @@ pub enum WsServerEvent {
     PackShared(SharedModpack),
     #[serde(rename = "post:created")]
     PostCreated(WallPost),
+    #[serde(rename = "post:updated")]
+    PostUpdated {
+        #[serde(rename = "postId")]
+        post_id: String,
+        text: String,
+        #[serde(rename = "formattedHtml")]
+        formatted_html: Option<String>,
+    },
     #[serde(rename = "post:deleted")]
     PostDeleted {
         #[serde(rename = "postId")]
@@ -326,6 +362,13 @@ pub enum WsServerEvent {
         #[serde(rename = "actorId")]
         actor_id: String,
         liked: bool,
+    },
+    #[serde(rename = "comment:deleted")]
+    CommentDeleted {
+        #[serde(rename = "postId")]
+        post_id: String,
+        #[serde(rename = "commentId")]
+        comment_id: String,
     },
     #[serde(rename = "pong")]
     Pong {},

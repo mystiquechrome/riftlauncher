@@ -591,7 +591,7 @@ export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabPro
               <div
                 onMouseDown={selection.handleMouseDown}
                 onClickCapture={selection.handleClickCapture}
-                className="grid grid-cols-1 @[560px]:grid-cols-2 gap-2.5 select-none"
+                className="grid grid-cols-1 @[560px]:grid-cols-2 @[920px]:grid-cols-3 @[1280px]:grid-cols-4 gap-2.5 select-none"
               >
                 {filtered.map((pack) => {
                   const isSelected = selection.files.has(pack.fileName);
@@ -1025,7 +1025,7 @@ export function WorldsTab({ instance, activeAccount, mods }: WorldsTabProps) {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 @[600px]:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 @[600px]:grid-cols-2 @[1040px]:grid-cols-3 gap-3">
             {filtered.map((world) => {
               const modeBadge = getWorldModeBadge(world, t);
               const lastPlayedIso = world.lastPlayedMs
@@ -1038,7 +1038,7 @@ export function WorldsTab({ instance, activeAccount, mods }: WorldsTabProps) {
               return (
                 <div
                   key={world.folderName}
-                  className="group relative overflow-hidden rounded-2xl bg-white/[0.03] border border-white/[0.08] hover:border-white/[0.16] hover:bg-white/[0.042] p-3.5 flex flex-col justify-between gap-3 transition-all duration-150"
+                  className="@container group relative overflow-hidden rounded-2xl bg-white/[0.03] border border-white/[0.08] hover:border-white/[0.16] hover:bg-white/[0.042] p-3.5 flex flex-col justify-between gap-3 transition-all duration-150"
                 >
                   {/* Soft ambient world icon glow */}
                   {world.iconData && (
@@ -1178,7 +1178,7 @@ export function WorldsTab({ instance, activeAccount, mods }: WorldsTabProps) {
                           ) : (
                             <Archive className="w-3 h-3 text-white/55" />
                           )}
-                          <span className="hidden @[440px]:inline">
+                          <span className="hidden @[340px]:inline">
                             {isBackingUp
                               ? t("worldsBackingUp")
                               : t("worldsBackup")}

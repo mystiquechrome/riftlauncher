@@ -139,7 +139,7 @@ export function ImageLightbox({
 
         <div
           onClick={(e) => e.stopPropagation()}
-          className="relative max-w-full max-h-full flex items-center justify-center"
+          className="relative min-w-0 min-h-0 w-full h-full flex items-center justify-center"
         >
           {!isLoaded && !isFailed && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -155,7 +155,7 @@ export function ImageLightbox({
               setFailedSrc(fullSrc);
               setLoadedSrc(fullSrc);
             }}
-            className={`max-w-[calc(100vw-120px)] max-h-[calc(100vh-180px)] rounded-xl object-contain border border-white/[0.1] shadow-[0_24px_64px_rgba(0,0,0,0.75)] bg-(--bg-recessed) transition-opacity duration-200 ${
+            className={`max-w-full max-h-full rounded-xl object-contain border border-white/[0.1] shadow-[0_24px_64px_rgba(0,0,0,0.75)] bg-(--bg-recessed) transition-opacity duration-200 ${
               isLoaded ? "opacity-100" : "opacity-35"
             }`}
           />

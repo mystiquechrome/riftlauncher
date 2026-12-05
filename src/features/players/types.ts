@@ -92,6 +92,8 @@ export interface WallPost {
   wallOwnerId: string;
   createdAt: string;
   text: string;
+  formattedHtml?: string | null;
+  edited?: boolean;
   images: WallPostImage[];
   videos: MediaVideo[];
   attachedPackId?: string | null;
@@ -127,6 +129,11 @@ export interface PlayerProfile {
   relation: PlayerRelation;
 }
 
+export interface MessageReaction {
+  emoji: string;
+  userIds: string[];
+}
+
 export interface DirectMessage {
   id: string;
   /** Stable row key for a locally sent message, including after server confirmation. */
@@ -140,11 +147,13 @@ export interface DirectMessage {
   read: boolean;
   edited?: boolean;
   replyToId?: string | null;
+  forwardedFromUsername?: string | null;
   sharedPackId?: string | null;
   sharedPostId?: string | null;
   imageData?: string | null;
   videoUrl?: string | null;
   videoMeta?: MediaVideo | null;
+  reactions?: MessageReaction[];
 }
 
 export type AvatarKind = "skin" | "preset" | "color" | "upload";

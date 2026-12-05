@@ -26,6 +26,16 @@ interface AccountSwitcherProps {
   onAddAccount: () => void;
 }
 
+interface ClosingSnapshot {
+  otherAccounts: Account[];
+  activeAccount: Account | null;
+  switchingToId: string | null;
+}
+
+const CARD_WIDTH = 284;
+const CLOSE_DURATION_MS = 215;
+const MORPH_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
+
 export function AccountSwitcher({
   accounts,
   activeAccount,
@@ -45,8 +55,14 @@ export function AccountSwitcher({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const deleteButtonRef = useRef<HTMLButtonElement>(null);
   const cancelDeleteButtonRef = useRef<HTMLButtonElement>(null);
+  const avatarRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const pendingSwitchOriginRef = useRef<{ accountId: string; dx: number; dy: number } | null>(null);
+  const pendingGlideRef = useRef<{ dx: number; dy: number } | null>(null);
+  const triggerAnimRef = useRef<Animation | null>(null);
+  const closeCleanupTimerRef = useRef<number | null>(null);
   const [confirmDeleteAccountId, setConfirmDeleteAccountId] = useState<string | null>(null);
   const [refreshingAccountId, setRefreshingAccountId] = useState<string | null>(null);
+  const [closingSnapshot, setClosingSnapshot] = useState<ClosingSnapshot | null>(null);
 
   const closeMenu = () => {
     if (contentRef.current?.contains(document.activeElement)) {
@@ -58,13 +74,45 @@ export function AccountSwitcher({
   const switchAccount = useMutation({
     mutationFn: riftApi.setActiveAccount,
     onSuccess: (updated) => {
+      const origin = pendingSwitchOriginRef.current;
+      pendingSwitchOriginRef.current = null;
+      setClosingSnapshot({
+        otherAccounts: accounts.filter((account) => account.id !== activeAccount?.id),
+        activeAccount,
+        switchingToId: origin?.accountId ?? null,
+      });
+      pendingGlideRef.current = origin ? { dx: origin.dx, dy: origin.dy } : null;
       queryClient.setQueryData(["accounts"], updated);
       closeMenu();
       const next = updated.find((account) => account.isActive);
       if (next) pushToast(`${t("msSignedInAs")} ${next.username}`);
     },
-    onError: (err) => pushToast(err, "error"),
+    onError: (err) => {
+      pendingSwitchOriginRef.current = null;
+      pushToast(err, "error");
+    },
   });
+
+  const handleSelectAccount = (account: Account) => {
+    if (accountChangePending || Boolean(confirmingAccount)) return;
+    const avatarEl = avatarRefs.current.get(account.id);
+    const surfaceEl = surfaceRef.current;
+    if (avatarEl && surfaceEl) {
+      const avatarRect = getFixedAnchorRect(avatarEl);
+      const surfaceRect = getFixedAnchorRect(surfaceEl);
+      const targetCenterX = surfaceRect.left + 18;
+      const targetCenterY = surfaceRect.bottom - 18;
+      const sourceCenterX = avatarRect.left + avatarRect.width / 2;
+      const sourceCenterY = avatarRect.top + avatarRect.height / 2;
+      const maxUpward = Math.max(0, surfaceRect.height - 36);
+      const dx = sourceCenterX - targetCenterX;
+      const dy = Math.max(-maxUpward, Math.min(0, sourceCenterY - targetCenterY));
+      pendingSwitchOriginRef.current = { accountId: account.id, dx, dy };
+    } else {
+      pendingSwitchOriginRef.current = null;
+    }
+    switchAccount.mutate(account.id);
+  };
 
   const removeAccount = useMutation({
     mutationFn: riftApi.deleteAccount,
@@ -96,7 +144,9 @@ export function AccountSwitcher({
   const confirmingAccount = open
     ? accounts.find((account) => account.id === confirmDeleteAccountId)
     : undefined;
+  const displayConfirmingAccount = accounts.find((account) => account.id === confirmDeleteAccountId);
   const confirmationId = confirmingAccount?.id;
+  const displayConfirmationId = displayConfirmingAccount?.id;
   const accountChangePending = removeAccount.isPending || switchAccount.isPending;
 
   const cancelRemove = () => {
@@ -132,7 +182,7 @@ export function AccountSwitcher({
       const { width: viewportWidth } = getFixedViewportSize();
       const maxWidth = Math.max(width, Math.floor(viewportWidth - left - 12));
       const maxHeight = Math.max(height, Math.floor(bottom - top - 8));
-      surface.style.setProperty("--account-card-width", `${Math.min(288, maxWidth)}px`);
+      surface.style.setProperty("--account-card-width", `${Math.min(CARD_WIDTH, maxWidth)}px`);
       surface.style.setProperty("--account-card-max-height", `${maxHeight}px`);
       // Measure the capped content. The surface changes height independently as it animates.
       surface.style.setProperty("--account-card-height", `${content.offsetHeight + 2}px`);
@@ -150,14 +200,70 @@ export function AccountSwitcher({
   }, [open, railRef]);
 
   useLayoutEffect(() => {
+    if (open) {
+      triggerAnimRef.current?.cancel();
+      triggerAnimRef.current = null;
+      pendingGlideRef.current = null;
+      return;
+    }
+    const glide = pendingGlideRef.current;
+    const trigger = triggerRef.current;
+    if (!glide || !trigger) return;
+    pendingGlideRef.current = null;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    triggerAnimRef.current?.cancel();
+    const anim = trigger.animate(
+      [
+        { transform: `translate3d(${glide.dx}px, ${glide.dy}px, 0)` },
+        { transform: "translate3d(0px, 0px, 0)" },
+      ],
+      {
+        duration: CLOSE_DURATION_MS,
+        easing: MORPH_EASE,
+      }
+    );
+    triggerAnimRef.current = anim;
+    anim.onfinish = () => {
+      if (triggerAnimRef.current === anim) triggerAnimRef.current = null;
+    };
+    anim.oncancel = () => {
+      if (triggerAnimRef.current === anim) triggerAnimRef.current = null;
+    };
+  }, [open, activeAccount?.id]);
+
+  useEffect(() => {
+    return () => {
+      triggerAnimRef.current?.cancel();
+      triggerAnimRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
     if (confirmationId) cancelDeleteButtonRef.current?.focus();
   }, [confirmationId]);
 
   useEffect(() => {
-    if (!open) {
-      setConfirmDeleteAccountId(null);
-      return;
+    if (closeCleanupTimerRef.current !== null) {
+      window.clearTimeout(closeCleanupTimerRef.current);
+      closeCleanupTimerRef.current = null;
     }
+    if (open) {
+      setClosingSnapshot(null);
+    } else {
+      closeCleanupTimerRef.current = window.setTimeout(() => {
+        closeCleanupTimerRef.current = null;
+        setClosingSnapshot(null);
+        setConfirmDeleteAccountId(null);
+      }, CLOSE_DURATION_MS + 25);
+      return () => {
+        if (closeCleanupTimerRef.current !== null) {
+          window.clearTimeout(closeCleanupTimerRef.current);
+          closeCleanupTimerRef.current = null;
+        }
+      };
+    }
+
     const onOutsidePointerDown = (event: PointerEvent) => {
       if (event.target instanceof Node && !surfaceRef.current?.contains(event.target)) {
         onOpenChange(false);
@@ -209,7 +315,7 @@ export function AccountSwitcher({
   );
 
   const renderConfirmation = (account: Account) => (
-    <div className="space-y-2 rounded-lg border border-red-400/20 bg-red-500/[0.08] px-2.5 py-2">
+    <div className="mt-1 space-y-2 rounded-lg border border-red-400/20 bg-red-500/[0.08] px-2.5 py-2">
       <div className="break-words text-[11.5px] leading-snug text-red-200/95">
         <span className="font-medium text-white">{account.username}</span>
         <span className="text-red-300/75"> — </span>
@@ -224,7 +330,7 @@ export function AccountSwitcher({
           ref={cancelDeleteButtonRef}
           type="button"
           onClick={cancelRemove}
-          className="h-6 cursor-pointer rounded-md bg-(--bg-control) px-2.5 text-[11px] text-(color:--text-secondary) transition-colors hover:bg-(--bg-selected)"
+          className="h-6 cursor-pointer rounded-md bg-(--bg-control) px-2.5 text-[11px] leading-none text-(color:--text-secondary) inline-flex items-center justify-center transition-colors hover:bg-(--bg-selected)"
         >
           {t("cancel")}
         </button>
@@ -232,7 +338,7 @@ export function AccountSwitcher({
           type="button"
           disabled={accountChangePending}
           onClick={confirmRemove}
-          className="h-6 cursor-pointer rounded-md bg-danger px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-danger-hover disabled:opacity-50"
+          className="h-6 cursor-pointer rounded-md bg-danger px-2.5 text-[11px] leading-none font-medium text-white inline-flex items-center justify-center transition-colors hover:bg-danger-hover disabled:opacity-50"
         >
           {t("delete")}
         </button>
@@ -241,9 +347,18 @@ export function AccountSwitcher({
   );
 
   const otherAccounts = accounts.filter((account) => account.id !== activeAccount?.id);
+  const displayOtherAccounts = !open && closingSnapshot ? closingSnapshot.otherAccounts : otherAccounts;
+  const displayActiveAccount = !open && closingSnapshot ? closingSnapshot.activeAccount : activeAccount;
+  const switchingToId = !open && closingSnapshot ? closingSnapshot.switchingToId : null;
 
   return (
-    <div ref={anchorRef} className="account-switcher" data-open={open} data-adding={addingAccount}>
+    <div
+      ref={anchorRef}
+      className="account-switcher"
+      data-open={open}
+      data-adding={addingAccount}
+      data-has-active={Boolean(activeAccount)}
+    >
       <div
         ref={surfaceRef}
         className="account-switcher-surface"
@@ -264,16 +379,18 @@ export function AccountSwitcher({
           title={activeAccount ? `${activeAccount.username} — ${t("accounts")}` : t("noAccount")}
           className="account-switcher-trigger"
         >
-          {activeAccount ? (
-            <AccountAvatar
-              account={activeAccount}
-              size="sm"
-              rounded="md"
-              className="!size-[26px] !rounded-[8px]"
-            />
-          ) : (
-            <SolarUserIcon active={open || addingAccount} size={17} className="text-(color:--text-secondary)" />
-          )}
+          <span className="account-switcher-trigger-visual">
+            {activeAccount ? (
+              <AccountAvatar
+                account={activeAccount}
+                size="sm"
+                rounded="md"
+                className="!size-[28px] !rounded-[8px]"
+              />
+            ) : (
+              <SolarUserIcon active={open || addingAccount} size={17} className="text-(color:--text-secondary)" />
+            )}
+          </span>
         </button>
 
         <div
@@ -284,7 +401,7 @@ export function AccountSwitcher({
           inert={!open}
           className="account-switcher-content"
         >
-          <div className="flex shrink-0 items-center justify-between border-b border-(--border-subtle) py-0.5 pl-2.5 pr-1.5">
+          <div className="flex shrink-0 items-center justify-between border-b border-(--border-subtle) py-1 pl-3 pr-1.5">
             <span className="text-[12.5px] font-medium text-(color:--text-primary)">{t("accounts")}</span>
             <button
               type="button"
@@ -296,45 +413,78 @@ export function AccountSwitcher({
               <X className="size-3.5" />
             </button>
           </div>
-          {(otherAccounts.length > 0 || confirmingAccount) && (
+          {(displayOtherAccounts.length > 0 || displayConfirmingAccount) && (
             <div className="account-switcher-list space-y-0.5">
-              {otherAccounts.map((account) => (
+              {displayOtherAccounts.map((account) => (
                 <div key={account.id}>
-                  <div className="flex items-center gap-1 rounded-lg pr-1 hover:bg-(--bg-selected)">
+                  <div
+                    className={`flex items-center gap-1 rounded-[10px] pr-1 transition-colors ${
+                      switchingToId === account.id ? "bg-(--bg-selected)" : "hover:bg-(--bg-selected)"
+                    }`}
+                  >
                     <button
                       type="button"
                       disabled={accountChangePending || Boolean(confirmingAccount)}
-                      onClick={() => switchAccount.mutate(account.id)}
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 disabled:opacity-60"
+                      onClick={() => handleSelectAccount(account)}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[10px] px-2 py-1.5 disabled:opacity-60"
                     >
-                      <AccountAvatar account={account} size="sm" rounded="md" className="shrink-0" />
+                      <span
+                        ref={(el) => {
+                          if (el) avatarRefs.current.set(account.id, el);
+                          else avatarRefs.current.delete(account.id);
+                        }}
+                        className={`shrink-0 ${switchingToId === account.id ? "opacity-0" : ""}`}
+                      >
+                        <AccountAvatar account={account} size="sm" rounded="md" className="!size-[28px] !rounded-[8px]" />
+                      </span>
                       {renderAccountIdentity(account)}
                     </button>
                     {renderAccountActions(account)}
                   </div>
-                  {confirmationId === account.id && renderConfirmation(account)}
+                  {displayConfirmationId === account.id && renderConfirmation(account)}
                 </div>
               ))}
-              {activeAccount && confirmationId === activeAccount.id && renderConfirmation(activeAccount)}
+              {displayActiveAccount && displayConfirmationId === displayActiveAccount.id && renderConfirmation(displayActiveAccount)}
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              closeMenu();
-              onAddAccount();
-            }}
-            className="mx-1.5 flex min-h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-[12px] text-(color:--text-secondary) transition-colors hover:bg-(--bg-selected) hover:text-(color:--text-primary)"
-          >
-            <Plus className="size-3.5 shrink-0 text-accent-text" />
-            <span>{t("addAccount")}</span>
-          </button>
-          {activeAccount && (
+          <div className="shrink-0 px-1.5 py-1">
+            <button
+              type="button"
+              onClick={() => {
+                closeMenu();
+                onAddAccount();
+              }}
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left text-[12px] text-(color:--text-secondary) transition-colors hover:bg-(--bg-selected) hover:text-(color:--text-primary)"
+            >
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-dashed border-(--border-default) bg-white/[0.03] text-accent-text">
+                <Plus className="size-3.5" />
+              </span>
+              <span>{t("addAccount")}</span>
+            </button>
+          </div>
+          {displayActiveAccount && (
             <div role="group" aria-label={t("activeAccount")} className="account-switcher-current">
-              {renderAccountIdentity(activeAccount)}
+              {!open && closingSnapshot && (
+                <span className="account-switcher-current-ghost-avatar" aria-hidden="true">
+                  <AccountAvatar
+                    account={displayActiveAccount}
+                    size="sm"
+                    rounded="md"
+                    className="!size-[28px] !rounded-[8px]"
+                  />
+                </span>
+              )}
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={closeMenu}
+                className="flex min-w-0 flex-1 cursor-pointer items-center text-left"
+              >
+                {renderAccountIdentity(displayActiveAccount)}
+              </button>
               <div className="ml-auto flex shrink-0 items-center gap-0.5">
                 <Check className="mr-0.5 size-3.5 text-accent-text" aria-hidden="true" />
-                {renderAccountActions(activeAccount)}
+                {renderAccountActions(displayActiveAccount)}
               </div>
             </div>
           )}

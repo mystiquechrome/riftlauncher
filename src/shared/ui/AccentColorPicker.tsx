@@ -148,9 +148,11 @@ export function AccentColorPicker({
       }
       left = Math.max(margin, left);
 
-      const preferTop =
-        placement.startsWith("top-") ||
-        rect.bottom + popoverHeight + 12 > vp.height;
+      const spaceAbove = rect.top - margin;
+      const spaceBelow = vp.height - rect.bottom - margin;
+      const preferTop = placement.startsWith("top-")
+        ? spaceAbove >= popoverHeight + 8 || spaceAbove >= spaceBelow
+        : spaceBelow < popoverHeight + 8 && spaceAbove > spaceBelow;
       const top = preferTop
         ? Math.max(margin, rect.top - popoverHeight - 8)
         : Math.min(vp.height - popoverHeight - margin, rect.bottom + 8);
@@ -313,7 +315,7 @@ export function AccentColorPicker({
           <div
             ref={popoverRef}
             style={{ top: popoverPos.top, left: popoverPos.left }}
-            className="fixed z-50 w-[224px] rounded-[12px] bg-(--bg-elevated) border border-white/[0.12] p-3 shadow-[0_14px_36px_rgba(0,0,0,0.6)] space-y-2.5 popover-enter"
+            className="fixed z-[60] w-[224px] rounded-[12px] bg-(--bg-elevated) border border-white/[0.12] p-3 shadow-[0_14px_36px_rgba(0,0,0,0.6)] space-y-2.5 popover-enter"
           >
             {/* 2D Saturation / Value square */}
             <div

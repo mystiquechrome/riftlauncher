@@ -4,7 +4,76 @@ mod updater;
 use std::sync::Arc;
 use rift_core::ipc::{CompanionBridgeEvent, CompanionClientMessage};
 use rift_core::RiftCore;
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, LogicalSize, Manager, Size};
+
+pub const MIN_CSS_WIDTH: f64 = 920.0;
+pub const MIN_CSS_HEIGHT: f64 = 580.0;
+const WORK_AREA_MARGIN: f64 = 24.0;
+const HARD_FLOOR_WIDTH: f64 = 640.0;
+const HARD_FLOOR_HEIGHT: f64 = 440.0;
+
+pub(crate) fn sync_window_bounds_for_scale(
+    webview: &tauri::WebviewWindow,
+    scale: f64,
+    clamp_to_work_area: bool,
+) {
+    let scale = rift_core::settings::clamp_ui_scale(scale);
+    let desired_min_w = (MIN_CSS_WIDTH * scale).round();
+    let desired_min_h = (MIN_CSS_HEIGHT * scale).round();
+
+    let work_fit = webview
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| webview.primary_monitor().ok().flatten())
+        .map(|monitor| {
+            let sf = monitor.scale_factor().max(0.5);
+            let area = monitor.work_area().size;
+            let w = (area.width as f64 / sf - WORK_AREA_MARGIN).max(HARD_FLOOR_WIDTH);
+            let h = (area.height as f64 / sf - WORK_AREA_MARGIN).max(HARD_FLOOR_HEIGHT);
+            (w, h)
+        });
+
+    let (min_w, min_h) = match work_fit {
+        Some((fit_w, fit_h)) => (
+            desired_min_w.min(fit_w).round(),
+            desired_min_h.min(fit_h).round(),
+        ),
+        None => (desired_min_w, desired_min_h),
+    };
+
+    let _ = webview.set_min_size(Some(Size::Logical(LogicalSize::new(min_w, min_h))));
+
+    if webview.is_maximized().unwrap_or(false) || webview.is_fullscreen().unwrap_or(false) {
+        return;
+    }
+
+    if let (Ok(inner_phys), Ok(sf)) = (webview.inner_size(), webview.scale_factor()) {
+        let sf = sf.max(0.5);
+        let cur_w = inner_phys.width as f64 / sf;
+        let cur_h = inner_phys.height as f64 / sf;
+
+        let mut target_w = cur_w.max(min_w);
+        let mut target_h = cur_h.max(min_h);
+
+        if clamp_to_work_area {
+            if let Some((fit_w, fit_h)) = work_fit {
+                target_w = target_w.min(fit_w).max(min_w);
+                target_h = target_h.min(fit_h).max(min_h);
+            }
+        }
+
+        if (target_w - cur_w).abs() > 1.0 || (target_h - cur_h).abs() > 1.0 {
+            let _ = webview.set_size(Size::Logical(LogicalSize::new(
+                target_w.round(),
+                target_h.round(),
+            )));
+            if clamp_to_work_area {
+                let _ = webview.center();
+            }
+        }
+    }
+}
 
 #[cfg(target_os = "macos")]
 const ZOOM_IN_ACCELERATOR: &str = "CmdOrCtrl+Equal";
@@ -112,6 +181,13 @@ pub fn run() {
                     if (initial.ui_scale - 1.0).abs() > f64::EPSILON {
                         let _ = webview.set_zoom(initial.ui_scale);
                     }
+                    sync_window_bounds_for_scale(&webview, initial.ui_scale, true);
+                } else {
+                    sync_window_bounds_for_scale(
+                        &webview,
+                        rift_core::settings::DEFAULT_UI_SCALE,
+                        true,
+                    );
                 }
             }
 
@@ -260,6 +336,11 @@ pub fn run() {
             commands::companion_push_snapshot,
             commands::companion_send_toast,
             commands::companion_connected_instances,
+            commands::get_companion_overview,
+            commands::get_instance_companion_status,
+            commands::install_or_update_companion,
+            commands::update_all_outdated_companions,
+            commands::remove_companion,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Rift");

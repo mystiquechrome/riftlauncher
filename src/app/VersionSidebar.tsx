@@ -43,6 +43,7 @@ import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { useConfirmShortcuts } from "@/shared/useConfirmShortcuts";
 import { getFixedMenuCoords } from "@/shared/zoom";
+import { useCompanionOverview } from "@/features/panel/useCompanionStatus";
 
 interface VersionSidebarProps {
   instances: Instance[];
@@ -95,6 +96,7 @@ export function VersionSidebar({
     queryFn: riftApi.getGlobalMcOptions,
   });
   const globalMcCount = Object.keys(globalMcPreset?.options ?? {}).length;
+  const { data: companionOverview } = useCompanionOverview();
 
   const activeImports = useMemo<ActiveModpackImport[]>(
     () =>
@@ -370,6 +372,9 @@ export function VersionSidebar({
                 lastRun && lastRun.exitCode !== 0 && !lastRun.crashDismissed
               );
             const showVerInSub = !inst.name.includes(inst.mcVersion);
+            const hasCompanionUpdate = Boolean(
+              companionOverview?.instances[inst.id]?.updateAvailable
+            );
 
             return (
               <div
@@ -420,6 +425,12 @@ export function VersionSidebar({
                     </span>
                     {inst.isFavorite && (
                       <Star className="w-2.5 h-2.5 text-amber-400/80 fill-amber-400/80 shrink-0" />
+                    )}
+                    {hasCompanionUpdate && (
+                      <span
+                        title={t("companionUpdateBannerTitle")}
+                        className="w-1.5 h-1.5 rounded-full bg-accent-text shrink-0"
+                      />
                     )}
                   </div>
                   <div className="text-[11px] text-(color:--text-muted) truncate mt-0.5 leading-tight tabular-nums">

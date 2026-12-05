@@ -371,7 +371,7 @@ export function AuthView({
 
           {step === "microsoft" && (
             <div className="space-y-5">
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <MicrosoftLogo className="w-4 h-4 shrink-0" />
                   <h2 className="text-[15px] font-medium text-(color:--text-primary) truncate">
@@ -565,7 +565,7 @@ export function AuthView({
                       spellCheck={false}
                       className={`${INPUT_BASE} font-mono text-[12.5px]`}
                     />
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="submit"
                         disabled={!customClientId.trim()}

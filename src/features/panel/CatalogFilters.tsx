@@ -80,7 +80,7 @@ export function CatalogFilterLayout({
         <div
           aria-hidden="true"
           onClick={onClose}
-          className="absolute inset-0 z-20 bg-black/45 backdrop-blur-[1px] @min-[600px]:hidden"
+          className="absolute inset-0 z-20 bg-black/45 backdrop-blur-[1px] @min-[700px]:hidden"
         />
       )}
       <aside
@@ -88,13 +88,13 @@ export function CatalogFilterLayout({
         aria-label={t("modpackFilters")}
         aria-hidden={!open}
         inert={!open}
-        className={`absolute inset-y-0 left-0 z-30 shrink-0 overflow-hidden transition-[width,margin,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] @min-[600px]:relative @min-[600px]:z-auto @min-[600px]:h-full ${
+        className={`absolute inset-y-0 left-0 z-30 shrink-0 overflow-hidden transition-[width,margin,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] @min-[700px]:relative @min-[700px]:z-auto @min-[700px]:h-full ${
           open
-            ? "w-[216px] opacity-100 @min-[600px]:w-[202px] @min-[600px]:mr-3"
+            ? "w-[216px] opacity-100 @min-[700px]:w-[202px] @min-[700px]:mr-3"
             : "w-0 mr-0 opacity-0 pointer-events-none"
         }`}
       >
-        <div className="h-full w-[216px] border-r border-white/[0.1] bg-(--bg-elevated)/95 backdrop-blur-md p-3 @min-[600px]:w-[202px] @min-[600px]:border-white/[0.06] @min-[600px]:bg-transparent @min-[600px]:backdrop-blur-none @min-[600px]:pl-0 @min-[600px]:pt-2.5 @min-[600px]:pb-1">
+        <div className="h-full w-[216px] border-r border-white/[0.1] bg-(--bg-elevated)/95 backdrop-blur-md p-3 @min-[700px]:w-[202px] @min-[700px]:border-white/[0.06] @min-[700px]:bg-transparent @min-[700px]:backdrop-blur-none @min-[700px]:pl-0 @min-[700px]:pt-2.5 @min-[700px]:pb-1">
           <ScrollArea className="h-full" viewportClassName="pr-2" trackInset={2} fadeEdges>
             {sidebar}
           </ScrollArea>

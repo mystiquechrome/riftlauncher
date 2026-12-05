@@ -181,14 +181,14 @@ function VersionDialog({
                   type="button"
                   aria-pressed={enabled}
                   onClick={() => toggleType(type.id)}
-                  className={`inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md border text-[11.5px] font-medium transition-colors ${
+                  className={`inline-flex h-7 min-w-0 px-1 cursor-pointer items-center justify-center gap-1 rounded-md border text-[11.5px] font-medium transition-colors ${
                     enabled
                       ? "border-white/15 bg-(--bg-selected) text-white"
                       : "border-(--border-subtle) text-(--text-muted) hover:bg-white/[0.05]"
                   }`}
                 >
-                  {enabled && <Check className="size-3" />}
-                  {t(type.filter)}
+                  {enabled && <Check className="size-3 shrink-0" />}
+                  <span className="truncate">{t(type.filter)}</span>
                 </button>
               );
             })}

@@ -472,7 +472,7 @@ export function ProfileSettingsView() {
         trackInset={4}
         fadeEdges
       >
-        <div className="divide-y divide-(--border-subtle)">
+        <div className="divide-y divide-(--border-subtle) mx-auto w-full max-w-[820px]">
           {/* Default RAM */}
           <div className="py-4 space-y-2.5">
             <div className="flex items-center justify-between text-[13px]">
@@ -555,10 +555,10 @@ export function ProfileSettingsView() {
             <button
               type="button"
               onClick={openGameSettings}
-              className="h-7.5 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] text-[12px] text-white/85 hover:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              className="h-7.5 pl-3 pr-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] text-[12px] leading-none text-white/85 hover:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
             >
               <span>{t("mcSettingsConfigure")}</span>
-              <ArrowUpRight className="w-3.5 h-3.5 opacity-70" />
+              <ArrowUpRight className="w-3.5 h-3.5 opacity-70 shrink-0" />
             </button>
           </div>
 
@@ -676,7 +676,7 @@ export function ProfileSettingsView() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 @[520px]:grid-cols-2 gap-2">
               {managedJavas.map((rt) => {
                 const isInstallingThis = installingJavaMajor === rt.major;
                 const isRemovingThis = removingJavaMajor === rt.major;
@@ -895,7 +895,7 @@ export function ProfileSettingsView() {
                 <button
                   type="button"
                   onClick={handleOpenDataDirModal}
-                  className="h-7 px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.11] text-white/75 hover:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="h-7 px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.11] text-white/75 hover:text-white leading-none inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <FolderCog className="w-3.5 h-3.5 opacity-75" />
                   <span>{t("dataDirChangeBtn")}</span>
@@ -966,11 +966,11 @@ export function ProfileSettingsView() {
           {/* Updates & version */}
           <div className="py-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="text-[12px] text-white/45 min-w-0">
-                <span className="text-white/70 font-medium">
+              <div className="text-[12px] text-(color:--text-muted) min-w-0">
+                <span className="text-(color:--text-primary) font-medium">
                   rift v{platform?.appVersion ?? "0.1.0"}
                 </span>
-                <span className="mx-1.5 text-white/20">·</span>
+                <span className="mx-1.5 text-(color:--text-subtle)">·</span>
                 <span>
                   {updateStatus === "available" && updateVersion
                     ? `${t("updateAvailable")} v${updateVersion}`
@@ -1001,7 +1001,7 @@ export function ProfileSettingsView() {
                     <button
                       type="button"
                       onClick={() => void handleInstallUpdate()}
-                      className="h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] font-medium btn-bevel inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      className="h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] font-semibold btn-bevel inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       {updateStatus === "ready" ? (
                         <span>{t("updateRestartNowBtn")}</span>
@@ -1022,7 +1022,7 @@ export function ProfileSettingsView() {
                   <button
                     type="button"
                     onClick={() => void riftApi.openUrl(updateFallbackUrl)}
-                    className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] text-white/80 hover:text-white text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="h-7 px-2.5 rounded-lg bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) text-(color:--text-secondary) hover:text-(color:--text-primary) text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <ExternalLink className="w-3 h-3" />
                     <span>{t("updateDownloadBtn")}</span>
@@ -1036,7 +1036,7 @@ export function ProfileSettingsView() {
                     updateStatus === "installing"
                   }
                   onClick={() => void handleCheckUpdates()}
-                  className="text-[12px] text-white/55 hover:text-white transition-colors cursor-pointer disabled:opacity-45 shrink-0"
+                  className="text-[12px] text-(color:--text-muted) hover:text-(color:--text-primary) transition-colors cursor-pointer disabled:opacity-45 shrink-0"
                 >
                   {updateStatus === "checking"
                     ? t("checkingUpdates")
@@ -1048,9 +1048,9 @@ export function ProfileSettingsView() {
             {(updateStatus === "downloading" ||
               updateStatus === "installing") && (
               <div className="space-y-1">
-                <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+                <div className="h-1 rounded-full bg-(--bg-recessed) overflow-hidden">
                   <div
-                    className="h-full bg-accent transition-[width] duration-150"
+                    className="h-full rounded-full bg-accent transition-[width] duration-150"
                     style={{
                       width:
                         updateStatus === "installing"
@@ -1068,7 +1068,7 @@ export function ProfileSettingsView() {
                   />
                 </div>
                 {updateTotalBytes && updateTotalBytes > 0 && (
-                  <div className="text-[10.5px] text-white/35 tabular-nums text-right">
+                  <div className="text-[10.5px] text-(color:--text-muted) tabular-nums text-right">
                     {formatFileSize(updateDownloadedBytes)} /{" "}
                     {formatFileSize(updateTotalBytes)}
                   </div>
@@ -1092,7 +1092,7 @@ export function ProfileSettingsView() {
               role="dialog"
               aria-modal="true"
               onClick={(e) => e.stopPropagation()}
-              className={`${MODAL_CARD} w-full max-w-[440px] p-4 space-y-3.5 popover-enter`}
+              className={`${MODAL_CARD} w-full max-w-[440px] max-h-[calc(100vh-32px)] overflow-y-auto rift-scroll-viewport p-4 space-y-3.5 popover-enter`}
             >
               <div className="flex items-start justify-between gap-3">
                 <div>

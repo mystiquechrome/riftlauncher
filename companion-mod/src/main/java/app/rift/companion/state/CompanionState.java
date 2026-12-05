@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -25,7 +26,10 @@ public final class CompanionState {
             String username,
             String uuid,
             String bio,
+            String bannerPreset,
             int bannerColorRgb,
+            String bannerUrl,
+            String customAvatarUrl,
             String presence,
             double playtimeHours,
             int friendsCount,
@@ -33,7 +37,7 @@ public final class CompanionState {
             int mediaCount
     ) {
         public static MeInfo empty(String fallbackUsername, String fallbackUuid) {
-            return new MeInfo("me", fallbackUsername, fallbackUuid, "", 0x3A4733, "in_game", 0.0, 0, 0, 0);
+            return new MeInfo("me", fallbackUsername, fallbackUuid, "", "pine", 0x3A4733, "", "", "in_game", 0.0, 0, 0, 0);
         }
 
         public int bannerArgb() {
@@ -47,18 +51,24 @@ public final class CompanionState {
             String uuid,
             String bio,
             int bannerColorRgb,
+            String bannerUrl,
+            String customAvatarUrl,
             String presence,
             String playingLabel,
             String serverAddress,
             String lastSeenAt,
             double playtimeHours,
+            int friendsCount,
+            List<String> mutualFriendIds,
             String relation,
             boolean isFavorite,
             boolean isMuted,
             int unreadCount,
             boolean typing,
             String lastMessagePreview,
-            String lastMessageAt
+            String lastMessageAt,
+            boolean lastMessageMine,
+            boolean lastMessageRead
     ) {
         public UUID parsedUuid() {
             return tryParseUuid(uuid, username);
@@ -87,6 +97,12 @@ public final class CompanionState {
         }
     }
 
+    public record ReactionInfo(
+            String emoji,
+            int count,
+            boolean reactedByMe
+    ) {}
+
     public record ChatMessage(
             String id,
             String peerId,
@@ -94,13 +110,42 @@ public final class CompanionState {
             String text,
             String createdAt,
             boolean read,
+            boolean edited,
+            String replyToId,
+            String forwardedFromUsername,
             String sharedPackId,
             String sharedPackName,
+            String sharedPostId,
             boolean hasImage,
-            boolean hasVideo
+            String imageUrl,
+            boolean hasVideo,
+            List<ReactionInfo> reactions
     ) {
         public boolean isMine() {
             return "me".equals(senderId);
+        }
+
+        /** Extracts server address if this message is a Rift server invite. */
+        public String parseServerInviteAddress() {
+            if (text == null || text.isBlank()) return null;
+            String trimmed = text.trim();
+            String lower = trimmed.toLowerCase(Locale.ROOT);
+            String prefixRu = "приглашаю на сервер:";
+            String prefixEn = "join my server:";
+            String rest = null;
+            if (lower.startsWith(prefixRu)) {
+                rest = trimmed.substring(prefixRu.length()).trim();
+            } else if (lower.startsWith(prefixEn)) {
+                rest = trimmed.substring(prefixEn.length()).trim();
+            }
+            if (rest == null || rest.isEmpty()) return null;
+            int spaceIdx = rest.indexOf(' ');
+            int nlIdx = rest.indexOf('\n');
+            int cut = rest.length();
+            if (spaceIdx > 0) cut = Math.min(cut, spaceIdx);
+            if (nlIdx > 0) cut = Math.min(cut, nlIdx);
+            String candidate = rest.substring(0, cut).trim();
+            return candidate.isEmpty() ? null : candidate;
         }
     }
 
@@ -119,21 +164,75 @@ public final class CompanionState {
             String loaderVersion,
             int modCount,
             long playtimeSeconds,
+            String publishedPackId,
+            String publishedPackName,
             List<ModEntry> mods
-    ) {}
+    ) {
+        public boolean hasPublishedPack() {
+            return publishedPackId != null && !publishedPackId.isBlank();
+        }
+    }
 
     public record PackInfo(
             String id,
             String ownerId,
             String ownerName,
             String name,
+            String description,
             String mcVersion,
             String loader,
             int modCount,
             String revision,
+            String visibility,
+            int likes,
+            boolean likedByMe,
             boolean installed,
             boolean updateAvailable
     ) {}
+
+    public record WallCommentInfo(
+            String id,
+            String authorId,
+            String authorName,
+            String authorUuid,
+            String authorAvatarUrl,
+            String text,
+            String createdAt,
+            int likes,
+            boolean likedByMe,
+            String parentId,
+            String replyToId
+    ) {
+        public UUID parsedAuthorUuid() {
+            return tryParseUuid(authorUuid, authorName);
+        }
+    }
+
+    public record WallPostInfo(
+            String id,
+            String authorId,
+            String authorName,
+            String authorUuid,
+            String authorAvatarUrl,
+            String wallOwnerId,
+            String createdAt,
+            String text,
+            boolean edited,
+            List<String> images,
+            int videoCount,
+            String attachedPackId,
+            int likes,
+            boolean likedByMe,
+            List<WallCommentInfo> comments
+    ) {
+        public UUID parsedAuthorUuid() {
+            return tryParseUuid(authorUuid, authorName);
+        }
+
+        public boolean isGuestPost() {
+            return wallOwnerId != null && !wallOwnerId.isBlank() && !wallOwnerId.equals(authorId);
+        }
+    }
 
     public record Snapshot(
             int accentColorRgb,
@@ -144,7 +243,9 @@ public final class CompanionState {
             List<FriendInfo> friends,
             List<FriendInfo> discoverPlayers,
             List<ChatMessage> messages,
-            List<PackInfo> packs
+            Map<String, String> pinnedMessages,
+            List<PackInfo> packs,
+            List<WallPostInfo> posts
     ) {
         public static Snapshot empty() {
             return new Snapshot(
@@ -155,6 +256,8 @@ public final class CompanionState {
                     null,
                     List.of(),
                     List.of(),
+                    List.of(),
+                    Map.of(),
                     List.of(),
                     List.of()
             );
@@ -229,7 +332,15 @@ public final class CompanionState {
      * Optimistically appends a locally sent message so chat feels instantaneous
      * before the server roundtrip returns the updated snapshot.
      */
-    public void appendOptimisticMessage(String peerId, String text, String sharedPackId, String sharedPackName, boolean hasImage) {
+    public void appendOptimisticMessage(
+            String peerId,
+            String text,
+            String replyToId,
+            String sharedPackId,
+            String sharedPackName,
+            boolean hasImage,
+            String imageUrl
+    ) {
         Snapshot current = this.snapshot;
         List<ChatMessage> nextMessages = new ArrayList<>(current.messages().size() + 1);
         nextMessages.addAll(current.messages());
@@ -240,10 +351,16 @@ public final class CompanionState {
                 text == null ? "" : text,
                 java.time.Instant.now().toString(),
                 true,
+                false,
+                replyToId == null ? "" : replyToId,
+                "",
                 sharedPackId == null ? "" : sharedPackId,
                 sharedPackName == null ? "" : sharedPackName,
+                "",
                 hasImage,
-                false
+                imageUrl == null ? "" : imageUrl,
+                false,
+                List.of()
         ));
         this.snapshot = new Snapshot(
                 current.accentColorRgb(),
@@ -254,9 +371,65 @@ public final class CompanionState {
                 current.friends(),
                 current.discoverPlayers(),
                 Collections.unmodifiableList(nextMessages),
-                current.packs()
+                current.pinnedMessages(),
+                current.packs(),
+                current.posts()
         );
         notifyListeners();
+    }
+
+    public String getPinnedMessageId(String peerId) {
+        if (peerId == null) return null;
+        return snapshot.pinnedMessages().get(peerId);
+    }
+
+    public PackInfo findPackById(String packId) {
+        if (packId == null || packId.isBlank()) return null;
+        for (PackInfo p : snapshot.packs()) {
+            if (packId.equals(p.id())) return p;
+        }
+        return null;
+    }
+
+    public WallPostInfo findPostById(String postId) {
+        if (postId == null || postId.isBlank()) return null;
+        for (WallPostInfo p : snapshot.posts()) {
+            if (postId.equals(p.id())) return p;
+        }
+        return null;
+    }
+
+    public List<WallPostInfo> getWallPostsFor(String ownerId) {
+        List<WallPostInfo> out = new ArrayList<>();
+        if (ownerId == null) return out;
+        String myId = snapshot.me().id();
+        for (WallPostInfo p : snapshot.posts()) {
+            String wo = p.wallOwnerId() != null && !p.wallOwnerId().isBlank() ? p.wallOwnerId() : p.authorId();
+            boolean match = ownerId.equals(wo)
+                    || ("me".equals(ownerId) && myId != null && myId.equals(wo));
+            if (match) out.add(p);
+        }
+        return out;
+    }
+
+    public List<WallPostInfo> getGuestWallPostsFor(String ownerId) {
+        List<WallPostInfo> out = new ArrayList<>();
+        for (WallPostInfo p : getWallPostsFor(ownerId)) {
+            boolean same = ownerId.equals(p.authorId())
+                    || ("me".equals(ownerId) && "me".equals(p.authorId()));
+            if (!same) out.add(p);
+        }
+        return out;
+    }
+
+    public ChatMessage findMessageById(String peerId, String messageId) {
+        if (peerId == null || messageId == null || messageId.isBlank()) return null;
+        for (ChatMessage m : snapshot.messages()) {
+            if (peerId.equals(m.peerId()) && messageId.equals(m.id())) {
+                return m;
+            }
+        }
+        return null;
     }
 
     public int getTotalUnreadCount() {

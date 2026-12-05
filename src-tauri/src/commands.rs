@@ -7,6 +7,10 @@ use tauri_plugin_opener::OpenerExt;
 use rift_core::accounts::{
     self, Account, MicrosoftAuthPollResult, MicrosoftClientIdStatus, MicrosoftDeviceCode,
 };
+use rift_core::companion::{
+    self, CompanionBatchUpdateResult, CompanionInstallResult, CompanionInstanceStatus,
+    CompanionOverviewSummary,
+};
 use rift_core::content::{
     self, InstalledResourcePack, InstalledShaderPack, ScreenshotItem, WorldBackupResult,
     WorldSummary,
@@ -695,15 +699,38 @@ pub fn get_settings(core: State<'_, RiftCore>) -> Result<AppSettings, String> {
 
 #[tauri::command]
 pub fn update_settings(
+    app: AppHandle,
     core: State<'_, RiftCore>,
     input: UpdateSettingsInput,
 ) -> Result<AppSettings, String> {
-    settings::save_settings(&core.db, &core.paths, input).map_err(map_err)
+    let updated_scale = input.ui_scale.is_some();
+    let saved = settings::save_settings(&core.db, &core.paths, input).map_err(map_err)?;
+    if updated_scale {
+        let scale = saved.ui_scale;
+        let ui = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(webview) = ui.get_webview_window("main") {
+                crate::sync_window_bounds_for_scale(&webview, scale, false);
+            }
+        });
+    }
+    Ok(saved)
 }
 
 #[tauri::command]
-pub fn set_ui_scale(core: State<'_, RiftCore>, scale: f64) -> Result<f64, String> {
-    settings::save_ui_scale(&core.db, &core.paths, scale).map_err(map_err)
+pub fn set_ui_scale(
+    app: AppHandle,
+    core: State<'_, RiftCore>,
+    scale: f64,
+) -> Result<f64, String> {
+    let saved = settings::save_ui_scale(&core.db, &core.paths, scale).map_err(map_err)?;
+    let ui = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(webview) = ui.get_webview_window("main") {
+            crate::sync_window_bounds_for_scale(&webview, saved, false);
+        }
+    });
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -1207,8 +1234,16 @@ pub fn open_url(app: AppHandle, url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn companion_push_snapshot(core: State<'_, RiftCore>, snapshot_json: String) {
-    core.ipc.broadcast_snapshot(snapshot_json);
+pub fn companion_push_snapshot(
+    core: State<'_, RiftCore>,
+    instance_id: Option<String>,
+    snapshot_json: String,
+) {
+    if let Some(id) = instance_id {
+        core.ipc.send_snapshot_to(&id, snapshot_json);
+    } else {
+        core.ipc.broadcast_snapshot(snapshot_json);
+    }
 }
 
 #[tauri::command]
@@ -1223,4 +1258,97 @@ pub fn companion_send_toast(
 #[tauri::command]
 pub fn companion_connected_instances(core: State<'_, RiftCore>) -> Vec<String> {
     core.ipc.connected_instance_ids()
+}
+
+fn companion_search_dirs(app: &AppHandle, core: &RiftCore) -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(custom) = std::env::var("RIFT_COMPANION_JAR_DIR") {
+        let p = std::path::PathBuf::from(custom.trim());
+        if !p.as_os_str().is_empty() {
+            dirs.push(p);
+        }
+    }
+    #[cfg(debug_assertions)]
+    {
+        let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        dirs.push(manifest_dir.join("../companion-mod/build/libs"));
+        dirs.push(manifest_dir.join("resources/companion"));
+    }
+    if let Ok(res_dir) = app.path().resource_dir() {
+        dirs.push(res_dir.join("resources").join("companion"));
+        dirs.push(res_dir.join("companion"));
+    }
+    dirs.push(core.paths.root.join("companion"));
+    dirs
+}
+
+#[tauri::command]
+pub async fn get_companion_overview(
+    app: AppHandle,
+    core: State<'_, RiftCore>,
+) -> Result<CompanionOverviewSummary, String> {
+    let db = core.db.clone();
+    let paths = core.paths.clone();
+    let dirs = companion_search_dirs(&app, &core);
+    tokio::task::spawn_blocking(move || companion::get_companion_overview(&db, &paths, &dirs))
+        .await
+        .map_err(|e| format!("companion overview task failed: {e}"))?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn get_instance_companion_status(
+    app: AppHandle,
+    core: State<'_, RiftCore>,
+    instance_id: String,
+) -> Result<CompanionInstanceStatus, String> {
+    let db = core.db.clone();
+    let paths = core.paths.clone();
+    let dirs = companion_search_dirs(&app, &core);
+    tokio::task::spawn_blocking(move || {
+        companion::get_instance_companion_status(&db, &paths, &instance_id, &dirs)
+    })
+    .await
+    .map_err(|e| format!("companion status task failed: {e}"))?
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn install_or_update_companion(
+    app: AppHandle,
+    core: State<'_, RiftCore>,
+    instance_id: String,
+) -> Result<CompanionInstallResult, String> {
+    let dirs = companion_search_dirs(&app, &core);
+    companion::install_or_update_companion(&core.db, &core.paths, &instance_id, &dirs)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn update_all_outdated_companions(
+    app: AppHandle,
+    core: State<'_, RiftCore>,
+) -> Result<CompanionBatchUpdateResult, String> {
+    let dirs = companion_search_dirs(&app, &core);
+    companion::update_all_outdated_companions(&core.db, &core.paths, &dirs)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn remove_companion(
+    app: AppHandle,
+    core: State<'_, RiftCore>,
+    instance_id: String,
+) -> Result<CompanionInstanceStatus, String> {
+    let db = core.db.clone();
+    let paths = core.paths.clone();
+    let dirs = companion_search_dirs(&app, &core);
+    tokio::task::spawn_blocking(move || {
+        companion::remove_companion(&db, &paths, &instance_id, &dirs)
+    })
+    .await
+    .map_err(|e| format!("companion remove task failed: {e}"))?
+    .map_err(map_err)
 }

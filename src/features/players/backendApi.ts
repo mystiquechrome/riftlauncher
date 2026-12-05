@@ -1,6 +1,7 @@
 import type {
   DirectMessage,
   MediaVideo,
+  MessageReaction,
   MyProfileSettings,
   PackVisibility,
   PlayerPresence,
@@ -117,6 +118,14 @@ export type WsServerEvent =
     }
   | { type: "message:deleted"; payload: { id: string; peerId: string } }
   | { type: "message:read"; payload: { peerId: string } }
+  | {
+      type: "message:pinned";
+      payload: { peerId: string; messageId: string | null };
+    }
+  | {
+      type: "message:reaction";
+      payload: { id: string; peerId: string; reactions: MessageReaction[] };
+    }
   | { type: "typing"; payload: { peerId: string; isTyping: boolean } }
   | { type: "friend:updated"; payload: { playerId: string; relation: string } }
   | {
@@ -140,6 +149,7 @@ export type WsServerEvent =
     }
   | { type: "pack:shared"; payload: SharedModpack }
   | { type: "post:created"; payload: WallPost }
+  | { type: "post:updated"; payload: { postId: string; text: string; formattedHtml?: string | null } }
   | { type: "post:deleted"; payload: { postId: string } }
   | {
       type: "post:liked";
@@ -166,6 +176,10 @@ export type WsServerEvent =
         actorId: string;
         liked: boolean;
       };
+    }
+  | {
+      type: "comment:deleted";
+      payload: { postId: string; commentId: string };
     }
   | { type: "pong"; payload: Record<string, never> };
 
@@ -315,6 +329,7 @@ export const riftBackendApi = {
       peerId: string;
       text: string;
       replyToId?: string | null;
+      forwardedFromUsername?: string | null;
       sharedPackId?: string | null;
       sharedPostId?: string | null;
       imageData?: string | null;
@@ -325,6 +340,28 @@ export const riftBackendApi = {
     apiRequest<DirectMessage>(
       "/api/v1/messages",
       { method: "POST", body: JSON.stringify(input) },
+      token
+    ),
+
+  listMessagesHistory: (
+    token: string,
+    peerId: string,
+    before?: string | null,
+    limit = 50
+  ) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (before) params.set("before", before);
+    return apiRequest<{ messages: DirectMessage[]; hasMore: boolean }>(
+      `/api/v1/messages/${encodeURIComponent(peerId)}?${params.toString()}`,
+      { method: "GET" },
+      token
+    );
+  },
+
+  toggleMessageReaction: (token: string, messageId: string, emoji: string) =>
+    apiRequest<{ reactions: MessageReaction[] }>(
+      `/api/v1/messages/${encodeURIComponent(messageId)}/react`,
+      { method: "POST", body: JSON.stringify({ emoji }) },
       token
     ),
 
@@ -427,6 +464,7 @@ export const riftBackendApi = {
     token: string,
     input: {
       text: string;
+      formattedHtml?: string | null;
       images: WallPostImage[];
       videos?: MediaVideo[];
       attachedPackId?: string | null;
@@ -436,6 +474,13 @@ export const riftBackendApi = {
     apiRequest<WallPost>(
       "/api/v1/posts",
       { method: "POST", body: JSON.stringify(input) },
+      token
+    ),
+
+  editWallPost: (token: string, postId: string, text: string, formattedHtml?: string | null) =>
+    apiRequest<{ ok: boolean; text: string; formattedHtml?: string | null }>(
+      `/api/v1/posts/${encodeURIComponent(postId)}`,
+      { method: "PATCH", body: JSON.stringify({ text, formattedHtml }) },
       token
     ),
 
@@ -469,6 +514,13 @@ export const riftBackendApi = {
           replyToId: reply?.replyToId ?? null,
         }),
       },
+      token
+    ),
+
+  deletePostComment: (token: string, commentId: string) =>
+    apiRequest<{ ok: boolean }>(
+      `/api/v1/comments/${encodeURIComponent(commentId)}`,
+      { method: "DELETE" },
       token
     ),
 

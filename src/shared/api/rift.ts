@@ -10,6 +10,10 @@ import type {
   AppSettings,
   ApplyPresetSummary,
   BatchModUpdateResult,
+  CompanionBatchUpdateResult,
+  CompanionInstallResult,
+  CompanionInstanceStatus,
+  CompanionOverviewSummary,
   ContentInstallResult,
   ContentPackKind,
   CrashDiagnosis,
@@ -2882,5 +2886,136 @@ export const riftApi = {
       return;
     }
     return invoke<void>("restart_app");
+  },
+
+  async getCompanionOverview(): Promise<CompanionOverviewSummary> {
+    if (!isTauriRuntime()) {
+      const statuses: Record<string, CompanionInstanceStatus> = {};
+      const eligibleNotInstalledIds: string[] = [];
+      for (const inst of mockInstances) {
+        const supported = inst.loader === "fabric" && inst.mcVersion === "26.3";
+        const installed = (mockMods[inst.id] ?? []).some(
+          (m) => m.modId === "riftcompanion"
+        );
+        if (supported && !installed) eligibleNotInstalledIds.push(inst.id);
+        statuses[inst.id] = {
+          instanceId: inst.id,
+          supported,
+          unsupportedReason: supported
+            ? null
+            : inst.mcVersion === "26.3"
+              ? "requires_fabric"
+              : "unsupported_mc_version",
+          supportedMcVersions: ["26.3"],
+          bundledVersion: supported ? "0.1.0" : null,
+          bundledSha256: supported ? "mock-sha256" : null,
+          bundledFileName: supported ? "rift-companion-mc26.3-0.1.0.jar" : null,
+          bundledMtimeMs: supported ? Date.now() : null,
+          installed,
+          installedEnabled: installed,
+          installedVersion: installed ? "0.1.0" : null,
+          installedSha256: installed ? "mock-sha256" : null,
+          installedFileName: installed ? "rift-companion-mc26.3-0.1.0.jar" : null,
+          updateAvailable: false,
+          hasFabricApi: true,
+        };
+      }
+      return {
+        bundledVersion: "0.1.0",
+        bundledSha256: "mock-sha256",
+        bundledMtimeMs: Date.now(),
+        supportedMcVersions: ["26.3"],
+        instances: statuses,
+        outdatedInstanceIds: [],
+        eligibleNotInstalledIds,
+      };
+    }
+    return invoke<CompanionOverviewSummary>("get_companion_overview");
+  },
+
+  async getInstanceCompanionStatus(
+    instanceId: string
+  ): Promise<CompanionInstanceStatus> {
+    if (!isTauriRuntime()) {
+      const overview = await this.getCompanionOverview();
+      return (
+        overview.instances[instanceId] ?? {
+          instanceId,
+          supported: false,
+          unsupportedReason: "unsupported_mc_version",
+          supportedMcVersions: ["26.3"],
+          bundledVersion: null,
+          bundledSha256: null,
+          bundledFileName: null,
+          bundledMtimeMs: null,
+          installed: false,
+          installedEnabled: false,
+          installedVersion: null,
+          installedSha256: null,
+          installedFileName: null,
+          updateAvailable: false,
+          hasFabricApi: false,
+        }
+      );
+    }
+    return invoke<CompanionInstanceStatus>("get_instance_companion_status", {
+      instanceId,
+    });
+  },
+
+  async installOrUpdateCompanion(
+    instanceId: string
+  ): Promise<CompanionInstallResult> {
+    if (!isTauriRuntime()) {
+      const existing = mockMods[instanceId] ?? [];
+      const had = existing.some((m) => m.modId === "riftcompanion");
+      const mod: InstalledMod = {
+        fileName: "rift-companion-mc26.3-0.1.0.jar",
+        displayName: "Rift Companion",
+        modId: "riftcompanion",
+        version: "0.1.0",
+        description:
+          "In-game profiles, friends, direct messages, skins, and modpack sync for Rift Launcher.",
+        iconData: null,
+        iconUrl: null,
+        source: null,
+        projectId: null,
+        versionId: null,
+        enabled: true,
+        sizeBytes: 252_000,
+      };
+      mockMods[instanceId] = [
+        ...existing.filter((m) => m.modId !== "riftcompanion"),
+        mod,
+      ];
+      const status = await this.getInstanceCompanionStatus(instanceId);
+      return {
+        status,
+        installedFileName: mod.fileName,
+        wasUpdate: had,
+        fabricApiInstalled: false,
+        fabricApiError: null,
+      };
+    }
+    return invoke<CompanionInstallResult>("install_or_update_companion", {
+      instanceId,
+    });
+  },
+
+  async updateAllOutdatedCompanions(): Promise<CompanionBatchUpdateResult> {
+    if (!isTauriRuntime()) {
+      return { updated: [], failed: [] };
+    }
+    return invoke<CompanionBatchUpdateResult>("update_all_outdated_companions");
+  },
+
+  async removeCompanion(instanceId: string): Promise<CompanionInstanceStatus> {
+    if (!isTauriRuntime()) {
+      mockMods[instanceId] = (mockMods[instanceId] ?? []).filter(
+        (m) => m.modId !== "riftcompanion"
+      );
+      return this.getInstanceCompanionStatus(instanceId);
+    }
+    return invoke<CompanionInstanceStatus>("remove_companion", { instanceId });
   },
 };

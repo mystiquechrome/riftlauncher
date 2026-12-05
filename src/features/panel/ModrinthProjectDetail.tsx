@@ -397,6 +397,7 @@ export function ModrinthProjectDetail({
       <ScrollArea
         className="flex-1 min-h-0"
         viewportClassName="pr-2.5"
+        contentClassName="mx-auto w-full max-w-[1040px]"
         viewportRef={scrollViewportRef}
         trackInset={5}
         fadeEdges={false}
@@ -506,7 +507,7 @@ export function ModrinthProjectDetail({
           </div>
 
           {/* Overlapping Large Icon + Title/Stats + Primary CTA */}
-          <div className="px-3.5 @[520px]:px-4 -mt-10 relative z-10 flex flex-wrap items-start justify-between gap-x-4 gap-y-2.5">
+          <div className="px-3.5 @[520px]:px-4 -mt-10 relative z-10 flex flex-col @[460px]:flex-row @[460px]:items-start @[460px]:justify-between gap-x-4 gap-y-2.5">
             <div className="flex items-start gap-3.5 min-w-0 flex-1">
               {/* Large 84x84 project icon */}
               <div className="relative shrink-0 rounded-[20px] ring-[4px] ring-(color:--bg-panel) bg-(--bg-panel) shadow-[0_12px_28px_rgba(0,0,0,0.58)]">
@@ -591,7 +592,7 @@ export function ModrinthProjectDetail({
               </div>
             </div>
 
-            <div className="shrink-0 pt-0 @[460px]:pt-[46px] ml-auto">{actionSlot}</div>
+            <div className="shrink-0 pt-0 @[460px]:pt-[46px] self-end @[460px]:self-auto @[460px]:ml-auto">{actionSlot}</div>
           </div>
 
           {/* Summary, Loaders/Categories & External Links */}
@@ -860,7 +861,7 @@ export function ModrinthProjectDetail({
                   <div className="h-24 w-full rounded-xl bg-white/[0.025] mt-2" />
                 </div>
               ) : markdownContent ? (
-                <div className="px-0.5">
+                <div className="px-0.5 max-w-[820px]">
                   <MarkdownBody
                     markdown={markdownContent}
                     onImageClick={openSingleImageLightbox}
@@ -874,7 +875,7 @@ export function ModrinthProjectDetail({
             </div>
           ) : activeTab === "gallery" ? (
             /* FULL SCREENSHOTS GRID TAB */
-            <div className="grid grid-cols-1 @[480px]:grid-cols-2 gap-3 view-enter">
+            <div className="grid grid-cols-1 @[480px]:grid-cols-2 @[880px]:grid-cols-3 gap-3 view-enter">
               {galleryItems.map((img, i) => (
                 <button
                   key={`${img.url}-${i}`}

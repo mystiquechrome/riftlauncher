@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::RiftResult;
 use crate::storage::{AppPaths, Database};
 
-pub const MIN_UI_SCALE: f64 = 0.8;
-pub const MAX_UI_SCALE: f64 = 1.3;
+pub const MIN_UI_SCALE: f64 = 0.85;
+pub const MAX_UI_SCALE: f64 = 1.25;
 pub const DEFAULT_UI_SCALE: f64 = 1.1;
 pub const DEFAULT_ACCENT_COLOR: &str = "#cfe391";
 
@@ -166,10 +166,13 @@ mod tests {
     #[test]
     fn clamps_and_rounds_ui_scale() {
         assert_eq!(clamp_ui_scale(0.1), MIN_UI_SCALE);
+        assert_eq!(clamp_ui_scale(0.8), MIN_UI_SCALE);
+        assert_eq!(clamp_ui_scale(1.3), MAX_UI_SCALE);
         assert_eq!(clamp_ui_scale(3.0), MAX_UI_SCALE);
         assert_eq!(clamp_ui_scale(f64::NAN), DEFAULT_UI_SCALE);
         assert_eq!(clamp_ui_scale(f64::INFINITY), DEFAULT_UI_SCALE);
         assert_eq!(clamp_ui_scale(1.1000000000000001), 1.1);
+        assert_eq!(clamp_ui_scale(1.1500000000000001), 1.15);
         assert_eq!(clamp_ui_scale(0.9), 0.9);
     }
 

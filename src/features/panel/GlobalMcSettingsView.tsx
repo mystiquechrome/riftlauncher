@@ -12,7 +12,6 @@ import {
 } from "@/shared/ui/icons";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
 import {
-  BTN_DANGER_SM,
   BTN_PRIMARY_SM,
   BTN_SECONDARY_SM,
   POPOVER_SURFACE,
@@ -21,6 +20,7 @@ import {
   checkboxClass,
   segmentTabClass,
 } from "@/shared/ui/ui";
+import { ConfirmMorphIconButton } from "@/shared/ui/ConfirmMorphButton";
 import { isTauriRuntime, riftApi } from "@/shared/api/rift";
 import type {
   GlobalMcOptionsPreset,
@@ -65,7 +65,6 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
   const [selectedApplyIds, setSelectedApplyIds] = useState<Set<string>>(
     () => new Set()
   );
-  const [confirmClear, setConfirmClear] = useState(false);
 
   const importMenuRef = useRef<HTMLDivElement>(null);
   const applyMenuRef = useRef<HTMLDivElement>(null);
@@ -381,7 +380,6 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
   });
 
   const handleSetOption = useCallback((key: string, value: string) => {
-    setConfirmClear(false);
     setOptions((prev) => {
       if (prev[key] === value) return prev;
       return { ...prev, [key]: value };
@@ -399,7 +397,6 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
 
   const handleClearAll = () => {
     setOptions({});
-    setConfirmClear(false);
     pushToast(t("mcSettingsResetAllToast"));
   };
 
@@ -453,9 +450,9 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
         }
         subtitle={t("mcSettingsGlobalSubtitle")}
         actions={
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <div className="flex items-center justify-end gap-1.5">
             <span
-              className={`hidden @[580px]:inline-flex items-center gap-1.5 text-[11px] mr-1 transition-colors ${
+              className={`hidden @[760px]:inline-flex items-center gap-1.5 text-[11px] mr-1 transition-colors ${
                 saveState === "saved"
                   ? "text-accent-text/90"
                   : saveState === "saving"
@@ -486,15 +483,17 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
                   setImportMenuOpen((v) => !v);
                   setApplyMenuOpen(false);
                 }}
+                title={t("mcSettingsImport")}
+                aria-label={t("mcSettingsImport")}
                 className={BTN_SECONDARY_SM}
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>{t("mcSettingsImport")}</span>
+                <span className="hidden @[500px]:inline">{t("mcSettingsImport")}</span>
               </button>
 
               {importMenuOpen && (
                 <div
-                  className={`absolute right-0 top-full mt-1.5 z-40 w-[250px] max-w-[calc(100vw-2rem)] p-1.5 space-y-1 ${POPOVER_SURFACE}`}
+                  className={`absolute left-0 @[500px]:left-auto @[500px]:right-0 top-full mt-1.5 z-40 w-[250px] max-w-[calc(100cqw-16px)] p-1.5 space-y-1 ${POPOVER_SURFACE}`}
                 >
                   <button
                     type="button"
@@ -557,7 +556,7 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
 
                 {applyMenuOpen && (
                   <div
-                    className={`absolute right-0 top-full mt-1.5 z-40 w-[278px] max-w-[calc(100vw-2rem)] p-2 space-y-2 ${POPOVER_SURFACE}`}
+                    className={`absolute right-0 top-full mt-1.5 z-40 w-[278px] max-w-[calc(100cqw-16px)] p-2 space-y-2 ${POPOVER_SURFACE}`}
                   >
                     {syncedInstancesCount > 0 && (
                       <button
@@ -651,102 +650,84 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
             )}
 
             {/* Clear preset button */}
-            {configuredCount > 0 &&
-              (confirmClear ? (
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClear(false)}
-                    className={`${BTN_SECONDARY_SM} h-7.5 px-2 text-[11px]`}
-                  >
-                    {t("cancel")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleClearAll}
-                    className={`${BTN_DANGER_SM} h-7.5 px-2.5 text-[11px]`}
-                  >
-                    {t("confirm")}
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClear(true)}
-                  title={t("mcSettingsResetAll")}
-                  aria-label={t("mcSettingsResetAll")}
-                  className="w-8 h-8 rounded-xl bg-(--bg-control) hover:bg-red-500/15 border border-(--border-subtle) hover:border-red-400/25 text-(color:--text-muted) hover:text-red-300 flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              ))}
+            {configuredCount > 0 && (
+              <ConfirmMorphIconButton
+                onConfirm={handleClearAll}
+                title={t("mcSettingsResetAll")}
+                confirmTitle={t("confirm")}
+                icon={<Trash2 className="w-3.5 h-3.5" />}
+                sizeClass="w-8 h-8 rounded-xl border"
+                className="bg-(--bg-control) hover:bg-red-500/15 border-(--border-subtle) hover:border-red-400/25 text-(color:--text-muted) hover:text-red-300"
+                confirmClassName="bg-red-500/22 border-red-400/45 text-red-200 hover:bg-red-500/32 scale-[1.04]"
+              />
+            )}
           </div>
         }
       />
-
-      {/* Default new-instance policy bar */}
-      <div
-        className={`${SURFACE_CARD} px-3.5 py-2.5 flex flex-col items-center text-center @[680px]:flex-row @[680px]:items-center @[680px]:text-left justify-between gap-2.5 shrink-0`}
-      >
-        <div className="min-w-0">
-          <div className="text-[12.5px] font-medium text-(color:--text-primary)">
-            {t("mcSettingsDefaultForNew")}
-          </div>
-          <div className="text-[11px] text-(color:--text-muted) mt-0.5 leading-snug">
-            {defaultMode === "sync"
-              ? t("mcSettingsModeSyncDesc")
-              : defaultMode === "once"
-                ? t("mcSettingsModeOnceDesc")
-                : t("mcSettingsModeOffDesc")}
-          </div>
-        </div>
-
-        <div className={`${SEGMENT_TRACK} flex-wrap justify-center max-w-full shrink-0`}>
-          {(
-            [
-              {
-                id: "sync" as const,
-                label: t("mcSettingsSyncModeChoice"),
-                icon: RefreshCw,
-              },
-              {
-                id: "once" as const,
-                label: t("mcSettingsOnceModeChoice"),
-                icon: Sparkles,
-              },
-              {
-                id: "off" as const,
-                label: t("mcSettingsOffModeChoice"),
-                icon: SlidersHorizontal,
-              },
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const active = defaultMode === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                title={item.label}
-                onClick={() => setDefaultMode(item.id)}
-                className={segmentTabClass(active)}
-              >
-                <Icon
-                  className={`w-3 h-3 shrink-0 ${
-                    active ? "text-accent-text" : "opacity-60"
-                  }`}
-                />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
 
       {/* Shared Minecraft settings & keybinds editor */}
       <MinecraftSettingsEditor
         scope="global"
         options={options}
+        topSlot={
+          <div
+            className={`${SURFACE_CARD} px-3.5 py-2.5 flex flex-col items-center text-center @[720px]:flex-row @[720px]:items-center @[720px]:text-left justify-between gap-2.5 shrink-0`}
+          >
+            <div className="min-w-0">
+              <div className="text-[12.5px] font-medium text-(color:--text-primary)">
+                {t("mcSettingsDefaultForNew")}
+              </div>
+              <div className="text-[11px] text-(color:--text-muted) mt-0.5 leading-snug">
+                {defaultMode === "sync"
+                  ? t("mcSettingsModeSyncDesc")
+                  : defaultMode === "once"
+                    ? t("mcSettingsModeOnceDesc")
+                    : t("mcSettingsModeOffDesc")}
+              </div>
+            </div>
+
+            <div className={`${SEGMENT_TRACK} flex-wrap justify-center max-w-full shrink-0`}>
+              {(
+                [
+                  {
+                    id: "sync" as const,
+                    label: t("mcSettingsSyncModeChoice"),
+                    icon: RefreshCw,
+                  },
+                  {
+                    id: "once" as const,
+                    label: t("mcSettingsOnceModeChoice"),
+                    icon: Sparkles,
+                  },
+                  {
+                    id: "off" as const,
+                    label: t("mcSettingsOffModeChoice"),
+                    icon: SlidersHorizontal,
+                  },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                const active = defaultMode === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    title={item.label}
+                    onClick={() => setDefaultMode(item.id)}
+                    className={segmentTabClass(active)}
+                  >
+                    <Icon
+                      className={`w-3 h-3 shrink-0 ${
+                        active ? "text-accent-text" : "opacity-60"
+                      }`}
+                    />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        }
         onSetOption={handleSetOption}
         onRemoveOption={handleRemoveOption}
       />

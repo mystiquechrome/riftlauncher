@@ -141,8 +141,16 @@ async fn main() {
         // Direct Messages
         .route("/api/v1/messages", post(routes::social::send_message))
         .route(
+            "/api/v1/messages/{peer_id}",
+            get(routes::social::list_messages_history),
+        )
+        .route(
             "/api/v1/messages/{id}",
             patch(routes::social::edit_message).delete(routes::social::delete_message),
+        )
+        .route(
+            "/api/v1/messages/{id}/react",
+            post(routes::social::toggle_message_reaction),
         )
         .route(
             "/api/v1/messages/{peer_id}/read",
@@ -167,7 +175,7 @@ async fn main() {
         .route("/api/v1/posts", post(routes::social::create_wall_post))
         .route(
             "/api/v1/posts/{id}",
-            delete(routes::social::delete_wall_post),
+            patch(routes::social::edit_wall_post).delete(routes::social::delete_wall_post),
         )
         .route(
             "/api/v1/posts/{id}/like",
@@ -176,6 +184,10 @@ async fn main() {
         .route(
             "/api/v1/posts/{id}/comments",
             post(routes::social::add_post_comment),
+        )
+        .route(
+            "/api/v1/comments/{id}",
+            delete(routes::social::delete_post_comment),
         )
         .route(
             "/api/v1/comments/{id}/like",

@@ -40,6 +40,10 @@ public final class RiftCompanionClient implements ClientModInitializer {
     private static PresenceTracker presenceTracker;
     private static KeyMapping openHubKey;
 
+    private static volatile String lastToastPeerId = null;
+    private static volatile String lastToastKind = null;
+    private static volatile long lastToastExpiresMs = 0L;
+
     @Override
     public void onInitializeClient() {
         config = CompanionConfig.load();
@@ -77,7 +81,14 @@ public final class RiftCompanionClient implements ClientModInitializer {
             presenceTracker.tick(client);
             while (openHubKey.consumeClick()) {
                 if (client.gui.screen() == null) {
-                    client.gui.setScreen(new RiftHubScreen(null, state, ipcClient));
+                    String jumpPeerId = consumeToastJumpPeerId();
+                    client.gui.setScreen(new RiftHubScreen(
+                            null,
+                            state,
+                            ipcClient,
+                            RiftHubScreen.Section.SOCIAL,
+                            jumpPeerId
+                    ));
                 }
             }
         });
@@ -145,11 +156,29 @@ public final class RiftCompanionClient implements ClientModInitializer {
         if (mc == null) return;
         mc.execute(() -> {
             if (mc.gui.screen() instanceof RiftHubScreen) return;
+            if (payload.peerId() != null && !payload.peerId().isBlank()) {
+                lastToastPeerId = payload.peerId();
+                lastToastKind = payload.kind();
+                lastToastExpiresMs = System.currentTimeMillis() + 8000L;
+            }
             String keyLabel = openHubKey != null
                     ? KeyMappingHelper.getBoundKeyOf(openHubKey).getDisplayName().getString()
                     : "R";
             mc.gui.toastManager().addToast(new RiftToast(payload, keyLabel));
         });
+    }
+
+    private static String consumeToastJumpPeerId() {
+        long now = System.currentTimeMillis();
+        if (now <= lastToastExpiresMs && lastToastPeerId != null && !lastToastPeerId.isBlank()) {
+            String kind = lastToastKind != null ? lastToastKind : "message";
+            String target = "friend_request".equals(kind) ? null : lastToastPeerId;
+            lastToastPeerId = null;
+            lastToastKind = null;
+            lastToastExpiresMs = 0L;
+            return target;
+        }
+        return null;
     }
 
     public static boolean isOpenHubKey(KeyEvent event) {

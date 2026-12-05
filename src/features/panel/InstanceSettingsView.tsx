@@ -3,13 +3,16 @@ import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
+  ArrowUpCircle,
   Check,
   ChevronDown,
   Copy,
   FolderOpen,
   Loader2,
+  Plus,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Upload,
   Wrench,
@@ -17,7 +20,7 @@ import {
 } from "@/shared/ui/icons";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
 import {
-  BTN_DANGER_SM,
+  BTN_DANGER_XS,
   BTN_PRIMARY_SM,
   BTN_SECONDARY_SM,
   INPUT_SM,
@@ -53,6 +56,12 @@ import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
 import { useConfirmShortcuts } from "@/shared/useConfirmShortcuts";
 import { InstanceMcSettingsTab } from "@/features/panel/InstanceMcSettingsTab";
+import { ConfirmMorphIconButton } from "@/shared/ui/ConfirmMorphButton";
+import {
+  formatCompanionVersionDiff,
+  useCompanionMutations,
+  useInstanceCompanionStatus,
+} from "@/features/panel/useCompanionStatus";
 
 interface InstanceSettingsViewProps {
   instance: Instance;
@@ -175,6 +184,12 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
     queryKey: ["platform"],
     queryFn: riftApi.getPlatformInfo,
   });
+
+  const { status: companionStatus } = useInstanceCompanionStatus(instance.id);
+  const {
+    installOrUpdateMutation: companionInstallMutation,
+    removeMutation: companionRemoveMutation,
+  } = useCompanionMutations();
 
   const { data: loaderVersions = [], isFetching: loadingLoaderVersions } =
     useQuery({
@@ -598,7 +613,8 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
         title={displayName}
         subtitle={t("settingsTitle")}
         center={tabSwitcher}
-        bottom={<div className="flex justify-center @xl:hidden">{tabSwitcher}</div>}
+        bottom={<div className="flex justify-center">{tabSwitcher}</div>}
+        bottomClassName="@xl:hidden"
         actions={
           activeTab === "general" ? (
             <span
@@ -624,7 +640,14 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                     : t("autosaveLabel")}
               </span>
             </span>
-          ) : undefined
+          ) : (
+            <span
+              aria-hidden="true"
+              className="hidden @xl:inline-flex items-center text-[11.5px] invisible pointer-events-none select-none shrink-0"
+            >
+              {t("autosaveLabel")}
+            </span>
+          )
         }
       />
 
@@ -634,9 +657,9 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
         </div>
       ) : (
       /* Two-column inspector layout */
-      <div className="flex-1 min-h-0 pt-3.5 grid grid-cols-1 @[560px]:grid-cols-[216px_minmax(0,1fr)] gap-3.5 overflow-y-auto @[560px]:overflow-hidden rift-scroll-viewport">
+      <div className="flex-1 min-h-0 pt-3.5 mx-auto w-full max-w-[1040px] grid grid-cols-1 @[576px]:grid-cols-[216px_minmax(0,1fr)] gap-3.5 overflow-y-auto @[576px]:overflow-hidden rift-scroll-viewport">
         {/* Left column: Instance identity passport & utility actions */}
-        <aside className="relative rounded-xl bg-white/[0.025] border border-white/[0.065] p-3.5 flex flex-col justify-between gap-3 overflow-hidden @[560px]:min-h-0">
+        <aside className="relative rounded-xl bg-white/[0.025] border border-white/[0.065] p-3.5 flex flex-col justify-between gap-3 overflow-hidden @[576px]:min-h-0">
           {/* Subtle top accent glow */}
           {!iconData && (
             <div
@@ -647,7 +670,13 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
           )}
 
           {/* Identity fields */}
-          <div className="relative space-y-3 @[560px]:min-h-0 @[560px]:overflow-y-auto rift-scroll-viewport">
+          <ScrollArea
+            className="relative @[576px]:flex-1 @[576px]:min-h-0"
+            viewportClassName="@[576px]:pr-1.5"
+            contentClassName="space-y-3"
+            trackInset={2}
+            fadeEdges
+          >
             <div className="flex flex-col items-center pt-1 gap-2.5">
               <div className="relative group">
                 <button
@@ -720,7 +749,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                 className="w-full px-2.5 py-2 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) hover:border-(--border-default) focus:border-(--border-strong) text-[11.5px] leading-relaxed text-(color:--text-secondary) placeholder:text-(color:--text-muted)/60 outline-none resize-none overflow-x-hidden overflow-y-auto rift-scroll-viewport transition-colors"
               />
             </div>
-          </div>
+          </ScrollArea>
 
           {/* Utility & destructive actions */}
           <div className="relative pt-2.5 border-t border-white/[0.06] space-y-1 shrink-0">
@@ -778,7 +807,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                     onClick={() => deleteMutation.mutate()}
                     title="Enter"
                     aria-keyshortcuts="Enter"
-                    className={`${BTN_DANGER_SM} h-7 px-2 rounded-lg text-[11.5px] truncate`}
+                    className={`${BTN_DANGER_XS} truncate`}
                   >
                     {deleteMutation.isPending ? t("deleting") : t("delete")}
                   </button>
@@ -799,12 +828,120 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
 
         {/* Right column: Focused runtime & launch configuration */}
         <ScrollArea
-          className="@[560px]:h-full min-h-0"
-          viewportClassName="@[560px]:pr-3"
+          className="@[576px]:h-full min-h-0"
+          viewportClassName="@[576px]:pr-3"
           trackInset={4}
           fadeEdges
         >
-          <div className="space-y-3 pb-1">
+          <div className="@container space-y-3 pb-1">
+            {/* Built-in Rift Companion card */}
+            {companionStatus && (
+              <div className="rounded-xl bg-white/[0.025] border border-white/[0.065] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <Sparkles
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      companionStatus.supported
+                        ? "text-accent-text"
+                        : "text-white/35"
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[12.5px] font-medium text-white/90">
+                        {t("companionName")}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-white/55 text-[10px] leading-none">
+                        {t("companionBuiltinBadge")}
+                      </span>
+                      {companionStatus.installed && (
+                        <span className="px-1.5 py-0.5 rounded bg-accent/14 text-accent-text text-[10px] font-mono tabular-nums leading-none">
+                          {companionStatus.installedVersion
+                            ? `v${companionStatus.installedVersion}`
+                            : t("companionSettingsInstalled")}
+                        </span>
+                      )}
+                      {companionStatus.updateAvailable && (
+                        <span className="text-[10.5px] font-mono tabular-nums text-accent-text">
+                          →{" "}
+                          {formatCompanionVersionDiff(
+                            companionStatus,
+                            t("companionNewBuildTag")
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-white/42 mt-0.5">
+                      {companionStatus.supported
+                        ? t("companionSettingsDesc")
+                        : companionStatus.unsupportedReason === "requires_fabric"
+                          ? t("companionSettingsRequiresFabric")
+                          : companionStatus.unsupportedReason === "not_bundled"
+                            ? t("companionSettingsNotBundled")
+                            : `${t("companionSettingsUnsupportedMc")} ${companionStatus.supportedMcVersions.join(", ")}`}
+                    </div>
+                  </div>
+                </div>
+
+                {companionStatus.supported && (
+                  <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                    {companionStatus.updateAvailable ? (
+                      <button
+                        type="button"
+                        disabled={companionInstallMutation.isPending}
+                        onClick={() =>
+                          companionInstallMutation.mutate(instance.id)
+                        }
+                        className="h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {companionInstallMutation.isPending ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <ArrowUpCircle className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {companionInstallMutation.isPending
+                            ? t("companionUpdatingBtn")
+                            : t("companionUpdateBtn")}
+                        </span>
+                      </button>
+                    ) : !companionStatus.installed ? (
+                      <button
+                        type="button"
+                        disabled={companionInstallMutation.isPending}
+                        onClick={() =>
+                          companionInstallMutation.mutate(instance.id)
+                        }
+                        className="h-7 px-2.5 rounded-lg bg-accent/18 hover:bg-accent/28 border border-accent-text/24 text-accent-text text-[11.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {companionInstallMutation.isPending ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Plus className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {companionInstallMutation.isPending
+                            ? t("companionAddingBtn")
+                            : t("companionAddBtn")}
+                        </span>
+                      </button>
+                    ) : null}
+
+                    {companionStatus.installed && (
+                      <ConfirmMorphIconButton
+                        onConfirm={() =>
+                          companionRemoveMutation.mutate(instance.id)
+                        }
+                        disabled={companionRemoveMutation.isPending}
+                        title={t("companionRemoveBtn")}
+                        confirmTitle={t("delete")}
+                        icon={<Trash2 className="w-3.5 h-3.5" />}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Card 1: Loader version + Memory (RAM) */}
             <div className="rounded-xl bg-white/[0.025] border border-white/[0.065] p-3.5 space-y-4">
               {loader !== "vanilla" && (

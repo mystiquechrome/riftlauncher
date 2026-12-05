@@ -41,7 +41,7 @@ export function ContentEmptyState({
         <button
           type="button"
           onClick={onPrimaryAction}
-          className="h-8 px-3.5 rounded-xl bg-accent/[0.13] hover:bg-accent/[0.20] active:bg-accent/[0.26] border border-accent-text/[0.24] text-accent-text text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          className="h-8 px-3.5 rounded-xl bg-accent/[0.13] hover:bg-accent/[0.20] active:bg-accent/[0.26] border border-accent-text/[0.24] text-accent-text text-[12px] leading-none font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
         >
           {primaryVariant === "folder" ? (
             <SolarFolderOpenIcon active size={15} className="shrink-0" />

@@ -654,3 +654,54 @@ export interface DataDirChangeResult {
   migratedFiles: number;
   restartRequired: boolean;
 }
+
+export type CompanionUnsupportedReason =
+  | "unsupported_mc_version"
+  | "requires_fabric"
+  | "not_bundled";
+
+export interface CompanionInstanceStatus {
+  instanceId: string;
+  supported: boolean;
+  unsupportedReason: CompanionUnsupportedReason | null;
+  supportedMcVersions: string[];
+  bundledVersion: string | null;
+  bundledSha256: string | null;
+  bundledFileName: string | null;
+  bundledMtimeMs: number | null;
+  installed: boolean;
+  installedEnabled: boolean;
+  installedVersion: string | null;
+  installedSha256: string | null;
+  installedFileName: string | null;
+  updateAvailable: boolean;
+  hasFabricApi: boolean;
+}
+
+export interface CompanionOverviewSummary {
+  bundledVersion: string | null;
+  bundledSha256: string | null;
+  bundledMtimeMs: number | null;
+  supportedMcVersions: string[];
+  instances: Record<string, CompanionInstanceStatus>;
+  outdatedInstanceIds: string[];
+  eligibleNotInstalledIds: string[];
+}
+
+export interface CompanionInstallResult {
+  status: CompanionInstanceStatus;
+  installedFileName: string;
+  wasUpdate: boolean;
+  fabricApiInstalled: boolean;
+  fabricApiError: string | null;
+}
+
+export interface CompanionBatchError {
+  instanceId: string;
+  error: string;
+}
+
+export interface CompanionBatchUpdateResult {
+  updated: CompanionInstallResult[];
+  failed: CompanionBatchError[];
+}

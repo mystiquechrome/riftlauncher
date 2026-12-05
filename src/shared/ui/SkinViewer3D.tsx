@@ -1,7 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { SkinVariant } from "@/shared/types";
 
 export type SkinViewerPose = "idle" | "walk" | "spin";
+
+export interface SkinViewerCamera {
+  zoomBy: (factor: number) => void;
+  reset: () => void;
+}
 
 interface SkinViewer3DProps {
   skinSource: string | null | undefined;
@@ -9,8 +14,20 @@ interface SkinViewer3DProps {
   variant: SkinVariant;
   pose: SkinViewerPose;
   showOuterLayer: boolean;
-  resetSignal?: number;
+  ref?: Ref<SkinViewerCamera>;
+  label: string;
+  controlsHint: string;
   className?: string;
+}
+
+const DEFAULT_YAW = -0.42;
+const DEFAULT_PITCH = 0.14;
+
+interface CameraDrag {
+  pointerId: number;
+  mode: "orbit" | "pan";
+  x: number;
+  y: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -529,11 +546,14 @@ export function SkinViewer3D({
   variant,
   pose,
   showOuterLayer,
-  resetSignal = 0,
+  ref,
+  label,
+  controlsHint,
   className = "",
 }: SkinViewer3DProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [visible, setVisible] = useState(false);
+  const dragRef = useRef<CameraDrag | null>(null);
 
   // Reactive refs so WebGL render loop never has to tear down on prop toggles
   const stateRef = useRef({
@@ -542,13 +562,16 @@ export function SkinViewer3D({
     showOuterLayer,
     isLegacy: false,
     hasCape: false,
-    yaw: -0.42,
-    pitch: 0.14,
-    targetYaw: -0.42,
-    targetPitch: 0.14,
-    dragging: false,
-    lastX: 0,
-    lastY: 0,
+    yaw: DEFAULT_YAW,
+    pitch: DEFAULT_PITCH,
+    targetYaw: DEFAULT_YAW,
+    targetPitch: DEFAULT_PITCH,
+    zoom: 1,
+    targetZoom: 1,
+    panX: 0,
+    panY: 0,
+    targetPanX: 0,
+    targetPanY: 0,
   });
 
   stateRef.current.variant = variant;
@@ -565,12 +588,37 @@ export function SkinViewer3D({
     hasSkin: boolean;
   } | null>(null);
 
-  // Smooth camera reset when requested
+  const camera = useRef<SkinViewerCamera>({
+    zoomBy(factor) {
+      const state = stateRef.current;
+      state.targetZoom = Math.max(0.8, Math.min(1.35, state.targetZoom * factor));
+    },
+    reset() {
+      const state = stateRef.current;
+      const yawOffset = state.yaw - DEFAULT_YAW;
+      state.yaw = DEFAULT_YAW + Math.atan2(Math.sin(yawOffset), Math.cos(yawOffset));
+      state.targetYaw = DEFAULT_YAW;
+      state.targetPitch = DEFAULT_PITCH;
+      state.targetZoom = 1;
+      state.targetPanX = 0;
+      state.targetPanY = 0;
+    },
+  }).current;
+  useImperativeHandle(ref, () => camera, [camera]);
+
   useEffect(() => {
-    if (resetSignal === 0) return;
-    stateRef.current.targetYaw = -0.42;
-    stateRef.current.targetPitch = 0.14;
-  }, [resetSignal]);
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? canvas.clientHeight : 1;
+      camera.zoomBy(Math.exp(-event.deltaY * unit * 0.0014));
+    };
+    canvas.addEventListener("wheel", handleWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", handleWheel);
+  }, [camera]);
 
   // Initialize WebGL context & animation loop once
   useEffect(() => {
@@ -676,13 +724,15 @@ export function SkinViewer3D({
       }
 
       const t = (now - startTime) / 1000;
-      if (st.pose === "spin" && !st.dragging) {
+      if (st.pose === "spin" && !dragRef.current) {
         st.targetYaw += 0.011;
       }
 
-      // Smooth damped orbit
       st.yaw += (st.targetYaw - st.yaw) * 0.14;
       st.pitch += (st.targetPitch - st.pitch) * 0.14;
+      st.zoom += (st.targetZoom - st.zoom) * 0.14;
+      st.panX += (st.targetPanX - st.panX) * 0.25;
+      st.panY += (st.targetPanY - st.panY) * 0.25;
 
       gl.viewport(0, 0, width, height);
       gl.clearColor(0, 0, 0, 0);
@@ -694,9 +744,12 @@ export function SkinViewer3D({
 
       const aspect = width / height;
       const proj = mat4Perspective((34 * Math.PI) / 180, aspect, 1, 200);
+      // Shift the projection center by a fraction of the canvas, at any zoom.
+      proj[8] = -2 * st.panX;
+      proj[9] = 2 * st.panY;
       // Camera positioned slightly above waist, framing entire 32px tall character cleanly
       const view = mat4Multiply(
-        mat4Translate(0, -1.2, -56),
+        mat4Translate(0, -0.4, -59 / st.zoom),
         mat4Multiply(mat4RotateX(st.pitch), mat4RotateY(st.yaw))
       );
       const vp = mat4Multiply(proj, view);
@@ -863,42 +916,73 @@ export function SkinViewer3D({
     };
   }, [capeSource]);
 
-  // Pointer drag orbiting
+  const panBy = (x: number, y: number) => {
+    const state = stateRef.current;
+    state.targetPanX = Math.max(-0.34, Math.min(0.34, state.targetPanX + x));
+    state.targetPanY = Math.max(-0.30, Math.min(0.30, state.targetPanY + y));
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (dragRef.current || e.button < 0 || e.button > 2) return;
+    if (e.button === 1) e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    stateRef.current.dragging = true;
-    stateRef.current.lastX = e.clientX;
-    stateRef.current.lastY = e.clientY;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      mode: e.button !== 0 || e.shiftKey ? "pan" : "orbit",
+      x: e.clientX,
+      y: e.clientY,
+    };
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!stateRef.current.dragging) return;
-    const dx = e.clientX - stateRef.current.lastX;
-    const dy = e.clientY - stateRef.current.lastY;
-    stateRef.current.lastX = e.clientX;
-    stateRef.current.lastY = e.clientY;
-    stateRef.current.targetYaw += dx * 0.012;
-    stateRef.current.targetPitch = Math.max(
-      -0.65,
-      Math.min(0.65, stateRef.current.targetPitch + dy * 0.008)
-    );
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    if (drag.mode === "pan") {
+      // Use the rendered dimensions so app zoom does not change drag speed.
+      const bounds = e.currentTarget.getBoundingClientRect();
+      panBy(dx / Math.max(1, bounds.width), dy / Math.max(1, bounds.height));
+    } else {
+      const state = stateRef.current;
+      state.targetYaw += dx * 0.012;
+      state.targetPitch = Math.max(-0.65, Math.min(0.65, state.targetPitch + dy * 0.008));
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    stateRef.current.dragging = false;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+    if (dragRef.current?.pointerId === e.pointerId) dragRef.current = null;
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+    switch (e.key) {
+      case "ArrowLeft": panBy(-0.035, 0); break;
+      case "ArrowRight": panBy(0.035, 0); break;
+      case "ArrowUp": panBy(0, -0.035); break;
+      case "ArrowDown": panBy(0, 0.035); break;
+      case "Home": camera.reset(); break;
+      default: return;
     }
+    e.preventDefault();
   };
 
   return (
     <canvas
       ref={canvasRef}
+      tabIndex={visible ? 0 : -1}
+      aria-label={label}
+      title={controlsHint}
+      onKeyDown={handleKeyDown}
+      onDoubleClick={camera.reset}
+      onContextMenu={(e) => e.preventDefault()}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      className={`w-full h-full touch-none cursor-grab active:cursor-grabbing motion-safe:transition-opacity duration-150 ${visible ? "opacity-100" : "opacity-0"} ${className}`}
+      onLostPointerCapture={handlePointerUp}
+      className={`block w-full h-full touch-none cursor-grab active:cursor-grabbing focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent motion-safe:transition-opacity duration-150 ${visible ? "opacity-100" : "opacity-0"} ${className}`}
     />
   );
 }

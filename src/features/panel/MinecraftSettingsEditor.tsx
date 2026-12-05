@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   Copy,
@@ -58,6 +58,8 @@ export interface MinecraftSettingsEditorProps {
   instanceMode?: McOptionsMode;
   /** Whether the instance has an options.txt file on disk yet. */
   fileExists?: boolean;
+  /** Optional card rendered at the top of the scrollable editor body so short screens never lose scroll height. */
+  topSlot?: ReactNode;
   onSetOption: (key: string, value: string) => void;
   onRemoveOption: (key: string) => void;
 }
@@ -100,6 +102,7 @@ export function MinecraftSettingsEditor({
   globalPresetOptions = {},
   instanceMode,
   fileExists = true,
+  topSlot,
   onSetOption,
   onRemoveOption,
 }: MinecraftSettingsEditorProps) {
@@ -374,7 +377,7 @@ export function MinecraftSettingsEditor({
           active
             ? "bg-white/[0.032] border-white/[0.095]"
             : "bg-white/[0.018] border-white/[0.055]"
-        } ${def.featured ? "@[520px]:col-span-2" : ""}`}
+        } ${def.featured ? "@[640px]:col-span-2" : ""}`}
       >
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -593,7 +596,7 @@ export function MinecraftSettingsEditor({
     return (
       <div
         key={def.key}
-        className={`rounded-xl border p-3 space-y-2.5 @[520px]:col-span-2 transition-colors ${
+        className={`rounded-xl border p-3 space-y-2.5 @[640px]:col-span-2 transition-colors ${
           active
             ? "bg-white/[0.032] border-white/[0.095]"
             : "bg-white/[0.018] border-white/[0.055]"
@@ -670,7 +673,7 @@ export function MinecraftSettingsEditor({
           {customLangInput.trim() && (
             <button
               type="submit"
-              className="h-7 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-[11.5px] text-white transition-colors cursor-pointer"
+              className="h-7 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-[11.5px] leading-none text-white inline-flex items-center justify-center transition-colors cursor-pointer"
             >
               {t("mcSettingsAddBtn")}
             </button>
@@ -921,12 +924,12 @@ export function MinecraftSettingsEditor({
   }, [effectiveOptions]);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-3">
+    <div className="flex-1 min-h-0 flex flex-col gap-3 mx-auto w-full max-w-[1160px]">
       {/* Toolbar: Categories + Search + Configured filter */}
       <div className="flex flex-col gap-2 shrink-0">
-        <div className="flex flex-col items-center gap-2 @[900px]:flex-row @[900px]:items-center @[900px]:justify-between @[900px]:gap-2.5">
+        <div className="flex flex-col items-center gap-2 @[1080px]:flex-row @[1080px]:items-center @[1080px]:justify-between @[1080px]:gap-2.5">
           {/* Category pill tabs */}
-          <div className={`w-full @[560px]:w-auto grid grid-cols-3 @[560px]:inline-flex items-center ${SEGMENT_TRACK_SURFACE}`}>
+          <div className={`w-full @[720px]:w-auto max-w-full min-w-0 grid grid-cols-3 @[720px]:inline-flex items-center ${SEGMENT_TRACK_SURFACE}`}>
             {CATEGORIES.map((cat) => {
               const Icon = cat.icon;
               const isActive = !isSearching && activeCategory === cat.id;
@@ -940,10 +943,10 @@ export function MinecraftSettingsEditor({
                     setActiveCategory(cat.id);
                     if (isSearching) setSearch("");
                   }}
-                  className={`${segmentTabClass(isActive)} px-2 @[560px]:px-2.5 @[900px]:px-2 @[1040px]:px-2.5 text-[11px] @[560px]:text-[11.5px] whitespace-nowrap min-w-0`}
+                  className={`${segmentTabClass(isActive, "custom")} px-2 @[720px]:px-2.5 @[1080px]:px-2 @[1140px]:px-2.5 text-[11px] @[720px]:text-[11.5px] whitespace-nowrap min-w-0`}
                 >
                   <Icon
-                    className={`hidden @[360px]:block w-3 h-3 @[560px]:w-3.5 @[560px]:h-3.5 shrink-0 ${
+                    className={`hidden @[360px]:block w-3 h-3 @[720px]:w-3.5 @[720px]:h-3.5 shrink-0 ${
                       isActive ? "text-accent-text" : "opacity-65"
                     }`}
                   />
@@ -965,8 +968,8 @@ export function MinecraftSettingsEditor({
           </div>
 
           {/* Search & Configured filter */}
-          <div className="w-full max-w-[440px] @[900px]:w-auto @[900px]:max-w-none flex items-center justify-center @[900px]:justify-end gap-1.5 shrink-0">
-            <div className="relative flex-1 min-w-0 @[900px]:w-[222px] @[1040px]:w-[252px] @[900px]:flex-initial">
+          <div className="w-full max-w-[440px] @[1080px]:w-auto @[1080px]:max-w-none flex items-center justify-center @[1080px]:justify-end gap-1.5 shrink-0">
+            <div className="relative flex-1 min-w-0 @[1080px]:w-[208px] @[1140px]:w-[236px] @[1080px]:flex-initial">
               <Search className="w-3.5 h-3.5 text-white/35 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
@@ -1003,13 +1006,6 @@ export function MinecraftSettingsEditor({
             </button>
           </div>
         </div>
-
-        {/* Helpful empty-state hint for instances without options.txt yet */}
-        {scope === "instance" && !fileExists && totalConfigured === 0 && (
-          <div className="rounded-xl bg-white/[0.025] border border-white/[0.06] px-3 py-2 text-[11.5px] text-white/50">
-            {t("mcSettingsEmptyFileHint")}
-          </div>
-        )}
       </div>
 
       {/* Scrollable content body */}
@@ -1020,6 +1016,13 @@ export function MinecraftSettingsEditor({
         trackInset={4}
         fadeEdges
       >
+        {topSlot}
+        {/* Helpful empty-state hint for instances without options.txt yet */}
+        {scope === "instance" && !fileExists && totalConfigured === 0 && (
+          <div className="rounded-xl bg-white/[0.025] border border-white/[0.06] px-3 py-2 text-[11.5px] text-white/50">
+            {t("mcSettingsEmptyFileHint")}
+          </div>
+        )}
         {isSearching && searchResults ? (
           searchResults.total === 0 ? (
             <div className="py-12 text-center space-y-2">
@@ -1040,7 +1043,7 @@ export function MinecraftSettingsEditor({
           ) : (
             <div className="space-y-4">
               {searchResults.matchedOptions.length > 0 && (
-                <div className="grid grid-cols-1 @[520px]:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 @[640px]:grid-cols-2 gap-2">
                   {searchResults.matchedOptions.map((def) =>
                     renderOption(def, def.category === "audio" && def.kind === "slider")
                   )}
@@ -1053,7 +1056,7 @@ export function MinecraftSettingsEditor({
                   <div className="text-[10.5px] font-medium uppercase tracking-wider text-white/38 px-0.5">
                     {t("mcSettingsCatKeybinds")}
                   </div>
-                  <div className="grid grid-cols-1 @[600px]:grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-1 @[720px]:grid-cols-2 gap-1.5">
                     {searchResults.matchedKeybinds.map((kb) =>
                       renderKeybindRow(kb.key, kb.label[lang], kb.defaultRaw, false)
                     )}
@@ -1116,7 +1119,7 @@ export function MinecraftSettingsEditor({
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 @[520px]:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 @[640px]:grid-cols-2 gap-2">
               {currentCategoryOptions.map((def) => renderOption(def, false))}
             </div>
           )
@@ -1137,7 +1140,7 @@ export function MinecraftSettingsEditor({
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 @[520px]:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 @[640px]:grid-cols-2 gap-2">
               {currentCategoryOptions.map((def) =>
                 renderOption(def, def.kind === "slider")
               )}
@@ -1155,7 +1158,7 @@ export function MinecraftSettingsEditor({
                   <div className="text-[10.5px] font-medium uppercase tracking-wider text-white/38 px-0.5">
                     {MC_KEYBIND_GROUP_LABELS[group][lang]}
                   </div>
-                  <div className="grid grid-cols-1 @[600px]:grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-1 @[720px]:grid-cols-2 gap-1.5">
                     {items.map((kb) =>
                       renderKeybindRow(kb.key, kb.label[lang], kb.defaultRaw, false)
                     )}
@@ -1178,7 +1181,7 @@ export function MinecraftSettingsEditor({
               </div>
 
               {moddedKeybinds.length > 0 && (
-                <div className="grid grid-cols-1 @[600px]:grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-1 @[720px]:grid-cols-2 gap-1.5">
                   {moddedKeybinds.map((mk) =>
                     renderKeybindRow(mk, formatModKeybindName(mk), undefined, true)
                   )}
@@ -1200,7 +1203,7 @@ export function MinecraftSettingsEditor({
                 <button
                   type="submit"
                   disabled={!newModKeyName.trim()}
-                  className="h-8 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] disabled:opacity-40 border border-white/[0.08] text-[12px] text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  className="h-8 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] disabled:opacity-40 border border-white/[0.08] text-[12px] leading-none text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{t("mcSettingsAddCustomKeybind")}</span>
@@ -1236,7 +1239,7 @@ export function MinecraftSettingsEditor({
               <button
                 type="submit"
                 disabled={!rawNewKey.trim() || rawNewKey.includes(":")}
-                className="h-8 px-3 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-40 text-[12px] font-medium text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                className="h-8 px-3 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-40 text-[12px] leading-none font-medium text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("mcSettingsAddBtn")}</span>

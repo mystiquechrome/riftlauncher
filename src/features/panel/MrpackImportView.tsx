@@ -197,7 +197,12 @@ export function MrpackImportView({
           <span>{t("mrpackInspecting")}</span>
         </div>
       ) : !inspectInfo ? (
-        <div className="flex-1 min-h-0 flex items-center justify-center p-2">
+        <ScrollArea
+          className="flex-1 min-h-0"
+          contentClassName="items-center justify-center p-2"
+          trackInset={4}
+          fadeEdges
+        >
           <button
             type="button"
             onClick={() => void handlePickFile()}
@@ -221,13 +226,13 @@ export function MrpackImportView({
               <span>{t("mrpackChooseFile")}</span>
             </span>
           </button>
-        </div>
+        </ScrollArea>
       ) : (
         <>
           <ScrollArea
             className="flex-1 min-h-0"
             viewportClassName="pr-1"
-            contentClassName="gap-4"
+            contentClassName="gap-4 mx-auto w-full max-w-[480px]"
             trackInset={4}
             fadeEdges
           >
@@ -404,10 +409,10 @@ export function MrpackImportView({
                 <button
                   type="button"
                   onClick={openGameSettings}
-                  className="h-6.5 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.11] text-[11px] text-white/70 hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  className="h-6.5 pl-2.5 pr-2 rounded-md bg-white/[0.05] hover:bg-white/[0.11] text-[11px] leading-none text-white/70 hover:text-white inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
                 >
                   <span>{t("mcSettingsConfigure")}</span>
-                  <ArrowUpRight className="w-3 h-3 opacity-65" />
+                  <ArrowUpRight className="w-3 h-3 opacity-65 shrink-0" />
                 </button>
                 <Switch
                   checked={applyMcPreset}

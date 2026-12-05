@@ -82,22 +82,21 @@ public final class RiftFlatButton extends AbstractButton {
             RiftUiTextures.drawPanel(g, x, y, w, h, bg, border);
 
             int badgeCount = badgeCountSupplier != null ? badgeCountSupplier.getAsInt() : 0;
-            int iconSize = 11;
-            int logoX = x + 7;
-            int logoY = y + (h - iconSize) / 2;
-            RiftIcons.draw(g, RiftIcons.Icon.RIFT_LOGO, logoX, logoY, iconSize, accent);
+            int logoX = x + 6;
+            int logoY = y + (h - RiftIcons.NATIVE_SIZE) / 2;
+            RiftIcons.draw(g, RiftIcons.Icon.RIFT_LOGO, logoX, logoY, accent);
 
-            int textX = logoX + iconSize + 5;
-            g.text(font, this.getMessage(), textX, y + (h - 7) / 2, RiftUiTextures.TEXT_PRIMARY, false);
+            int textX = logoX + RiftIcons.NATIVE_SIZE + 4;
+            RiftUiTextures.drawTextCenteredY(g, font, this.getMessage(), textX, y, h, RiftUiTextures.TEXT_PRIMARY);
 
             if (badgeCount > 0) {
                 String count = badgeCount > 99 ? "99+" : String.valueOf(badgeCount);
-                int bw = Math.max(12, font.width(count) + 5);
+                int bw = Math.max(13, font.width(count) + 5);
                 int bh = 11;
                 int bx = x + w - bw - 4;
                 int by = y + (h - bh) / 2;
                 RiftUiTextures.drawRect(g, bx, by, bw, bh, accent);
-                g.centeredText(font, count, bx + bw / 2, by + 2, RiftUiTextures.contrastText(accent));
+                RiftUiTextures.drawTextCentered(g, font, count, bx, by, bw, bh, RiftUiTextures.contrastText(accent));
             }
             return;
         }
@@ -150,9 +149,7 @@ public final class RiftFlatButton extends AbstractButton {
         RiftUiTextures.drawPanel(g, x, y, w, h, bg, border);
 
         String label = font.plainSubstrByWidth(this.getMessage().getString(), Math.max(8, w - 10));
-        int textX = x + (w - font.width(label)) / 2;
-        int textY = y + (h - 7) / 2;
-        g.text(font, label, textX, textY, textColor, false);
+        RiftUiTextures.drawTextCentered(g, font, label, x, y, w, h, textColor);
     }
 
     @Override

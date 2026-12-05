@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { isTauriRuntime, riftApi } from "@/shared/api/rift";
 import { useLauncherStore } from "@/app/store";
 import { resolveBannerColor } from "@/features/players/demoArt";
+import { resolveRiftMediaUrl } from "@/features/players/backendApi";
 import { useSocialStore } from "@/features/players/socialStore";
 import type { Account, InstalledMod, Instance } from "@/shared/types";
 import type { PlayerPresence } from "@/features/players/types";
@@ -20,15 +21,46 @@ type CompanionClientMessage =
       peer_id: string;
       text: string;
       reply_to_id?: string | null;
+      forwarded_from_username?: string | null;
       shared_pack_id?: string | null;
+      shared_post_id?: string | null;
       image_data?: string | null;
     }
+  | { type: "edit_message"; message_id: string; text: string }
+  | { type: "delete_message"; message_id: string }
+  | { type: "toggle_pin_message"; peer_id: string; message_id: string }
+  | { type: "toggle_message_reaction"; message_id: string; emoji: string }
   | { type: "mark_read"; peer_id: string }
   | { type: "set_typing"; peer_id: string; is_typing: boolean }
   | { type: "set_presence_status"; status: string }
+  | {
+      type: "update_my_profile";
+      bio?: string | null;
+      banner_preset?: string | null;
+      presence?: string | null;
+    }
   | { type: "friend_action"; player_id: string; action: string }
   | { type: "search_players"; query: string }
-  | { type: "create_wall_post"; text: string; image_data?: string | null }
+  | {
+      type: "create_wall_post";
+      text: string;
+      image_data?: string | null;
+      attached_pack_id?: string | null;
+      wall_owner_id?: string | null;
+    }
+  | { type: "edit_wall_post"; post_id: string; text: string }
+  | { type: "delete_wall_post"; post_id: string }
+  | { type: "toggle_post_like"; post_id: string }
+  | {
+      type: "add_post_comment";
+      post_id: string;
+      text: string;
+      parent_id?: string | null;
+      reply_to_id?: string | null;
+    }
+  | { type: "delete_post_comment"; post_id: string; comment_id: string }
+  | { type: "toggle_comment_like"; post_id: string; comment_id: string }
+  | { type: "toggle_pack_like"; pack_id: string }
   | { type: "open_launcher_page"; section: string; target_id?: string | null }
   | { type: "request_install_pack"; pack_id: string };
 
@@ -72,6 +104,11 @@ function isValidPresence(value: string): value is PlayerPresence {
   );
 }
 
+function isServerInviteText(text?: string | null): boolean {
+  if (!text) return false;
+  return /^(?:приглашаю на сервер:|join my server:)\s*\S+/i.test(text.trim());
+}
+
 /**
  * Bridges live Rift Launcher state (socialStore, active account, current instance, mods, theme)
  * with any connected Rift Companion Mod instances over the local Rust WebSocket IPC server.
@@ -83,6 +120,7 @@ export function useCompanionBridge(
   const connectedIdsRef = useRef<Set<string>>(new Set());
   const modsByInstanceRef = useRef<Record<string, InstalledMod[]>>({});
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
+  const seenIncomingRequestIdsRef = useRef<Set<string>>(new Set());
   const initializedMessagesRef = useRef(false);
   const instancesRef = useRef(instances);
   const activeAccountRef = useRef(activeAccount);
@@ -96,13 +134,13 @@ export function useCompanionBridge(
     let pushTimer: number | null = null;
     let disposed = false;
 
-    const buildSnapshotJson = (): string => {
+    const buildSnapshotJson = (targetInstanceId: string | null): string => {
       const social = useSocialStore.getState();
       const launcher = useLauncherStore.getState();
       const account = activeAccountRef.current;
 
-      // Pick the first connected instance for instance-specific details
-      const connectedId = Array.from(connectedIdsRef.current)[0] ?? null;
+      const connectedId =
+        targetInstanceId ?? Array.from(connectedIdsRef.current)[0] ?? null;
       const inst =
         (connectedId
           ? instancesRef.current.find((i) => i.id === connectedId)
@@ -127,6 +165,31 @@ export function useCompanionBridge(
         return acc;
       }, 0);
 
+      const safeInlineMedia = (url?: string | null, maxLen = 450_000): string | null => {
+        if (!url) return null;
+        const resolved = resolveRiftMediaUrl(url);
+        if (resolved.startsWith("http://") || resolved.startsWith("https://")) {
+          return resolved;
+        }
+        return resolved.length <= maxLen ? resolved : null;
+      };
+
+      const resolveAuthorMeta = (uid: string): { name: string; uuid: string; avatar: string | null } => {
+        if (uid === "me" || (social.myUserId && uid === social.myUserId)) {
+          return {
+            name: account?.username ?? "Player",
+            uuid: account?.uuid ?? "",
+            avatar: safeInlineMedia(social.myProfile.customAvatarData, 200_000),
+          };
+        }
+        const found = playerById.get(uid);
+        return {
+          name: found?.username ?? uid,
+          uuid: found?.uuid ?? "",
+          avatar: safeInlineMedia(found?.customAvatarData, 200_000),
+        };
+      };
+
       const mapPlayerPayload = (p: (typeof social.players)[number]) => {
         const peerMsgs = social.messages.filter((m) => m.peerId === p.id);
         const unreadCount = peerMsgs.filter(
@@ -139,6 +202,8 @@ export function useCompanionBridge(
           uuid: p.uuid,
           bio: p.bio,
           banner_color: resolveBannerColor(p.bannerPreset),
+          banner_url: safeInlineMedia(p.bannerData, 360_000),
+          custom_avatar_url: safeInlineMedia(p.customAvatarData, 200_000),
           presence: p.presence,
           playing_label: p.playingLabel ?? null,
           server_address:
@@ -147,6 +212,8 @@ export function useCompanionBridge(
               : null,
           last_seen_at: p.lastSeenAt,
           playtime_hours: p.playtimeHours,
+          friends_count: p.friendsCount,
+          mutual_friend_ids: p.mutualFriendIds ?? [],
           relation: p.relation,
           is_favorite: p.isFavorite,
           is_muted: p.isMuted,
@@ -156,9 +223,13 @@ export function useCompanionBridge(
             ? lastMsg.text ||
               (lastMsg.sharedPackId
                 ? `[Modpack] ${packById.get(lastMsg.sharedPackId)?.name ?? ""}`
-                : "[Media]")
+                : lastMsg.sharedPostId
+                  ? "[Post]"
+                  : "[Media]")
             : "",
           last_message_at: lastMsg?.createdAt ?? null,
+          last_message_mine: lastMsg ? lastMsg.senderId === "me" : false,
+          last_message_read: lastMsg ? Boolean(lastMsg.read) : true,
         };
       };
 
@@ -176,24 +247,61 @@ export function useCompanionBridge(
         .slice(0, 32)
         .map(mapPlayerPayload);
 
-      // Keep the most recent 250 messages across conversations so payloads stay compact
-      const recentMessages = social.messages.slice(-250).map((m) => {
-        const sharedPack = m.sharedPackId
-          ? packById.get(m.sharedPackId) ?? null
-          : null;
-        return {
-          id: m.id,
-          peer_id: m.peerId,
-          sender_id: m.senderId,
-          text: m.text,
-          created_at: m.createdAt,
-          read: m.read,
-          shared_pack_id: m.sharedPackId ?? null,
-          shared_pack_name: sharedPack?.name ?? null,
-          has_image: Boolean(m.imageData),
-          has_video: Boolean(m.videoUrl),
-        };
-      });
+      // Keep up to 60 recent messages PER peer so one noisy conversation never evicts others
+      const perPeerBuckets = new Map<string, (typeof social.messages)[number][]>();
+      for (const m of social.messages) {
+        let bucket = perPeerBuckets.get(m.peerId);
+        if (!bucket) {
+          bucket = [];
+          perPeerBuckets.set(m.peerId, bucket);
+        }
+        bucket.push(m);
+      }
+
+      const recentMessages: Array<Record<string, unknown>> = [];
+      for (const bucket of perPeerBuckets.values()) {
+        const sliced = bucket.slice(-60);
+        // Include inline image URL/data for the most recent 10 image messages per peer
+        let remainingImages = 10;
+        const includeImageIds = new Set<string>();
+        for (let i = sliced.length - 1; i >= 0 && remainingImages > 0; i--) {
+          const img = sliced[i].imageData;
+          if (img && (img.startsWith("http") || img.length <= 520_000)) {
+            includeImageIds.add(sliced[i].id);
+            remainingImages--;
+          }
+        }
+        for (const m of sliced) {
+          const sharedPack = m.sharedPackId
+            ? packById.get(m.sharedPackId) ?? null
+            : null;
+          recentMessages.push({
+            id: m.id,
+            peer_id: m.peerId,
+            sender_id: m.senderId,
+            text: m.text,
+            created_at: m.createdAt,
+            read: m.read,
+            edited: Boolean(m.edited),
+            reply_to_id: m.replyToId ?? null,
+            forwarded_from_username: m.forwardedFromUsername ?? null,
+            shared_pack_id: m.sharedPackId ?? null,
+            shared_pack_name: sharedPack?.name ?? null,
+            shared_post_id: m.sharedPostId ?? null,
+            has_image: Boolean(m.imageData),
+            image_url: includeImageIds.has(m.id) ? (m.imageData ?? null) : null,
+            has_video: Boolean(m.videoUrl),
+            reactions: (m.reactions ?? []).map((r) => ({
+              emoji: r.emoji,
+              count: r.userIds.length,
+              reacted_by_me: Boolean(
+                r.userIds.includes("me") ||
+                  (social.myUserId && r.userIds.includes(social.myUserId))
+              ),
+            })),
+          });
+        }
+      }
 
       const packs = social.packs.map((p) => {
         const ownerName =
@@ -205,16 +313,74 @@ export function useCompanionBridge(
           owner_id: p.ownerId,
           owner_name: ownerName,
           name: p.name,
+          description: p.description ?? "",
           mc_version: p.mcVersion,
           loader: p.loader,
           mod_count: p.modCount,
           revision: p.revision,
+          visibility: p.visibility,
+          likes: p.likes ?? 0,
+          liked_by_me: Boolean(p.likedByMe),
           installed: Boolean(p.syncedLocalInstanceId || p.localInstanceId),
           update_available: Boolean(
             p.syncedRevision && p.syncedRevision !== p.revision
           ),
         };
       });
+
+      let remainingPostImages = 24;
+      const wallPosts = social.posts.slice(0, 60).map((post) => {
+        const imgs: string[] = [];
+        for (const img of post.images ?? []) {
+          if (remainingPostImages <= 0) break;
+          const u = safeInlineMedia(img.url, 320_000);
+          if (u) {
+            imgs.push(u);
+            remainingPostImages--;
+          }
+        }
+        const postAuthor = resolveAuthorMeta(post.authorId);
+        return {
+          id: post.id,
+          author_id: post.authorId,
+          author_name: postAuthor.name,
+          author_uuid: postAuthor.uuid,
+          author_avatar_url: postAuthor.avatar,
+          wall_owner_id: post.wallOwnerId ?? post.authorId,
+          created_at: post.createdAt,
+          text: post.text,
+          edited: Boolean(post.edited),
+          images: imgs,
+          video_count: (post.videos ?? []).length,
+          attached_pack_id: post.attachedPackId ?? null,
+          likes: post.likes ?? 0,
+          liked_by_me: Boolean(post.likedByMe),
+          comments: (post.comments ?? []).slice(-100).map((c) => {
+            const cAuthor = resolveAuthorMeta(c.authorId);
+            return {
+              id: c.id,
+              author_id: c.authorId,
+              author_name: cAuthor.name,
+              author_uuid: cAuthor.uuid,
+              author_avatar_url: cAuthor.avatar,
+              text: c.text,
+              created_at: c.createdAt,
+              likes: c.likes ?? 0,
+              liked_by_me: Boolean(c.likedByMe),
+              parent_id: c.parentId ?? null,
+              reply_to_id: c.replyToId ?? null,
+            };
+          }),
+        };
+      });
+
+      const linkedPack = inst
+        ? social.packs.find(
+            (p) =>
+              p.localInstanceId === inst.id ||
+              p.syncedLocalInstanceId === inst.id
+          ) ?? null
+        : null;
 
       const myPlaytimeHours = Math.round(
         (instancesRef.current.reduce(
@@ -235,7 +401,10 @@ export function useCompanionBridge(
           username: account?.username ?? "Player",
           uuid: account?.uuid ?? "",
           bio: social.myProfile.bio,
+          banner_preset: social.myProfile.bannerPreset,
           banner_color: resolveBannerColor(social.myProfile.bannerPreset),
+          banner_url: safeInlineMedia(social.myProfile.bannerData, 360_000),
+          custom_avatar_url: safeInlineMedia(social.myProfile.customAvatarData, 200_000),
           presence: social.myProfile.presence,
           playtime_hours: myPlaytimeHours,
           friends_count: friendsCount,
@@ -251,6 +420,8 @@ export function useCompanionBridge(
               loader_version: inst.loaderVersion ?? null,
               mod_count: mods.length,
               playtime_seconds: inst.playtimeSeconds,
+              published_pack_id: linkedPack?.id ?? null,
+              published_pack_name: linkedPack?.name ?? null,
               mods: mods.slice(0, 200).map((m) => ({
                 file_name: m.fileName,
                 name: m.displayName || m.fileName,
@@ -262,7 +433,9 @@ export function useCompanionBridge(
         friends,
         discover_players: discoverPlayers,
         messages: recentMessages,
+        pinned_messages: social.pinnedMessageByPeer,
         packs,
+        posts: wallPosts,
       });
     };
 
@@ -272,8 +445,22 @@ export function useCompanionBridge(
       pushTimer = window.setTimeout(() => {
         pushTimer = null;
         if (disposed) return;
-        const snapshotJson = buildSnapshotJson();
-        void invoke("companion_push_snapshot", { snapshotJson }).catch(() => {});
+        const ids = Array.from(connectedIdsRef.current);
+        if (ids.length === 0) {
+          const snapshotJson = buildSnapshotJson(null);
+          void invoke("companion_push_snapshot", {
+            instanceId: null,
+            snapshotJson,
+          }).catch(() => {});
+          return;
+        }
+        for (const id of ids) {
+          const snapshotJson = buildSnapshotJson(id);
+          void invoke("companion_push_snapshot", {
+            instanceId: id,
+            snapshotJson,
+          }).catch(() => {});
+        }
       }, 60);
     };
 
@@ -287,27 +474,46 @@ export function useCompanionBridge(
       }
     };
 
-    // Seed already-known messages so we only toast newly arriving ones
-    const initialMessages = useSocialStore.getState().messages;
-    for (const msg of initialMessages) {
+    // Seed already-known messages & incoming friend requests so we only toast newly arriving ones
+    const initialState = useSocialStore.getState();
+    for (const msg of initialState.messages) {
       seenMessageIdsRef.current.add(msg.id);
+    }
+    for (const p of initialState.players) {
+      if (p.relation === "incoming") {
+        seenIncomingRequestIdsRef.current.add(p.id);
+      }
     }
     initializedMessagesRef.current = true;
 
     const unsubSocial = useSocialStore.subscribe((state) => {
-      // Detect newly received DMs from other players -> send native MC toast
+      // Detect newly received DMs & incoming friend requests -> send native MC toast
       if (initializedMessagesRef.current && connectedIdsRef.current.size > 0) {
+        const lang = useLauncherStore.getState().language;
         for (const msg of state.messages) {
           if (seenMessageIdsRef.current.has(msg.id)) continue;
           seenMessageIdsRef.current.add(msg.id);
           if (msg.senderId !== "me" && !msg.read) {
             const peer = state.players.find((p) => p.id === msg.peerId);
             if (peer && !peer.isMuted) {
+              const isInvite = isServerInviteText(msg.text);
               const toastJson = JSON.stringify({
                 type: "toast",
-                kind: "message",
+                kind: isInvite ? "server_invite" : "message",
                 title: peer.username,
-                body: msg.text || (msg.sharedPackId ? "Shared a modpack" : "New message"),
+                body:
+                  msg.text ||
+                  (msg.sharedPackId
+                    ? lang === "ru"
+                      ? "Поделился модпаком"
+                      : "Shared a modpack"
+                    : msg.imageData
+                      ? lang === "ru"
+                        ? "Отправил скриншот"
+                        : "Sent a screenshot"
+                      : lang === "ru"
+                        ? "Новое сообщение"
+                        : "New message"),
                 peer_id: peer.id,
                 sender_username: peer.username,
                 sender_uuid: peer.uuid,
@@ -319,9 +525,40 @@ export function useCompanionBridge(
             }
           }
         }
+
+        for (const p of state.players) {
+          if (p.relation === "incoming") {
+            if (!seenIncomingRequestIdsRef.current.has(p.id)) {
+              seenIncomingRequestIdsRef.current.add(p.id);
+              const toastJson = JSON.stringify({
+                type: "toast",
+                kind: "friend_request",
+                title: p.username,
+                body:
+                  lang === "ru"
+                    ? "Заявка в друзья"
+                    : "Sent you a friend request",
+                peer_id: p.id,
+                sender_username: p.username,
+                sender_uuid: p.uuid,
+              });
+              void invoke("companion_send_toast", {
+                instanceId: null,
+                toastJson,
+              }).catch(() => {});
+            }
+          } else {
+            seenIncomingRequestIdsRef.current.delete(p.id);
+          }
+        }
       } else {
         for (const msg of state.messages) {
           seenMessageIdsRef.current.add(msg.id);
+        }
+        for (const p of state.players) {
+          if (p.relation === "incoming") {
+            seenIncomingRequestIdsRef.current.add(p.id);
+          }
         }
       }
 
@@ -367,16 +604,43 @@ export function useCompanionBridge(
             case "send_message": {
               const text = (msg.text ?? "").trim();
               const sharedPackId = msg.shared_pack_id ?? null;
+              const sharedPostId = msg.shared_post_id ?? null;
               const imageData = msg.image_data ?? null;
-              if (text || sharedPackId || imageData) {
+              if (text || sharedPackId || sharedPostId || imageData) {
                 social.sendMessage({
                   peerId: msg.peer_id,
                   text,
                   replyToId: msg.reply_to_id ?? null,
+                  forwardedFromUsername: msg.forwarded_from_username ?? null,
                   sharedPackId,
+                  sharedPostId,
                   imageData,
                   lang: launcher.language,
                 });
+              }
+              break;
+            }
+            case "edit_message": {
+              if (msg.message_id && msg.text?.trim()) {
+                social.editMessage(msg.message_id, msg.text.trim());
+              }
+              break;
+            }
+            case "delete_message": {
+              if (msg.message_id) {
+                social.deleteMessage(msg.message_id);
+              }
+              break;
+            }
+            case "toggle_pin_message": {
+              if (msg.peer_id && msg.message_id) {
+                social.togglePinMessage(msg.peer_id, msg.message_id);
+              }
+              break;
+            }
+            case "toggle_message_reaction": {
+              if (msg.message_id && msg.emoji?.trim()) {
+                social.toggleMessageReaction(msg.message_id, msg.emoji.trim());
               }
               break;
             }
@@ -391,6 +655,21 @@ export function useCompanionBridge(
             case "set_presence_status": {
               if (isValidPresence(msg.status)) {
                 social.publishPresence(msg.status);
+              }
+              break;
+            }
+            case "update_my_profile": {
+              const patch: Record<string, unknown> = {};
+              if (typeof msg.bio === "string") patch.bio = msg.bio;
+              if (typeof msg.banner_preset === "string" && msg.banner_preset.trim()) {
+                patch.bannerPreset = msg.banner_preset.trim();
+                patch.bannerData = null;
+              }
+              if (typeof msg.presence === "string" && isValidPresence(msg.presence)) {
+                patch.presence = msg.presence;
+              }
+              if (Object.keys(patch).length > 0) {
+                social.updateMyProfile(patch);
               }
               break;
             }
@@ -445,13 +724,60 @@ export function useCompanionBridge(
             case "create_wall_post": {
               const text = (msg.text ?? "").trim();
               const img = msg.image_data;
-              if (text || img) {
+              const packId = msg.attached_pack_id ?? null;
+              if (text || img || packId) {
                 social.createWallPost({
                   text,
                   images: img ? [{ url: img }] : [],
                   videos: [],
-                  wallOwnerId: "me",
+                  attachedPackId: packId,
+                  wallOwnerId: msg.wall_owner_id || "me",
                 });
+              }
+              break;
+            }
+            case "edit_wall_post": {
+              if (msg.post_id && msg.text?.trim()) {
+                social.editWallPost(msg.post_id, msg.text.trim());
+              }
+              break;
+            }
+            case "delete_wall_post": {
+              if (msg.post_id) {
+                social.deleteWallPost(msg.post_id);
+              }
+              break;
+            }
+            case "toggle_post_like": {
+              if (msg.post_id) {
+                social.togglePostLike(msg.post_id);
+              }
+              break;
+            }
+            case "add_post_comment": {
+              if (msg.post_id && msg.text?.trim()) {
+                social.addPostComment(msg.post_id, msg.text.trim(), {
+                  parentId: msg.parent_id ?? null,
+                  replyToId: msg.reply_to_id ?? null,
+                });
+              }
+              break;
+            }
+            case "delete_post_comment": {
+              if (msg.post_id && msg.comment_id) {
+                social.deletePostComment(msg.post_id, msg.comment_id);
+              }
+              break;
+            }
+            case "toggle_comment_like": {
+              if (msg.post_id && msg.comment_id) {
+                social.toggleCommentLike(msg.post_id, msg.comment_id);
+              }
+              break;
+            }
+            case "toggle_pack_like": {
+              if (msg.pack_id) {
+                social.togglePackLike(msg.pack_id);
               }
               break;
             }

@@ -3,14 +3,19 @@ import { createPortal } from "react-dom";
 import {
   Bell,
   BellOff,
+  ChevronDown,
+  ChevronUp,
   Gamepad2,
   Layers,
   MoreHorizontal,
   RotateCcw,
+  Search,
   Star,
   User,
   UserMinus,
+  X,
 } from "@/shared/ui/icons";
+import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
 import {
   BTN_ICON_SM,
@@ -61,6 +66,10 @@ export function PlayersView({
   const removeFriend = useSocialStore((s) => s.removeFriend);
 
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState("");
+  const [chatSearchIdx, setChatSearchIdx] = useState(0);
+  const [chatSearchJumpTick, setChatSearchJumpTick] = useState(0);
   const [chatMenuOpen, setChatMenuOpen] = useState(false);
   const [chatMenuPos, setChatMenuPos] = useState<{
     top: number;
@@ -68,9 +77,13 @@ export function PlayersView({
   } | null>(null);
   const chatMenuBtnRef = useRef<HTMLButtonElement>(null);
   const chatMenuPortalRef = useRef<HTMLDivElement>(null);
+  const chatSearchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setAttachmentsOpen(false);
+    setChatSearchOpen(false);
+    setChatSearchQuery("");
+    setChatSearchIdx(0);
     setChatMenuOpen(false);
   }, [selectedPlayerId, subView]);
 
@@ -139,6 +152,80 @@ export function PlayersView({
         : players.find((p) => p.id === selectedPlayerId) ?? null,
     [players, selectedPlayerId]
   );
+
+  const selectedChatMatches = useMemo(() => {
+    if (!selectedRemotePlayer) return [];
+    const q = chatSearchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const out: string[] = [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.peerId === selectedRemotePlayer.id && m.text.toLowerCase().includes(q)) {
+        out.push(m.id);
+      }
+    }
+    return out;
+  }, [messages, selectedRemotePlayer, chatSearchQuery]);
+
+  const clampedSearchIdx =
+    selectedChatMatches.length > 0
+      ? Math.min(chatSearchIdx, selectedChatMatches.length - 1)
+      : 0;
+  const activeSearchMatchId =
+    chatSearchOpen && selectedChatMatches.length > 0
+      ? selectedChatMatches[clampedSearchIdx]
+      : null;
+
+  const isChatViewActive = Boolean(
+    selectedRemotePlayer &&
+      selectedRemotePlayer.relation === "friend" &&
+      subView === "chat"
+  );
+
+  const openChatSearch = () => {
+    setAttachmentsOpen(false);
+    setChatSearchOpen(true);
+    window.requestAnimationFrame(() => {
+      chatSearchInputRef.current?.focus();
+      chatSearchInputRef.current?.select();
+    });
+  };
+
+  const closeChatSearch = () => {
+    setChatSearchOpen(false);
+    setChatSearchQuery("");
+    setChatSearchIdx(0);
+    chatSearchInputRef.current?.blur();
+  };
+
+  useEffect(() => {
+    if (!isChatViewActive) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setAttachmentsOpen(false);
+        setChatSearchOpen(true);
+        window.requestAnimationFrame(() => {
+          chatSearchInputRef.current?.focus();
+          chatSearchInputRef.current?.select();
+        });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isChatViewActive]);
+
+  const stepSearchMatch = (delta: number) => {
+    if (selectedChatMatches.length === 0) return;
+    setChatSearchIdx(
+      (idx) =>
+        (Math.min(idx, selectedChatMatches.length - 1) +
+          delta +
+          selectedChatMatches.length) %
+        selectedChatMatches.length
+    );
+    setChatSearchJumpTick((n) => n + 1);
+  };
 
   const totalAttachmentsForSelected = useMemo(() => {
     if (!selectedRemotePlayer) return 0;
@@ -269,7 +356,7 @@ export function PlayersView({
               {t("playersStatusDnd")}
             </span>
           ) : (
-            <span>
+            <span className="truncate">
               {t("playersLastSeen")}{" "}
               {formatShortRelativeTime(selectedRemotePlayer.lastSeenAt, lang)}
             </span>
@@ -278,10 +365,118 @@ export function PlayersView({
         actions={
           isChat ? (
             <>
+              <div
+                data-open={chatSearchOpen && !attachmentsOpen ? "true" : "false"}
+                className="chat-search-morph shrink-0"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (chatSearchOpen && !attachmentsOpen) {
+                      chatSearchInputRef.current?.focus();
+                    } else {
+                      openChatSearch();
+                    }
+                  }}
+                  title={
+                    lang === "ru"
+                      ? "Поиск по чату (⌘F / Ctrl+F)"
+                      : "Search chat (⌘F / Ctrl+F)"
+                  }
+                  aria-label={lang === "ru" ? "Поиск по чату" : "Search chat"}
+                  aria-expanded={chatSearchOpen && !attachmentsOpen}
+                  className={`w-[30px] h-[30px] shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer ${
+                    chatSearchOpen && !attachmentsOpen
+                      ? "text-accent-text"
+                      : "text-(color:--text-muted) hover:text-(color:--text-primary)"
+                  }`}
+                >
+                  <Search className="w-3.5 h-3.5" />
+                </button>
+
+                <div
+                  aria-hidden={!chatSearchOpen || attachmentsOpen}
+                  inert={!chatSearchOpen || attachmentsOpen}
+                  className="chat-search-morph-body"
+                >
+                  <input
+                    ref={chatSearchInputRef}
+                    type="text"
+                    value={chatSearchQuery}
+                    onChange={(e) => {
+                      setChatSearchQuery(e.target.value);
+                      setChatSearchIdx(0);
+                      setChatSearchJumpTick((n) => n + 1);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        closeChatSearch();
+                      } else if (e.key === "Enter" && selectedChatMatches.length > 0) {
+                        e.preventDefault();
+                        stepSearchMatch(e.shiftKey ? -1 : 1);
+                      }
+                    }}
+                    placeholder={lang === "ru" ? "Поиск…" : "Search…"}
+                    className="flex-1 min-w-0 h-full bg-transparent text-[12px] text-(color:--text-primary) placeholder:text-white/32 focus:outline-none pr-1"
+                  />
+
+                  {chatSearchQuery.trim() && (
+                    <span className="text-[10.5px] font-mono tabular-nums text-(color:--text-muted) px-1 shrink-0 select-none">
+                      {selectedChatMatches.length > 0
+                        ? `${clampedSearchIdx + 1}/${selectedChatMatches.length}`
+                        : "0/0"}
+                    </span>
+                  )}
+
+                  {chatSearchQuery.trim() && (
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={selectedChatMatches.length === 0}
+                        onClick={() => stepSearchMatch(1)}
+                        title={lang === "ru" ? "Предыдущее" : "Previous match"}
+                        aria-label={lang === "ru" ? "Предыдущее" : "Previous match"}
+                        className="w-5.5 h-5.5 rounded-md hover:bg-white/[0.1] disabled:opacity-30 text-white/70 hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <ChevronUp className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedChatMatches.length === 0}
+                        onClick={() => stepSearchMatch(-1)}
+                        title={lang === "ru" ? "Следующее" : "Next match"}
+                        aria-label={lang === "ru" ? "Следующее" : "Next match"}
+                        className="w-5.5 h-5.5 rounded-md hover:bg-white/[0.1] disabled:opacity-30 text-white/70 hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <ChevronDown className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={closeChatSearch}
+                    title={t("close")}
+                    aria-label={t("close")}
+                    className="w-5.5 h-5.5 rounded-md hover:bg-white/[0.1] text-white/45 hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+
               {(totalAttachmentsForSelected > 0 || attachmentsOpen) && (
                 <button
                   type="button"
-                  onClick={() => setAttachmentsOpen((v) => !v)}
+                  onClick={() => {
+                    setAttachmentsOpen((v) => {
+                      const next = !v;
+                      if (next) closeChatSearch();
+                      return next;
+                    });
+                  }}
                   title={
                     attachmentsOpen
                       ? t("playersChatBackToMessages")
@@ -294,6 +489,8 @@ export function PlayersView({
                   }
                   aria-pressed={attachmentsOpen}
                   className={`${BTN_ICON_SM} ${
+                    chatSearchOpen && !attachmentsOpen ? "hidden @[520px]:inline-flex" : ""
+                  } ${
                     attachmentsOpen
                       ? "!bg-accent/15 !border-accent/35 !text-accent-text"
                       : ""
@@ -380,20 +577,19 @@ export function PlayersView({
                       </span>
                     </button>
                     <div className={MENU_DIVIDER} />
-                    <button
-                      type="button"
-                      onClick={() => {
+                    <ConfirmMorphMenuItem
+                      onConfirm={() => {
                         setChatMenuOpen(false);
                         removeFriend(selectedRemotePlayer.id);
                         pushToast(
                           `${t("playersFriendRemovedToast")} ${selectedRemotePlayer.username}`
                         );
                       }}
+                      label={t("playersRemoveFriend")}
+                      confirmLabel={lang === "ru" ? "Точно удалить?" : "Confirm remove?"}
+                      icon={<UserMinus className="w-3.5 h-3.5 shrink-0" />}
                       className={MENU_ITEM_DANGER}
-                    >
-                      <UserMinus className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{t("playersRemoveFriend")}</span>
-                    </button>
+                    />
                   </div>,
                   document.body
                 )}
@@ -413,6 +609,9 @@ export function PlayersView({
           localInstances={instances}
           attachmentsOpen={attachmentsOpen}
           onAttachmentsOpenChange={setAttachmentsOpen}
+          searchQuery={chatSearchOpen && !attachmentsOpen ? chatSearchQuery : ""}
+          activeSearchMatchId={activeSearchMatchId}
+          searchJumpTick={chatSearchJumpTick}
         />
       </div>
     </div>

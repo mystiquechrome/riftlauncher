@@ -11,9 +11,22 @@ import {
   MODAL_CARD,
 } from "@/shared/ui/ui";
 
+import type { MediaVideo } from "@/features/players/types";
+
+interface ForwardMessagePayload {
+  text: string;
+  fromUsername: string;
+  sharedPackId?: string | null;
+  sharedPostId?: string | null;
+  imageData?: string | null;
+  videoUrl?: string | null;
+  videoMeta?: MediaVideo | null;
+}
+
 interface ShareToFriendModalProps {
   packId?: string | null;
   postId?: string | null;
+  forwardMessage?: ForwardMessagePayload | null;
   title: string;
   onClose: () => void;
 }
@@ -21,6 +34,7 @@ interface ShareToFriendModalProps {
 export function ShareToFriendModal({
   packId,
   postId,
+  forwardMessage,
   title,
   onClose,
 }: ShareToFriendModalProps) {
@@ -67,17 +81,36 @@ export function ShareToFriendModal({
     if (selectedIds.length === 0) return;
     const pickedFriends = friends.filter((f) => selectedIds.includes(f.id));
     for (const friend of pickedFriends) {
-      sendMessage({
-        peerId: friend.id,
-        text: caption.trim(),
-        sharedPackId: packId ?? null,
-        sharedPostId: postId ?? null,
-        lang,
-      });
+      if (forwardMessage) {
+        if (caption.trim()) {
+          sendMessage({ peerId: friend.id, text: caption.trim(), lang });
+        }
+        sendMessage({
+          peerId: friend.id,
+          text: forwardMessage.text,
+          forwardedFromUsername: forwardMessage.fromUsername,
+          sharedPackId: forwardMessage.sharedPackId ?? null,
+          sharedPostId: forwardMessage.sharedPostId ?? null,
+          imageData: forwardMessage.imageData ?? null,
+          videoUrl: forwardMessage.videoUrl ?? null,
+          videoMeta: forwardMessage.videoMeta ?? null,
+          lang,
+        });
+      } else {
+        sendMessage({
+          peerId: friend.id,
+          text: caption.trim(),
+          sharedPackId: packId ?? null,
+          sharedPostId: postId ?? null,
+          lang,
+        });
+      }
     }
     const names = pickedFriends.map((f) => f.username).join(", ");
     pushToast(
-      `${packId ? t("playersChatSentPackToast") : t("playersChatSentPostToast")} ${names}`
+      forwardMessage
+        ? `${lang === "ru" ? "Переслано:" : "Forwarded to:"} ${names}`
+        : `${packId ? t("playersChatSentPackToast") : t("playersChatSentPostToast")} ${names}`
     );
     onClose();
     if (pickedFriends.length === 1) {
@@ -95,9 +128,9 @@ export function ShareToFriendModal({
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className={`${MODAL_CARD} w-full max-w-[360px] p-4 space-y-3 popover-enter`}
+        className={`${MODAL_CARD} w-full max-w-[360px] max-h-[calc(100vh-32px)] flex flex-col p-4 gap-3 popover-enter`}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
             <h3 className="text-[13.5px] font-semibold text-(color:--text-primary) truncate">
               {t("playersChatSendToFriend")}
@@ -116,7 +149,7 @@ export function ShareToFriendModal({
         </div>
 
         {friends.length >= 4 && (
-          <div className="relative">
+          <div className="relative shrink-0">
             <Search className="w-3.5 h-3.5 text-white/35 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
@@ -134,7 +167,7 @@ export function ShareToFriendModal({
           </p>
         ) : (
           <>
-            <div className="space-y-1.5 max-h-[min(220px,42vh)] overflow-y-auto rift-scroll-viewport">
+            <div className="flex-1 min-h-0 space-y-1.5 max-h-[min(220px,42vh)] overflow-y-auto rift-scroll-viewport">
               {visibleFriends.map((friend) => {
                 const selected = selectedIds.includes(friend.id);
                 return (

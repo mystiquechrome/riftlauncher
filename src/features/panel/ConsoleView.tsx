@@ -346,7 +346,7 @@ export function ConsoleView() {
     : t("logsSourceLive");
 
   return (
-    <div className="@container h-full flex flex-col">
+    <div className="h-full flex flex-col">
       {/* Clean top bar with arrow-only back and inline Stop button */}
       <PanelHeader
         onBack={closeConsole}
@@ -413,10 +413,12 @@ export function ConsoleView() {
               type="button"
               disabled={logs.length === 0}
               onClick={() => void handleCopy()}
+              title={t("copy")}
+              aria-label={t("copy")}
               className={BTN_SECONDARY_SM}
             >
               <Copy className="w-3.5 h-3.5 shrink-0" />
-              <span>{t("copy")}</span>
+              <span className="hidden @[480px]:inline">{t("copy")}</span>
             </button>
           </div>
         }
@@ -454,8 +456,8 @@ export function ConsoleView() {
           </button>
 
           {sourceMenuOpen && (
-            <div className={`absolute left-0 top-full mt-1.5 z-30 w-[300px] p-1.5 ${POPOVER_SURFACE}`}>
-              <div className="max-h-[300px] overflow-y-auto rift-scroll-viewport space-y-1">
+            <div className={`absolute left-0 top-full mt-1.5 z-30 w-[min(300px,100cqw)] p-1.5 ${POPOVER_SURFACE}`}>
+              <div className="max-h-[min(300px,calc(100vh-190px))] overflow-y-auto rift-scroll-viewport space-y-1">
                 {hasLiveLogs && (
                   <button
                     type="button"
@@ -677,7 +679,7 @@ export function ConsoleView() {
           </button>
 
           {diagExpanded && (
-            <div className="px-3.5 pb-3 pt-0.5 space-y-2 border-t border-red-400/12">
+            <div className="px-3.5 pb-3 pt-0.5 space-y-2 border-t border-red-400/12 max-h-[min(220px,34vh)] overflow-y-auto rift-scroll-viewport">
               {diagnostics.map((diag, idx) => (
                 <div
                   key={`${diag.code}-${idx}`}
@@ -757,7 +759,7 @@ export function ConsoleView() {
         <ScrollArea
           className="flex-1 min-h-0"
           viewportRef={viewportRef}
-          viewportClassName="py-3 pr-2"
+          viewportClassName="py-3 pl-1.5 pr-2"
           trackInset={4}
         >
           <div className="font-mono text-[12px] leading-relaxed select-text">
