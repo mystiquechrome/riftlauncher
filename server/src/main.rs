@@ -141,19 +141,17 @@ async fn main() {
         // Direct Messages
         .route("/api/v1/messages", post(routes::social::send_message))
         .route(
-            "/api/v1/messages/{peer_id}",
-            get(routes::social::list_messages_history),
-        )
-        .route(
             "/api/v1/messages/{id}",
-            patch(routes::social::edit_message).delete(routes::social::delete_message),
+            get(routes::social::list_messages_history)
+                .patch(routes::social::edit_message)
+                .delete(routes::social::delete_message),
         )
         .route(
             "/api/v1/messages/{id}/react",
             post(routes::social::toggle_message_reaction),
         )
         .route(
-            "/api/v1/messages/{peer_id}/read",
+            "/api/v1/messages/{id}/read",
             post(routes::social::mark_conversation_read),
         )
         // Shared Modpacks
