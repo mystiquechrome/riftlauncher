@@ -239,16 +239,18 @@ final class SocialPanel {
                         // Top-right last message time + read checkmark
                         String listTime = HubContext.formatChatListTime(friend.lastMessageAt(), ru);
                         int timeW = listTime.isEmpty() ? 0 : font.width(listTime) + 4;
-                        int checkReserve = (!listTime.isEmpty() && friend.lastMessageMine()) ? 12 : 0;
+                        int checkWidth = RiftIcons.SMALL_SIZE + 1;
+                        int checkReserve = (!listTime.isEmpty() && friend.lastMessageMine()) ? checkWidth : 0;
                         int topAvailW = Math.max(20, rowW - 38 - timeW - checkReserve);
-                        int iconsReserve = (friend.isFavorite() ? 11 : 0) + (friend.isMuted() ? 11 : 0);
+                        int iconsReserve = (friend.isFavorite() ? RiftIcons.SMALL_SIZE : 0)
+                                + (friend.isMuted() ? RiftIcons.SMALL_SIZE : 0);
                         String name = font.plainSubstrByWidth(friend.username(), Math.max(16, topAvailW - iconsReserve));
                         g.text(font, name, tx, curY + 6, RiftUiTextures.TEXT_PRIMARY, false);
 
                         int iconCursorX = tx + font.width(name) + 2;
                         if (friend.isFavorite()) {
                             RiftIcons.draw(g, RiftIcons.Icon.STAR_FILLED, iconCursorX, curY + 4, RiftUiTextures.COLOR_WARN);
-                            iconCursorX += 11;
+                            iconCursorX += RiftIcons.SMALL_SIZE;
                         }
                         if (friend.isMuted()) {
                             RiftIcons.draw(g, RiftIcons.Icon.BELL_OFF, iconCursorX, curY + 4, RiftUiTextures.TEXT_SUBTLE);
@@ -259,7 +261,7 @@ final class SocialPanel {
                             g.text(font, listTime, tmX, curY + 6, RiftUiTextures.TEXT_SUBTLE, false);
                             if (friend.lastMessageMine()) {
                                 RiftIcons.draw(g, friend.lastMessageRead() ? RiftIcons.Icon.CHECK_DOUBLE : RiftIcons.Icon.CHECK,
-                                        tmX - 12, curY + 4,
+                                        tmX - checkWidth, curY + 4,
                                         friend.lastMessageRead() ? accent : RiftUiTextures.TEXT_SUBTLE);
                             }
                         }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -17,7 +17,6 @@ import {
   Plus,
   Power,
   RefreshCw,
-  Search,
   Sparkles,
   Square,
   Trash2,
@@ -34,24 +33,23 @@ import {
   BTN_PRIMARY,
   BTN_SECONDARY,
   BTN_SECONDARY_SM,
-  INPUT_XS,
   MENU_DIVIDER,
   MENU_ITEM,
   MENU_ITEM_DANGER,
   MODAL_BACKDROP,
   MODAL_CARD,
   POPOVER_SURFACE,
-  POPOVER_SURFACE_STATIC,
   SEGMENT_TRACK,
-  segmentTabClass,
 } from "@/shared/ui/ui";
 import {
+  SolarCompanionIcon,
   SolarFolderOpenIcon,
   SolarModsIcon,
   SolarResourcePacksIcon,
   SolarSettingsIcon,
   SolarShadersIcon,
   SolarTerminalIcon,
+  SolarUploadIcon,
   SolarWorldsIcon,
   type SolarMenuIconProps,
 } from "@/shared/ui/SolarMenuIcons";
@@ -85,17 +83,20 @@ import { useConfirmShortcuts } from "@/shared/useConfirmShortcuts";
 import { getFixedMenuCoords } from "@/shared/zoom";
 import { toggleContentSelection } from "@/features/panel/contentSelection";
 import {
+  ContentSearch,
   InstalledPacksTab,
   WorldsTab,
 } from "@/features/panel/InstanceContentTabs";
-import { ConfirmMorphIconButton } from "@/shared/ui/ConfirmMorphButton";
+import {
+  ConfirmMorphButton,
+  ConfirmMorphIconButton,
+  ConfirmMorphMenuItem,
+} from "@/shared/ui/ConfirmMorphButton";
 import {
   COMPANION_OVERVIEW_QUERY_KEY,
   dismissCompanionInstallPrompt,
-  dismissCompanionUpdateForBuild,
   formatCompanionVersionDiff,
   isCompanionInstallPromptDismissed,
-  isCompanionUpdateDismissed,
   useCompanionMutations,
   useInstanceCompanionStatus,
 } from "@/features/panel/useCompanionStatus";
@@ -113,6 +114,29 @@ const LOADER_LABELS: Record<Instance["loader"], string> = {
   forge: "forge",
   quilt: "quilt",
 };
+
+const CONTENT_SECTION_CONFIG = {
+  resourcepacks: {
+    kind: "resourcepack",
+    folder: "resourcepacks",
+    browse: "resourcepacksBrowse",
+    open: "openFolder",
+  },
+  shaderpacks: {
+    kind: "shader",
+    folder: "shaderpacks",
+    browse: "shadersBrowse",
+    open: "openFolder",
+  },
+  worlds: {
+    kind: "world",
+    folder: "saves",
+    browse: "worldsBrowse",
+    open: "openSaves",
+  },
+} as const;
+
+const CONTENT_ACTION_BUTTON = "size-7 rounded-lg bg-white/[0.045] hover:bg-white/[0.1] text-white/62 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0";
 
 function formatElapsed(startedAt: number, now: number): string {
   const totalSec = Math.max(0, Math.floor((now - startedAt) / 1000));
@@ -163,6 +187,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     (s) => s.clearOfflineFallbackOffer
   );
   const pushToast = useLauncherStore((s) => s.pushToast);
+  const uiScale = useLauncherStore((s) => s.uiScale);
   const activeSession = useLauncherStore((s) => s.sessions[instance.id]);
   const lastRun = useLauncherStore((s) => s.lastRuns[instance.id]);
   const offlineFallbackOffer = useLauncherStore(
@@ -173,7 +198,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   const isVanilla = instance.loader === "vanilla";
   const availableTabs: InstanceOverviewTab[] = isVanilla
     ? ["worlds", "resourcepacks"]
-    : ["mods", "resourcepacks", "shaderpacks", "worlds"];
+    : ["companion", "mods", "resourcepacks", "shaderpacks", "worlds"];
   const activeTab: InstanceOverviewTab = availableTabs.includes(
     instanceOverviewTab
   )
@@ -183,8 +208,14 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   const [modSearch, setModSearch] = useState("");
   const [modFilter, setModFilter] = useState<ModFilter>("all");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [filterOverflowOpen, setFilterOverflowOpen] = useState(false);
+  const [filterExpandMode, setFilterExpandMode] = useState<"inline" | "dock">("inline");
+  const [filterInlineWidth, setFilterInlineWidth] = useState(0);
   const filterHoverTimerRef = useRef<number | null>(null);
+  const filterOverflowTimerRef = useRef<number | null>(null);
   const filterMenuRef = useRef<HTMLDivElement>(null);
+  const filterInlineInnerRef = useRef<HTMLDivElement>(null);
+  const tabRowRef = useRef<HTMLDivElement>(null);
 
   const [modUpdatesByFile, setModUpdatesByFile] = useState<
     Record<string, ModUpdateInfo>
@@ -197,7 +228,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   const [selectedModFiles, setSelectedModFiles] = useState<Set<string>>(
     () => new Set()
   );
-  const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
   const [confirmBulkModalOpen, setConfirmBulkModalOpen] = useState(false);
   const lastClickedModRef = useRef<string | null>(null);
   const lastSelectionActionRef = useRef<"select" | "deselect">("select");
@@ -221,6 +251,68 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   const { status: companionStatus } = useInstanceCompanionStatus(instance.id);
   const { installOrUpdateMutation: companionInstallMutation } =
     useCompanionMutations();
+  const [companionUpdatePhase, setCompanionUpdatePhase] = useState<
+    "idle" | "updating" | "done"
+  >("idle");
+  const [companionUpdateProgress, setCompanionUpdateProgress] = useState(0);
+  const companionProgressTimerRef = useRef<number | null>(null);
+  const companionDoneTimerRef = useRef<number | null>(null);
+
+  const clearCompanionUpdateTimers = () => {
+    if (companionProgressTimerRef.current !== null) {
+      window.clearInterval(companionProgressTimerRef.current);
+      companionProgressTimerRef.current = null;
+    }
+    if (companionDoneTimerRef.current !== null) {
+      window.clearTimeout(companionDoneTimerRef.current);
+      companionDoneTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    clearCompanionUpdateTimers();
+    setCompanionUpdatePhase("idle");
+    setCompanionUpdateProgress(0);
+    return clearCompanionUpdateTimers;
+  }, [instance.id]);
+
+  const handleCompanionTabUpdate = () => {
+    if (companionUpdatePhase !== "idle" || companionInstallMutation.isPending) {
+      return;
+    }
+    clearCompanionUpdateTimers();
+    setCompanionUpdatePhase("updating");
+    setCompanionUpdateProgress(12);
+
+    const startedAt = Date.now();
+    companionProgressTimerRef.current = window.setInterval(() => {
+      const elapsed = Date.now() - startedAt;
+      // Smooth ease-out curve up to 90% while the backend installs/updates
+      const next = Math.min(90, Math.round(12 + 78 * (1 - Math.exp(-elapsed / 650))));
+      setCompanionUpdateProgress((prev) => (next > prev ? next : prev));
+    }, 60);
+
+    companionInstallMutation
+      .mutateAsync(instance.id)
+      .then(() => {
+        if (companionProgressTimerRef.current !== null) {
+          window.clearInterval(companionProgressTimerRef.current);
+          companionProgressTimerRef.current = null;
+        }
+        setCompanionUpdateProgress(100);
+        setCompanionUpdatePhase("done");
+        companionDoneTimerRef.current = window.setTimeout(() => {
+          setCompanionUpdatePhase("idle");
+          setCompanionUpdateProgress(0);
+          companionDoneTimerRef.current = null;
+        }, 650);
+      })
+      .catch(() => {
+        clearCompanionUpdateTimers();
+        setCompanionUpdatePhase("idle");
+        setCompanionUpdateProgress(0);
+      });
+  };
 
   const [descExpanded, setDescExpanded] = useState(false);
   const [descClamped, setDescClamped] = useState(false);
@@ -237,7 +329,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     setModFilter("all");
     setFilterMenuOpen(false);
     setSelectedModFiles(new Set());
-    setConfirmDeleteSelected(false);
     setConfirmBulkModalOpen(false);
     setModContextMenu(null);
     lastClickedModRef.current = null;
@@ -413,6 +504,13 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       fileSet.has(u.fileName)
     );
   }, [modUpdatesByFile, mods]);
+  const checkModUpdatesLabel = t(
+    checkModUpdatesMutation.isPending ? "checkingModUpdates" : "checkModUpdates"
+  );
+  const updateAllModsLabel =
+    updatingModFile === "__all__"
+      ? t("updatingMods")
+      : `${t("updateAllMods")} (${availableModUpdates.length})`;
 
   // Auto-refresh mods when window regains focus (eliminates manual refresh button)
   useEffect(() => {
@@ -490,7 +588,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       queryClient.setQueryData(["instance-mods", instance.id], updated);
       void queryClient.invalidateQueries({ queryKey: COMPANION_OVERVIEW_QUERY_KEY });
       setSelectedModFiles(new Set());
-      setConfirmDeleteSelected(false);
       setConfirmBulkModalOpen(false);
       pushToast(`${t("deletedToast")} ${fileNames.length} ${t("mods")}`);
     },
@@ -589,11 +686,11 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     if (!filterMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       if (!filterMenuRef.current?.contains(e.target as Node)) {
-        setFilterMenuOpen(false);
+        closeFilterPopover();
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFilterMenuOpen(false);
+      if (e.key === "Escape") closeFilterPopover();
     };
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
@@ -607,6 +704,9 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     return () => {
       if (filterHoverTimerRef.current !== null) {
         window.clearTimeout(filterHoverTimerRef.current);
+      }
+      if (filterOverflowTimerRef.current !== null) {
+        window.clearTimeout(filterOverflowTimerRef.current);
       }
     };
   }, []);
@@ -638,20 +738,16 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       if (
         e.key === "Escape" &&
         !confirmBulkModalOpen &&
-        !modContextMenu
+        !modContextMenu &&
+        !document.querySelector('[data-armed="true"]')
       ) {
-        if (confirmDeleteSelected) {
-          setConfirmDeleteSelected(false);
-        } else {
-          setSelectedModFiles(new Set());
-        }
+        setSelectedModFiles(new Set());
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
     selectedModFiles.size,
-    confirmDeleteSelected,
     confirmBulkModalOpen,
     modContextMenu,
   ]);
@@ -710,12 +806,81 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     onCancel: () => setConfirmBulkModalOpen(false),
   });
 
+  const measureFilterLayout = useCallback(() => {
+    const neededWidth = filterInlineInnerRef.current?.scrollWidth ?? 0;
+    const rowWidth = tabRowRef.current?.clientWidth ?? 0;
+    const tabsWidth = tabListRef.current?.offsetWidth ?? 0;
+    const baseButtons = 3 + (availableModUpdates.length > 0 ? 1 : 0);
+    const trayBaseWidth = baseButtons * 28 + Math.max(0, baseButtons - 1) * 6 + 8;
+    const fitsInline =
+      neededWidth > 0 && rowWidth - tabsWidth - trayBaseWidth - 24 >= neededWidth;
+
+    if (fitsInline) {
+      setFilterExpandMode("inline");
+      setFilterInlineWidth(neededWidth);
+    } else {
+      setFilterExpandMode("dock");
+      setFilterInlineWidth(0);
+    }
+  }, [availableModUpdates.length]);
+
+  useEffect(() => {
+    if (!filterMenuOpen) return;
+    measureFilterLayout();
+    const raf = window.requestAnimationFrame(measureFilterLayout);
+    const onResize = () => measureFilterLayout();
+    window.addEventListener("resize", onResize);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(measureFilterLayout);
+      if (tabRowRef.current) ro.observe(tabRowRef.current);
+      if (tabListRef.current) ro.observe(tabListRef.current);
+      if (filterInlineInnerRef.current) ro.observe(filterInlineInnerRef.current);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("resize", onResize);
+      ro?.disconnect();
+    };
+  }, [
+    filterMenuOpen,
+    uiScale,
+    lang,
+    mods.length,
+    enabledModsCount,
+    measureFilterLayout,
+  ]);
+
   const openFilterPopover = () => {
     if (filterHoverTimerRef.current !== null) {
       window.clearTimeout(filterHoverTimerRef.current);
       filterHoverTimerRef.current = null;
     }
+    if (filterOverflowTimerRef.current !== null) {
+      window.clearTimeout(filterOverflowTimerRef.current);
+      filterOverflowTimerRef.current = null;
+    }
+
+    measureFilterLayout();
+    setFilterOverflowOpen(true);
     setFilterMenuOpen(true);
+  };
+
+  const closeFilterPopover = () => {
+    if (filterHoverTimerRef.current !== null) {
+      window.clearTimeout(filterHoverTimerRef.current);
+      filterHoverTimerRef.current = null;
+    }
+    setFilterMenuOpen(false);
+    if (filterOverflowTimerRef.current !== null) {
+      window.clearTimeout(filterOverflowTimerRef.current);
+    }
+    filterOverflowTimerRef.current = window.setTimeout(() => {
+      setFilterOverflowOpen(false);
+      filterOverflowTimerRef.current = null;
+    }, 220);
   };
 
   const scheduleCloseFilterPopover = () => {
@@ -723,13 +888,12 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       window.clearTimeout(filterHoverTimerRef.current);
     }
     filterHoverTimerRef.current = window.setTimeout(() => {
-      setFilterMenuOpen(false);
       filterHoverTimerRef.current = null;
-    }, 150);
+      closeFilterPopover();
+    }, 180);
   };
 
   const toggleModSelection = (fileName: string, shiftKey = false) => {
-    setConfirmDeleteSelected(false);
     const next = toggleContentSelection(
       {
         files: selectedModFilesRef.current,
@@ -806,7 +970,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
         const m = list[i];
         if (m) next.add(m.fileName);
       }
-      setConfirmDeleteSelected(false);
       setSelectedModFiles(next);
     };
 
@@ -906,7 +1069,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   };
 
   const toggleSelectAllFiltered = () => {
-    setConfirmDeleteSelected(false);
     const next = new Set(selectedModFilesRef.current);
     if (allFilteredSelected) {
       for (const m of filteredMods) next.delete(m.fileName);
@@ -1077,6 +1239,11 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
         count: worlds.length,
         icon: SolarWorldsIcon,
       },
+      companion: {
+        label: t("tabCompanion"),
+        count: 0,
+        icon: SolarCompanionIcon,
+      },
     };
     return availableTabs.map((id) => ({ id, ...map[id] }));
   }, [
@@ -1088,19 +1255,169 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     worlds.length,
   ]);
 
+  const section = activeTab === "mods" || activeTab === "companion"
+    ? null
+    : CONTENT_SECTION_CONFIG[activeTab];
+  const sectionActions = section && {
+    kind: section.kind,
+    browseLabel: t(section.browse),
+    folderLabel: t(section.open),
+    openCatalog: () => openContentCatalog(section.kind),
+    openFolder: () => void riftApi.openFolder(`${instance.path}/${section.folder}`)
+      .catch((error) => pushToast(error, "error")),
+  };
+  const hasActiveContent = contentTabDefs.some((tab) => tab.id === activeTab && tab.count > 0);
+
+  const tabListRef = useRef<HTMLDivElement | null>(null);
+  const tabButtonRefs = useRef<Partial<Record<InstanceOverviewTab, HTMLButtonElement | null>>>({});
+  const prevTabInstanceIdRef = useRef(instance.id);
+  const prevMeasuredTabRef = useRef<InstanceOverviewTab>(activeTab);
+  const [tabIndicator, setTabIndicator] = useState<{
+    left: number;
+    width: number;
+    animated: boolean;
+  } | null>(null);
+  const [tabMotion, setTabMotion] = useState<{
+    instanceId: string;
+    tab: InstanceOverviewTab;
+    dir: "forward" | "backward" | "none";
+  }>({ instanceId: instance.id, tab: activeTab, dir: "none" });
+
+  type OverviewActionMode = "mods" | "section";
+  const currentActionMode: OverviewActionMode | null = hasActiveContent
+    ? sectionActions
+      ? "section"
+      : "mods"
+    : null;
+  const [retainedActionState, setRetainedActionState] = useState<{
+    instanceId: string;
+    mode: OverviewActionMode;
+    section: typeof sectionActions;
+  } | null>(
+    currentActionMode
+      ? { instanceId: instance.id, mode: currentActionMode, section: sectionActions }
+      : null
+  );
+  const [actionsTrayAnimated, setActionsTrayAnimated] = useState(false);
+
+  useEffect(() => {
+    setActionsTrayAnimated(false);
+    const raf = requestAnimationFrame(() => setActionsTrayAnimated(true));
+    return () => cancelAnimationFrame(raf);
+  }, [instance.id]);
+
+  useEffect(() => {
+    if (currentActionMode) {
+      setRetainedActionState({
+        instanceId: instance.id,
+        mode: currentActionMode,
+        section: sectionActions,
+      });
+    } else if (retainedActionState && retainedActionState.instanceId !== instance.id) {
+      setRetainedActionState(null);
+    }
+  }, [currentActionMode, instance.id, sectionActions, retainedActionState?.instanceId]);
+
+  const tabDepsSignature = contentTabDefs
+    .map((tab) => `${tab.id}:${tab.count}`)
+    .join("|");
+  const hasModUpdatesDot = availableModUpdates.length > 0;
+  const hasCompanionUpdateDot =
+    Boolean(companionStatus?.updateAvailable) || companionUpdatePhase !== "idle";
+
+  useLayoutEffect(() => {
+    const measure = (animated: boolean) => {
+      const btn = tabButtonRefs.current[activeTab];
+      if (!btn) return;
+      setTabIndicator((prev) => {
+        const nextLeft = btn.offsetLeft;
+        const nextWidth = btn.offsetWidth;
+        if (
+          prev &&
+          prev.left === nextLeft &&
+          prev.width === nextWidth &&
+          prev.animated === animated
+        ) {
+          return prev;
+        }
+        return { left: nextLeft, width: nextWidth, animated };
+      });
+    };
+
+    const sameInstance = prevTabInstanceIdRef.current === instance.id;
+    const tabChanged = prevMeasuredTabRef.current !== activeTab;
+    prevTabInstanceIdRef.current = instance.id;
+    prevMeasuredTabRef.current = activeTab;
+
+    measure(sameInstance && tabChanged);
+
+    const el = tabListRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => measure(false));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [activeTab, instance.id, tabDepsSignature, hasModUpdatesDot, hasCompanionUpdateDot]);
+
+  const handleSelectTab = (nextTab: InstanceOverviewTab) => {
+    if (nextTab === activeTab) return;
+    const prevIdx = contentTabDefs.findIndex((tab) => tab.id === activeTab);
+    const nextIdx = contentTabDefs.findIndex((tab) => tab.id === nextTab);
+    const dir =
+      prevIdx >= 0 && nextIdx >= 0
+        ? nextIdx > prevIdx
+          ? "forward"
+          : "backward"
+        : "none";
+    setFilterMenuOpen(false);
+    setActionsTrayAnimated(true);
+    setTabMotion({ instanceId: instance.id, tab: nextTab, dir });
+    setInstanceOverviewTab(nextTab);
+  };
+
+  const displayedActionMode: OverviewActionMode | null =
+    currentActionMode ??
+    (retainedActionState?.instanceId === instance.id ? retainedActionState.mode : null);
+  const prevActionSwapRef = useRef<{
+    instanceId: string;
+    mode: OverviewActionMode | null;
+  }>({ instanceId: instance.id, mode: displayedActionMode });
+  const animateActionSwapRef = useRef(false);
+  if (prevActionSwapRef.current.instanceId !== instance.id) {
+    animateActionSwapRef.current = false;
+    prevActionSwapRef.current = { instanceId: instance.id, mode: displayedActionMode };
+  } else if (prevActionSwapRef.current.mode !== displayedActionMode) {
+    animateActionSwapRef.current =
+      prevActionSwapRef.current.mode !== null && displayedActionMode !== null;
+    prevActionSwapRef.current.mode = displayedActionMode;
+  }
+  const animateActionSwap = animateActionSwapRef.current;
+  const displayedSectionActions =
+    sectionActions ??
+    (retainedActionState?.instanceId === instance.id ? retainedActionState.section : null);
+  const actionButtonCount =
+    displayedActionMode === "section"
+      ? 2
+      : displayedActionMode === "mods"
+        ? 3 + (availableModUpdates.length > 0 ? 1 : 0)
+        : 0;
+  const actionsTrayWidth =
+    actionButtonCount > 0
+      ? `calc(${actionButtonCount} * 1.75rem + ${actionButtonCount - 1} * 0.375rem)`
+      : "0px";
+  const activeTabDir =
+    tabMotion.instanceId === instance.id && tabMotion.tab === activeTab
+      ? tabMotion.dir
+      : "none";
+
   const showModpackUpdateBanner = Boolean(
     modpackUpdate && modpackUpdate.latestVersionId !== dismissedModpackUpdateId
   );
 
-  const showCompanionUpdateBanner = Boolean(
-    companionDismissTick >= 0 &&
-      companionStatus?.updateAvailable &&
-      !isCompanionUpdateDismissed(instance.id, companionStatus.bundledSha256)
-  );
   const showCompanionInstallBanner = Boolean(
-    !showCompanionUpdateBanner &&
+    companionDismissTick >= 0 &&
       companionStatus?.supported &&
       !companionStatus.installed &&
+      !companionStatus.updateAvailable &&
       !isCompanionInstallPromptDismissed(instance.id)
   );
 
@@ -1423,57 +1740,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
         </div>
       )}
 
-      {/* Built-in Rift Companion update banner */}
-      {showCompanionUpdateBanner && companionStatus && (
-        <div className="mt-2.5 rounded-xl bg-accent/[0.08] border border-accent-text/24 px-3 py-2 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2 shrink-0 view-enter">
-          <div className="flex items-center gap-2 min-w-0">
-            <ArrowUpCircle className="w-3.5 h-3.5 text-accent-text shrink-0" />
-            <span className="text-[12px] text-white/88 truncate">
-              {t("companionUpdateBannerTitle")}:{" "}
-              <span className="font-mono tabular-nums text-accent-text font-medium">
-                {formatCompanionVersionDiff(
-                  companionStatus,
-                  t("companionNewBuildTag")
-                )}
-              </span>
-            </span>
-          </div>
-          <div className="flex items-center gap-1 shrink-0 ml-auto">
-            <button
-              type="button"
-              disabled={companionInstallMutation.isPending}
-              onClick={() => companionInstallMutation.mutate(instance.id)}
-              className="h-6 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {companionInstallMutation.isPending ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : (
-                <Download className="w-3 h-3" />
-              )}
-              <span>
-                {companionInstallMutation.isPending
-                  ? t("companionUpdatingBtn")
-                  : t("companionUpdateBtn")}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                dismissCompanionUpdateForBuild(
-                  instance.id,
-                  companionStatus.bundledSha256
-                );
-                setCompanionDismissTick((n) => n + 1);
-              }}
-              aria-label={t("dismiss")}
-              className="w-6 h-6 rounded-lg hover:bg-white/[0.08] text-white/40 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Built-in Rift Companion install offer banner for compatible Fabric 26.3 instances */}
       {showCompanionInstallBanner && companionStatus && (
         <div className="mt-2.5 rounded-xl bg-white/[0.035] border border-white/[0.09] px-3 py-2 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2 shrink-0 view-enter">
@@ -1522,271 +1788,459 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
         </div>
       )}
 
-      {/* Segmented instance content tab bar */}
-      <div className="pt-3 pb-1 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-1 @[580px]:gap-x-2 shrink-0">
-        <div />
-
+      {/* Section picker and installed content actions */}
+      <div
+        ref={tabRowRef}
+        className="relative z-20 pt-3 pb-1 flex flex-nowrap items-center justify-center shrink-0"
+      >
         <div
+          ref={tabListRef}
           role="tablist"
-          className={`${SEGMENT_TRACK} gap-0.5 max-w-full`}
+          className={`relative ${SEGMENT_TRACK} gap-0.5 shrink-0`}
         >
+          {tabIndicator && (
+            <span
+              aria-hidden="true"
+              data-animated={tabIndicator.animated ? "true" : "false"}
+              style={{
+                transform: `translate3d(${tabIndicator.left}px, 0, 0)`,
+                width: `${tabIndicator.width}px`,
+              }}
+              className="overview-tab-indicator"
+            />
+          )}
           {contentTabDefs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
+            const tabLabel = tab.count > 0 ? `${tab.label} (${tab.count})` : tab.label;
             const hasUpdatesBadge =
-              tab.id === "mods" &&
-              (availableModUpdates.length > 0 ||
-                Boolean(companionStatus?.updateAvailable));
+              tab.id === "mods" && availableModUpdates.length > 0;
+            const isCompanionTab = tab.id === "companion";
+            const companionHasUpdate =
+              isCompanionTab && Boolean(companionStatus?.updateAvailable);
+            const companionUpdateBusy =
+              isCompanionTab && companionUpdatePhase !== "idle";
+            const companionUpdateMode = companionHasUpdate || companionUpdateBusy;
+            const companionTooltip =
+              companionHasUpdate && companionStatus
+                ? `${t("companionUpdateBannerTitle")}: ${formatCompanionVersionDiff(
+                    companionStatus,
+                    t("companionNewBuildTag")
+                  )}`
+                : tabLabel;
 
             return (
               <button
                 key={tab.id}
+                ref={(el) => {
+                  tabButtonRefs.current[tab.id] = el;
+                }}
                 type="button"
                 role="tab"
                 aria-selected={isActive}
-                onClick={() => setInstanceOverviewTab(tab.id)}
-                className={`${segmentTabClass(isActive, "custom")} px-2 @[520px]:px-3 text-[11px] @[520px]:text-[11.5px] whitespace-nowrap shrink-0`}
+                aria-label={companionTooltip}
+                title={companionTooltip}
+                disabled={companionUpdateBusy}
+                onClick={() => {
+                  if (companionHasUpdate) {
+                    handleCompanionTabUpdate();
+                    return;
+                  }
+                  handleSelectTab(tab.id);
+                }}
+                className={`group/tab relative z-[1] h-7 leading-none rounded-[9px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer select-none px-1.5 @[720px]:px-2 @[880px]:px-3 text-[11px] @[720px]:text-[11.5px] whitespace-nowrap shrink-0 overflow-hidden disabled:cursor-default ${
+                  isActive
+                    ? "text-(color:--text-primary)"
+                    : "text-(color:--text-muted) hover:text-(color:--text-secondary)"
+                }`}
               >
-                <Icon
-                  active={isActive}
-                  size={15}
-                  className={`hidden @[480px]:block shrink-0 ${
-                    isActive ? "text-accent-text" : "opacity-65"
+                <span
+                  className={`inline-flex items-center justify-center gap-1.5 transition-[opacity,transform] duration-150 ${
+                    companionUpdateBusy
+                      ? "opacity-0 scale-95"
+                      : companionHasUpdate
+                        ? "group-hover/tab:opacity-0 group-hover/tab:scale-95 group-focus-visible/tab:opacity-0 group-focus-visible/tab:scale-95"
+                        : ""
                   }`}
-                />
-                <span>{tab.label}</span>
-                {tab.count > 0 && (
+                >
+                  <Icon
+                    active={isActive}
+                    size={15}
+                    className={`shrink-0 transition-[color,opacity,transform] duration-150 ${
+                      isActive ? "text-accent-text scale-100" : "opacity-65 scale-[0.97]"
+                    }`}
+                  />
+                  <span className="hidden @[560px]:inline">{tab.label}</span>
+                  {tab.count > 0 && (
+                    <span
+                      className={`hidden @[820px]:inline text-[10.5px] font-mono tabular-nums transition-colors duration-150 ${
+                        isActive ? "text-white/62" : "text-white/30"
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                  {hasUpdatesBadge && (
+                    <span
+                      title={`${availableModUpdates.length} ${t("modUpdatesAvailable")}`}
+                      className="w-1.5 h-1.5 rounded-full bg-accent-text shrink-0"
+                    />
+                  )}
+                  {companionUpdateMode && (
+                    <span className="relative flex w-1.5 h-1.5 shrink-0">
+                      <span className="absolute inline-flex h-full w-full rounded-full bg-accent-text/60 animate-ping" />
+                      <span className="relative inline-flex w-1.5 h-1.5 rounded-full bg-accent-text" />
+                    </span>
+                  )}
+                </span>
+
+                {companionUpdateMode && (
                   <span
-                    className={`text-[10.5px] font-mono tabular-nums ${
-                      isActive ? "text-white/62" : "text-white/30"
+                    aria-hidden={!companionUpdateBusy}
+                    className={`absolute inset-0 rounded-[9px] inline-flex items-center justify-center gap-1 overflow-hidden transition-[opacity,transform,background-color,border-color] duration-150 ${
+                      companionUpdateBusy
+                        ? "opacity-100 scale-100 bg-accent/14 border border-accent-text/30 text-accent-text"
+                        : "opacity-0 scale-95 pointer-events-none group-hover/tab:opacity-100 group-hover/tab:scale-100 group-focus-visible/tab:opacity-100 group-focus-visible/tab:scale-100 bg-accent text-on-accent font-semibold"
                     }`}
                   >
-                    {tab.count}
+                    {companionUpdateBusy && (
+                      <span
+                        style={{ width: `${companionUpdateProgress}%` }}
+                        className="absolute inset-y-0 left-0 bg-accent/32 transition-[width] duration-150 ease-out"
+                      />
+                    )}
+                    <span className="relative z-[1] inline-flex items-center justify-center gap-1">
+                      {companionUpdatePhase === "updating" ? (
+                        <>
+                          <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                          <span className="hidden @[560px]:inline font-mono tabular-nums text-[11px]">
+                            {companionUpdateProgress}%
+                          </span>
+                        </>
+                      ) : companionUpdatePhase === "done" ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                          <span className="hidden @[560px]:inline font-mono tabular-nums text-[11px]">
+                            100%
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Download className="w-3 h-3 shrink-0" />
+                          <span className="hidden @[560px]:inline">
+                            {t("companionUpdateBtn")}
+                          </span>
+                        </>
+                      )}
+                    </span>
                   </span>
-                )}
-                {hasUpdatesBadge && (
-                  <span
-                    title={`${availableModUpdates.length} ${t("modUpdatesAvailable")}`}
-                    className="w-1.5 h-1.5 rounded-full bg-accent-text shrink-0"
-                  />
                 )}
               </button>
             );
           })}
         </div>
 
-        <div className="flex items-center justify-end min-w-0">
-          {isVanilla && isRunning && activeSession && (
-            <span className="hidden @[580px]:inline text-[11.5px] text-accent-text/85 font-mono tabular-nums shrink-0 truncate">
-              {t("running")} · {formatElapsed(activeSession.startedAt, nowTs)}
-            </span>
+        <div
+          data-visible={hasActiveContent ? "true" : "false"}
+          data-animated={actionsTrayAnimated ? "true" : "false"}
+          data-popover-open={
+            hasActiveContent && (filterMenuOpen || filterOverflowOpen) ? "true" : "false"
+          }
+          data-inline-filter={filterExpandMode === "inline" ? "true" : "false"}
+          aria-hidden={!hasActiveContent}
+          inert={!hasActiveContent}
+          style={{
+            width: hasActiveContent
+              ? filterMenuOpen && filterExpandMode === "inline" && filterInlineWidth > 0
+                ? `calc(${actionsTrayWidth} + ${filterInlineWidth}px)`
+                : actionsTrayWidth
+              : "0px",
+            marginLeft: hasActiveContent ? "8px" : "0px",
+          }}
+          className="overview-actions-tray"
+        >
+          {displayedActionMode && (
+            <div className="overview-actions-inner">
+              <div
+                key={displayedActionMode}
+                className={`flex items-center gap-1.5 shrink-0 ${
+                  animateActionSwap ? "overview-actions-swap" : ""
+                }`}
+              >
+                {displayedActionMode === "section" && displayedSectionActions ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={displayedSectionActions.openCatalog}
+                      title={displayedSectionActions.browseLabel}
+                      aria-label={displayedSectionActions.browseLabel}
+                      className={CONTENT_ACTION_BUTTON}
+                    >
+                      <Plus className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={displayedSectionActions.openFolder}
+                      title={displayedSectionActions.folderLabel}
+                      aria-label={displayedSectionActions.folderLabel}
+                      className={CONTENT_ACTION_BUTTON}
+                    >
+                      <SolarFolderOpenIcon size={14} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {(() => {
+                      const filterOptions = [
+                        {
+                          id: "all" as const,
+                          label: t("modsFilterAll"),
+                          count: mods.length,
+                          dotClass: "bg-white/40",
+                        },
+                        {
+                          id: "enabled" as const,
+                          label: t("modsFilterEnabled"),
+                          count: enabledModsCount,
+                          dotClass: "bg-accent-text",
+                        },
+                        {
+                          id: "disabled" as const,
+                          label: t("modsFilterDisabled"),
+                          count: disabledModsCount,
+                          dotClass: "bg-white/25",
+                        },
+                      ] as const;
+                      const inlineOpen = filterMenuOpen && filterExpandMode === "inline";
+                      const dockOpen = filterMenuOpen && filterExpandMode === "dock";
+
+                      return (
+                        <div
+                          ref={filterMenuRef}
+                          data-dock-open={dockOpen ? "true" : "false"}
+                          onMouseEnter={openFilterPopover}
+                          onMouseLeave={scheduleCloseFilterPopover}
+                          className="mod-filter-anchor relative flex items-center"
+                        >
+                          <div
+                            data-inline-open={inlineOpen ? "true" : "false"}
+                            data-active={
+                              modFilter !== "all" || dockOpen ? "true" : "false"
+                            }
+                            className="mod-filter-pill"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                filterMenuOpen
+                                  ? closeFilterPopover()
+                                  : openFilterPopover()
+                              }
+                              aria-expanded={filterMenuOpen}
+                              aria-haspopup="menu"
+                              aria-label={t("filter")}
+                              title={
+                                modFilter === "all"
+                                  ? t("filter")
+                                  : `${t("filter")}: ${t(
+                                      modFilter === "enabled"
+                                        ? "modsFilterEnabled"
+                                        : "modsFilterDisabled"
+                                    )}`
+                              }
+                              className={`relative size-6 rounded-md flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                                modFilter !== "all" || filterMenuOpen
+                                  ? "text-white/90"
+                                  : "text-white/62 hover:text-white"
+                              }`}
+                            >
+                              <ListFilter className="w-3.5 h-3.5" />
+                              {modFilter !== "all" && !inlineOpen && (
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full absolute top-0.5 right-0.5 ${
+                                    modFilter === "enabled"
+                                      ? "bg-accent-text"
+                                      : "bg-white/55"
+                                  }`}
+                                />
+                              )}
+                            </button>
+
+                            <div
+                              role="menu"
+                              aria-label={t("filter")}
+                              aria-hidden={!inlineOpen}
+                              inert={!inlineOpen}
+                              className="mod-filter-inline-tray"
+                            >
+                              <div
+                                ref={filterInlineInnerRef}
+                                className="mod-filter-inline-inner pl-1"
+                              >
+                                {filterOptions.map((opt) => {
+                                  const active = modFilter === opt.id;
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      role="menuitemradio"
+                                      aria-checked={active}
+                                      onClick={() => setModFilter(opt.id)}
+                                      className={`h-6 px-2 rounded-md inline-flex items-center gap-1.5 text-[11.5px] whitespace-nowrap transition-colors cursor-pointer ${
+                                        active
+                                          ? "bg-white/[0.11] text-white font-medium"
+                                          : "text-white/65 hover:text-white hover:bg-white/[0.06]"
+                                      }`}
+                                    >
+                                      <span
+                                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dotClass}`}
+                                      />
+                                      <span>{opt.label}</span>
+                                      <span className="text-[10.5px] tabular-nums text-white/38">
+                                        {opt.count}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div
+                            role="menu"
+                            aria-label={t("filter")}
+                            aria-hidden={!dockOpen}
+                            inert={!dockOpen}
+                            className="mod-filter-dock-wrap"
+                          >
+                            <div className="mod-filter-dock">
+                              {filterOptions.map((opt) => {
+                                const active = modFilter === opt.id;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    role="menuitemradio"
+                                    aria-checked={active}
+                                    onClick={() => {
+                                      setModFilter(opt.id);
+                                      closeFilterPopover();
+                                    }}
+                                    className={`h-7 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap transition-colors cursor-pointer ${
+                                      active
+                                        ? "bg-white/[0.1] text-white font-medium"
+                                        : "text-white/68 hover:text-white hover:bg-white/[0.06]"
+                                    }`}
+                                  >
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dotClass}`}
+                                    />
+                                    <span>{opt.label}</span>
+                                    <span className="text-[11px] tabular-nums text-white/38">
+                                      {opt.count}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {availableModUpdates.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={updateModsMutation.isPending}
+                        onClick={handleUpdateAllMods}
+                        aria-label={updateAllModsLabel}
+                        title={updateAllModsLabel}
+                        className="size-7 rounded-lg bg-accent hover:bg-accent-hover text-on-accent btn-bevel inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                      >
+                        {updatingModFile === "__all__" ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <Download className="size-3.5" />
+                        )}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={checkModUpdatesMutation.isPending}
+                      onClick={() => checkModUpdatesMutation.mutate()}
+                      aria-label={checkModUpdatesLabel}
+                      title={checkModUpdatesLabel}
+                      className={`${CONTENT_ACTION_BUTTON} disabled:opacity-50`}
+                    >
+                      <RefreshCw
+                        className={`size-3.5 ${
+                          checkModUpdatesMutation.isPending ? "animate-spin" : ""
+                        }`}
+                      />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openContentCatalog("mod")}
+                      aria-label={t("addMods")}
+                      title={t("addMods")}
+                      className="size-7 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                    >
+                      <Plus className="size-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
           )}
         </div>
+
+        {isVanilla && isRunning && activeSession && (
+          <span className="hidden @[580px]:flex items-center absolute right-0 top-3 bottom-1 text-[11.5px] text-accent-text/85 font-mono tabular-nums">
+            {t("running")} · {formatElapsed(activeSession.startedAt, nowTs)}
+          </span>
+        )}
       </div>
 
       {/* Main content area */}
-      {activeTab === "resourcepacks" ? (
-        <InstalledPacksTab
-          key={`${instance.id}:resourcepack`}
-          instance={instance}
-          kind="resourcepack"
-          mods={mods}
-        />
-      ) : activeTab === "shaderpacks" ? (
-        <InstalledPacksTab
-          key={`${instance.id}:shader`}
-          instance={instance}
-          kind="shader"
-          mods={mods}
-        />
-      ) : activeTab === "worlds" ? (
-        <WorldsTab
-          instance={instance}
-          activeAccount={activeAccount}
-          mods={mods}
-        />
-      ) : (
-        <div className="flex-1 min-h-0 flex flex-col pt-3 mx-auto w-full max-w-[1160px] view-enter">
-          {/* Quiet mods toolbar (hidden when empty) */}
-          {mods.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pb-2 shrink-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12.5px] font-medium text-white/65">
-                  {t("mods")}
-                </span>
-                <span className="text-[11.5px] text-white/30 tabular-nums">
-                  {enabledModsCount}/{mods.length}
-                </span>
-
-                <div
-                  ref={filterMenuRef}
-                  onMouseEnter={openFilterPopover}
-                  onMouseLeave={scheduleCloseFilterPopover}
-                  className="relative flex items-center"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setFilterMenuOpen((v) => !v)}
-                    aria-expanded={filterMenuOpen}
-                    aria-label={t("filter")}
-                    title={
-                      modFilter === "all"
-                        ? t("filter")
-                        : `${t("filter")}: ${t(
-                            modFilter === "enabled"
-                              ? "modsFilterEnabled"
-                              : "modsFilterDisabled"
-                          )}`
-                    }
-                    className={`relative w-6 h-6 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
-                      modFilter !== "all" || filterMenuOpen
-                        ? "text-white/90 bg-white/[0.06]"
-                        : "text-white/35 hover:text-white/85 hover:bg-white/[0.05]"
-                    }`}
-                  >
-                    <ListFilter className="w-3.5 h-3.5" />
-                    {modFilter !== "all" && (
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full absolute top-1 right-1 ${
-                          modFilter === "enabled"
-                            ? "bg-accent-text"
-                            : "bg-white/55"
-                        }`}
-                      />
-                    )}
-                  </button>
-
-                  {filterMenuOpen && (
-                    <div className="absolute left-0 top-full pt-1 z-40">
-                      <div className={`w-[144px] ${POPOVER_SURFACE_STATIC}`}>
-                        {(
-                          [
-                            {
-                              id: "all" as const,
-                              label: t("modsFilterAll"),
-                              count: mods.length,
-                              dotClass: "bg-white/40",
-                            },
-                            {
-                              id: "enabled" as const,
-                              label: t("modsFilterEnabled"),
-                              count: enabledModsCount,
-                              dotClass: "bg-accent-text",
-                            },
-                            {
-                              id: "disabled" as const,
-                              label: t("modsFilterDisabled"),
-                              count: disabledModsCount,
-                              dotClass: "bg-white/25",
-                            },
-                          ] as const
-                        ).map((opt) => {
-                          const active = modFilter === opt.id;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => {
-                                setModFilter(opt.id);
-                                setFilterMenuOpen(false);
-                              }}
-                              className={`w-full px-2.5 h-7 rounded-lg flex items-center justify-between text-[12px] transition-colors cursor-pointer ${
-                                active
-                                  ? "bg-white/[0.09] text-white font-medium"
-                                  : "text-white/75 hover:text-white hover:bg-white/[0.06]"
-                              }`}
-                            >
-                              <span className="flex items-center gap-2">
-                                <span
-                                  className={`w-1.5 h-1.5 rounded-full ${opt.dotClass}`}
-                                />
-                                <span>{opt.label}</span>
-                              </span>
-                              <span className="text-[11px] tabular-nums text-white/38">
-                                {opt.count}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5 justify-end ml-auto">
-                {(mods.length >= 4 || modSearch.length > 0) && (
-                  <div className="relative w-[132px] @[460px]:w-[168px]">
-                    <Search className="w-3 h-3 text-white/28 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={modSearch}
-                      onChange={(e) => setModSearch(e.target.value)}
-                      placeholder={t("modsSearchPlaceholder")}
-                      className={`w-full ${INPUT_XS} pl-7 pr-6`}
-                    />
-                    {modSearch && (
-                      <button
-                        type="button"
-                        onClick={() => setModSearch("")}
-                        aria-label={t("clear")}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-white/35 hover:text-white cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {availableModUpdates.length > 0 && (
-                  <button
-                    type="button"
-                    disabled={updateModsMutation.isPending}
-                    onClick={handleUpdateAllMods}
-                    className="h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] leading-none font-medium btn-bevel inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-                  >
-                    {updatingModFile === "__all__" ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <Download className="w-3 h-3" />
-                    )}
-                    <span>
-                      {updatingModFile === "__all__"
-                        ? t("updatingMods")
-                        : `${t("updateAllMods")} (${availableModUpdates.length})`}
-                    </span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={checkModUpdatesMutation.isPending}
-                  onClick={() => checkModUpdatesMutation.mutate()}
-                  title={t("checkModUpdates")}
-                  className="h-7 px-2 rounded-lg bg-white/[0.045] hover:bg-white/[0.1] text-[11.5px] text-white/62 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-                >
-                  <RefreshCw
-                    className={`w-3 h-3 ${
-                      checkModUpdatesMutation.isPending ? "animate-spin" : ""
-                    }`}
-                  />
-                  <span className="hidden @[620px]:inline">
-                    {checkModUpdatesMutation.isPending
-                      ? t("checkingModUpdates")
-                      : t("checkModUpdates")}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => openContentCatalog("mod")}
-                  className="h-7 px-2.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] text-[12px] text-white/85 hover:text-white flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{t("addShort")}</span>
-                </button>
-              </div>
-            </div>
+      <div
+        key={`${instance.id}:${activeTab}`}
+        data-dir={activeTabDir}
+        className="overview-tab-panel flex-1 min-h-0 flex flex-col"
+      >
+        {activeTab === "companion" ? (
+          <div
+            role="tabpanel"
+            aria-label={t("companionName")}
+            className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 px-6 text-center"
+          >
+            <SolarCompanionIcon active size={28} className="text-white/26" />
+            <p className="text-[13.5px] font-medium text-white/68">
+              {t("companionSettingsComingSoon")}
+            </p>
+          </div>
+        ) : sectionActions ? (
+          sectionActions.kind === "world" ? (
+            <WorldsTab
+              instance={instance}
+              activeAccount={activeAccount}
+              mods={mods}
+              sectionActions={sectionActions}
+            />
+          ) : (
+            <InstalledPacksTab
+              key={`${instance.id}:${sectionActions.kind}`}
+              instance={instance}
+              kind={sectionActions.kind}
+              mods={mods}
+              sectionActions={sectionActions}
+            />
+          )
+        ) : (
+          <div className="flex-1 min-h-0 flex flex-col pt-3 mx-auto w-full max-w-[1160px]">
+          {mods.length > 0 && (mods.length >= 4 || modSearch.length > 0) && (
+            <ContentSearch label={t("modsSearchPlaceholder")} value={modSearch} onChange={setModSearch} />
           )}
 
           {/* Flat mods list directly on panel surface (no nested bordered box) */}
@@ -1804,13 +2258,12 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                   title={t("modsEmpty")}
                   primaryLabel={t("browseCatalog")}
                   onPrimaryAction={() => openContentCatalog("mod")}
-                  onImportLocal={
-                    isTauriRuntime()
-                      ? () => void handleAddLocalJarClick()
-                      : undefined
-                  }
-                  importLocalLabel={t("importLocal")}
-                  importLocalPending={installModsMutation.isPending}
+                  secondaryAction={isTauriRuntime() ? {
+                    icon: <SolarUploadIcon size={15} strokeWidth={2.1} />,
+                    label: t("importLocal"),
+                    onClick: () => void handleAddLocalJarClick(),
+                    disabled: installModsMutation.isPending,
+                  } : undefined}
                 />
               ) : filteredMods.length === 0 ? (
                 <div className="flex-1 min-h-[140px] flex flex-col items-center justify-center gap-2 text-[12px] text-white/40 py-6">
@@ -1829,7 +2282,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                   )}
                 </div>
               ) : (
-                <div className="divide-y divide-white/[0.045]">
+                <div className="flex flex-col gap-1">
                   {filteredMods.map((mod, idx) => {
                     const iconSrc = mod.iconData ?? mod.iconUrl;
                     const isSelected = selectedModFiles.has(mod.fileName);
@@ -2029,97 +2482,69 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {confirmDeleteSelected ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteSelected(false)}
-                        className="h-7 px-2.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] text-[11.5px] text-white/80 transition-colors cursor-pointer"
-                      >
-                        {t("cancel")}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deleteSelectedModsMutation.isPending}
-                        onClick={() =>
-                          deleteSelectedModsMutation.mutate(
-                            Array.from(selectedModFiles)
-                          )
-                        }
-                        className="h-7 px-2.5 rounded-lg bg-danger hover:bg-danger-hover disabled:opacity-50 text-[11.5px] font-medium text-white flex items-center gap-1 transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>
-                          {t("delete")} ({selectedModFiles.size})
-                        </span>
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      {hasDisabledSelected && (
-                        <button
-                          type="button"
-                          disabled={setModsEnabledMutation.isPending}
-                          onClick={() =>
-                            setModsEnabledMutation.mutate({
-                              fileNames: selectedModsList
-                                .filter((m) => !m.enabled)
-                                .map((m) => m.fileName),
-                              enabled: true,
-                            })
-                          }
-                          className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] text-white/80 hover:text-white flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
-                        >
-                          <Power className="w-3 h-3 text-accent-text" />
-                          <span>{t("enableMod")}</span>
-                        </button>
-                      )}
-                      {hasEnabledSelected && (
-                        <button
-                          type="button"
-                          disabled={setModsEnabledMutation.isPending}
-                          onClick={() =>
-                            setModsEnabledMutation.mutate({
-                              fileNames: selectedModsList
-                                .filter((m) => m.enabled)
-                                .map((m) => m.fileName),
-                              enabled: false,
-                            })
-                          }
-                          className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] text-white/80 hover:text-white flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
-                        >
-                          <Power className="w-3 h-3 text-white/45" />
-                          <span>{t("disableMod")}</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteSelected(true)}
-                        className="h-7 px-2.5 rounded-lg bg-red-500/14 hover:bg-red-500/24 text-[11.5px] font-medium text-red-300 flex items-center gap-1 transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>{t("delete")}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedModFiles(new Set());
-                          setConfirmDeleteSelected(false);
-                        }}
-                        title={t("clearSelection")}
-                        aria-label={t("clearSelection")}
-                        className="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-white/45 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </>
+                  {hasDisabledSelected && (
+                    <button
+                      type="button"
+                      disabled={setModsEnabledMutation.isPending}
+                      onClick={() =>
+                        setModsEnabledMutation.mutate({
+                          fileNames: selectedModsList
+                            .filter((m) => !m.enabled)
+                            .map((m) => m.fileName),
+                          enabled: true,
+                        })
+                      }
+                      className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] text-white/80 hover:text-white flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Power className="w-3 h-3 text-accent-text" />
+                      <span>{t("enableMod")}</span>
+                    </button>
                   )}
+                  {hasEnabledSelected && (
+                    <button
+                      type="button"
+                      disabled={setModsEnabledMutation.isPending}
+                      onClick={() =>
+                        setModsEnabledMutation.mutate({
+                          fileNames: selectedModsList
+                            .filter((m) => m.enabled)
+                            .map((m) => m.fileName),
+                          enabled: false,
+                        })
+                      }
+                      className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] text-white/80 hover:text-white flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Power className="w-3 h-3 text-white/45" />
+                      <span>{t("disableMod")}</span>
+                    </button>
+                  )}
+                  <ConfirmMorphButton
+                    onConfirm={() =>
+                      deleteSelectedModsMutation.mutate(
+                        Array.from(selectedModFiles)
+                      )
+                    }
+                    disabled={deleteSelectedModsMutation.isPending}
+                    label={t("delete")}
+                    confirmLabel={`${t("delete")} (${selectedModFiles.size})`}
+                    icon={<Trash2 className="w-3 h-3 shrink-0" />}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedModFiles(new Set())}
+                    title={t("clearSelection")}
+                    aria-label={t("clearSelection")}
+                    className="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-white/45 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             )}
           </div>
         </div>
-      )}
+        )}
+      </div>
 
       {/* Right-click context menu for installed mods */}
       {modContextMenu &&
@@ -2190,7 +2615,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                       onClick={() => {
                         setModContextMenu(null);
                         setSelectedModFiles(new Set());
-                        setConfirmDeleteSelected(false);
                       }}
                       className={MENU_ITEM}
                     >
@@ -2280,9 +2704,8 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
 
                     <div className={MENU_DIVIDER} />
 
-                    <button
-                      type="button"
-                      onClick={() => {
+                    <ConfirmMorphMenuItem
+                      onConfirm={() => {
                         setModContextMenu(null);
                         deleteModMutation.mutate(targetMod.fileName, {
                           onSuccess: () => {
@@ -2292,11 +2715,11 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                           },
                         });
                       }}
+                      label={t("delete")}
+                      confirmLabel={t("confirmDeleteMod")}
+                      icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
                       className={MENU_ITEM_DANGER}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>{t("delete")}</span>
-                    </button>
+                    />
                   </>
                 )}
               </div>

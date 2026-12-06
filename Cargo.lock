@@ -3244,7 +3244,7 @@ dependencies = [
 
 [[package]]
 name = "rift-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3261,6 +3261,7 @@ dependencies = [
  "sha1",
  "sha2 0.10.9",
  "tar",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
@@ -3271,7 +3272,7 @@ dependencies = [
 
 [[package]]
 name = "rift-launcher"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "flate2",

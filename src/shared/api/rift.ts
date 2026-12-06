@@ -2487,6 +2487,13 @@ export const riftApi = {
     return invoke<WorldSummary[]>("list_instance_worlds", { instanceId });
   },
 
+  async downloadInstanceWorld(instanceId: string, mapId: string): Promise<void> {
+    if (!isTauriRuntime()) {
+      throw new Error("Downloading maps requires the Rift desktop app");
+    }
+    return invoke<void>("download_instance_world", { instanceId, mapId });
+  },
+
   async backupInstanceWorld(
     instanceId: string,
     folderName: string

@@ -3,6 +3,8 @@ import { BoxIcon as BoxBoldDuotone } from "@solar-icons/react/bold-duotone/box";
 import { BoxIcon as BoxLinear } from "@solar-icons/react/linear/box";
 import { GalleryIcon as GalleryBoldDuotone } from "@solar-icons/react/bold-duotone/gallery";
 import { GalleryIcon as GalleryLinear } from "@solar-icons/react/linear/gallery";
+import { Planet2Icon as Planet2BoldDuotone } from "@solar-icons/react/bold-duotone/planet-2";
+import { Planet2Icon as Planet2Linear } from "@solar-icons/react/linear/planet-2";
 import { StarsMinimalisticIcon as StarsBoldDuotone } from "@solar-icons/react/bold-duotone/stars-minimalistic";
 import { StarsMinimalisticIcon as StarsLinear } from "@solar-icons/react/linear/stars-minimalistic";
 import { GlobalIcon as GlobalBoldDuotone } from "@solar-icons/react/bold-duotone/global";
@@ -47,6 +49,10 @@ function makeDualSolarIcon(
   };
 }
 
+export const SolarCompanionIcon = makeDualSolarIcon(
+  Planet2BoldDuotone,
+  Planet2Linear
+);
 export const SolarModsIcon = makeDualSolarIcon(BoxBoldDuotone, BoxLinear);
 export const SolarResourcePacksIcon = makeDualSolarIcon(
   GalleryBoldDuotone,

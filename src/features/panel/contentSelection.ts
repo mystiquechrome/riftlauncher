@@ -47,7 +47,7 @@ export function toggleContentSelection(
 
 export function usePackSelection(
   visible: readonly { fileName: string }[],
-  onSelectionChange: () => void
+  onSelectionChange?: () => void
 ) {
   const [selection, setSelection] = useState(emptySelection);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -58,12 +58,12 @@ export function usePackSelection(
   const clear = useCallback(() => setSelection(emptySelection), []);
 
   const toggle = (fileName: string, shiftKey: boolean) => {
-    onSelectionChange();
+    onSelectionChange?.();
     setSelection((current) => toggleContentSelection(current, visible, fileName, shiftKey));
   };
 
   const toggleAllVisible = () => {
-    onSelectionChange();
+    onSelectionChange?.();
     setSelection((current) => {
       const files = new Set(current.files);
       const allSelected = visible.every(({ fileName }) => files.has(fileName));
@@ -162,7 +162,7 @@ export function usePackSelection(
       if (!didDrag.current) {
         if (Math.hypot(x - startX, y - startY) < 5) return;
         didDrag.current = true;
-        onSelectionChange();
+        onSelectionChange?.();
         frame = window.requestAnimationFrame(scroll);
       }
       updateRange();

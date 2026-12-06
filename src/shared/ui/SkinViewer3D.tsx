@@ -216,8 +216,8 @@ function buildMinecraftBox(spec: BoxSpec): {
     pushQuad(positions, uvs, normals, [x0, y1, z1], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], fu0, fv0, fu1, fv1, [0, 0, 1]);
     // Top (+Y)
     pushQuad(positions, uvs, normals, [x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], tu0, tv0, tu1, tv1, [0, 1, 0]);
-    // Bottom (-Y)
-    pushQuad(positions, uvs, normals, [x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], du0, dv0, du1, dv1, [0, -1, 0]);
+    // Bottom (-Y): Mojang flips V on bottom faces so v+d meets Front (+Z) and v meets Back (-Z)
+    pushQuad(positions, uvs, normals, [x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], du0, dv1, du1, dv0, [0, -1, 0]);
     // Right (-X)
     pushQuad(positions, uvs, normals, [x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], ru0, rv0, ru1, rv1, [-1, 0, 0]);
     // Left (+X)
@@ -244,8 +244,8 @@ function buildMinecraftBox(spec: BoxSpec): {
     pushQuad(positions, uvs, normals, [x1, y1, z0], [x1, y0, z0], [x0, y0, z0], [x0, y1, z0], bu0, bv0, bu1, bv1, [0, 0, -1]);
     // Top (+Y)
     pushQuad(positions, uvs, normals, [x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], tu0, tv0, tu1, tv1, [0, 1, 0]);
-    // Bottom (-Y)
-    pushQuad(positions, uvs, normals, [x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], du0, dv0, du1, dv1, [0, -1, 0]);
+    // Bottom (-Y): Mojang flips V on bottom faces so v+d meets Front (+Z) and v meets Back (-Z)
+    pushQuad(positions, uvs, normals, [x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], du0, dv1, du1, dv0, [0, -1, 0]);
     // Character's Right (-X)
     pushQuad(positions, uvs, normals, [x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], ru0, rv0, ru1, rv1, [-1, 0, 0]);
     // Character's Left (+X)
@@ -591,7 +591,7 @@ export function SkinViewer3D({
   const camera = useRef<SkinViewerCamera>({
     zoomBy(factor) {
       const state = stateRef.current;
-      state.targetZoom = Math.max(0.8, Math.min(1.35, state.targetZoom * factor));
+      state.targetZoom = Math.max(0.8, Math.min(1.6, state.targetZoom * factor));
     },
     reset() {
       const state = stateRef.current;
@@ -747,15 +747,16 @@ export function SkinViewer3D({
       // Shift the projection center by a fraction of the canvas, at any zoom.
       proj[8] = -2 * st.panX;
       proj[9] = 2 * st.panY;
-      // Camera positioned slightly above waist, framing entire 32px tall character cleanly
+      // Keep balanced vertical & horizontal breathing room across viewport aspect ratios
+      const baseDistance = Math.max(70, 52 / Math.max(aspect, 0.35));
       const view = mat4Multiply(
-        mat4Translate(0, -0.4, -59 / st.zoom),
+        mat4Translate(0, -0.15, -baseDistance / st.zoom),
         mat4Multiply(mat4RotateX(st.pitch), mat4RotateY(st.yaw))
       );
       const vp = mat4Multiply(proj, view);
 
-      // Center character vertically around y = 0 (character feet at -15.5, head top at +16.5)
-      const root = mat4Translate(0, -15.5, 0);
+      // Center character vertically around y = 0 (character feet at -16.1, head top at +15.9..+16.4)
+      const root = mat4Translate(0, -16.1, 0);
 
       // Pose animations
       const isWalk = st.pose === "walk";

@@ -1,0 +1,115 @@
+[
+  {
+    "id": "fetchr",
+    "title": "Fetchr",
+    "source": "NeunEinser",
+    "category": "minigame",
+    "versions": ["1.21", "1.21.1", "1.21.2", "1.21.3", "1.21.4", "1.21.5", "1.21.6", "1.21.7", "1.21.8", "1.21.9", "1.21.10"],
+    "website": "https://github.com/NeunEinser/bingo/releases/tag/5.3.3",
+    "download": "https://github.com/NeunEinser/bingo/releases/download/5.3.3/Fetchr-5.3.3.zip",
+    "sha256": "ea690f205c22f38f253d3d3f558003abbdb1b93fbf0b8b10aefc4cd89f3aea45"
+  },
+  {
+    "id": "parkour-town",
+    "title": "Parkour Town",
+    "source": "Hielke Maps",
+    "category": "parkour",
+    "versions": ["26.3"],
+    "website": "https://hielkemaps.com/maps/parkour-town",
+    "download": "https://hielkemaps.com/downloads/Parkour%20Town.zip"
+  },
+  {
+    "id": "halloween-spiral-5",
+    "title": "Halloween Spiral 5",
+    "source": "Hielke Maps Community",
+    "category": "parkour",
+    "versions": ["1.21.11"],
+    "website": "https://hielkemaps.com/community-maps/",
+    "cover": "https://hielkemaps.com/media/community-maps/halloween-spiral-5.jpg",
+    "download": "https://hielkemaps.com/downloads/community/Halloween%20Spiral%205.zip"
+  },
+  {
+    "id": "halloween-spiral-4",
+    "title": "Halloween Spiral 4",
+    "source": "Hielke Maps Community",
+    "category": "parkour",
+    "versions": ["1.21.4"],
+    "website": "https://hielkemaps.com/community-maps/",
+    "cover": "https://hielkemaps.com/media/community-maps/halloween-spiral-4.jpg",
+    "download": "https://hielkemaps.com/downloads/community/Halloween%20Spiral%204.zip"
+  },
+  {
+    "id": "candy-cane-parkour",
+    "title": "Candy Cane Parkour",
+    "source": "Hielke Maps Community",
+    "category": "parkour",
+    "versions": ["1.20.4"],
+    "website": "https://hielkemaps.com/community-maps/",
+    "download": "https://hielkemaps.com/downloads/community/Candy%20Cane%20Parkour.zip"
+  },
+  {
+    "id": "summer-paradise",
+    "title": "Summer Paradise",
+    "source": "Hielke Maps Community",
+    "category": "parkour",
+    "versions": ["1.20.2"],
+    "website": "https://hielkemaps.com/community-maps/",
+    "download": "https://hielkemaps.com/downloads/community/Summer%20Paradise.zip"
+  },
+  {
+    "id": "winter-paradise",
+    "title": "Winter Paradise",
+    "source": "Hielke Maps Community",
+    "category": "parkour",
+    "versions": ["1.19.2"],
+    "website": "https://hielkemaps.com/community-maps/",
+    "download": "https://hielkemaps.com/downloads/community/Winter%20Paradise.zip"
+  },
+  {
+    "id": "dimension-eggs",
+    "title": "Dimension Eggs",
+    "source": "Hielke Maps Community",
+    "category": "parkour",
+    "versions": ["1.18.2"],
+    "website": "https://hielkemaps.com/community-maps/",
+    "download": "https://hielkemaps.com/downloads/community/Dimension%20Eggs.zip"
+  },
+  {
+    "id": "christmas-pyramid",
+    "title": "Christmas Pyramid",
+    "source": "Hielke Maps Community",
+    "category": "parkour",
+    "versions": ["1.17.1"],
+    "website": "https://hielkemaps.com/community-maps/",
+    "download": "https://hielkemaps.com/downloads/community/Christmas%20Pyramid.zip"
+  },
+  {
+    "id": "rome-colosseum-roman-forum",
+    "title": "Rome Colosseum & Roman Forum",
+    "source": "MapMC",
+    "category": "exploration",
+    "versions": ["1.21.4"],
+    "website": "https://mapmc.app/showcase/rome-colosseum-roman-forum",
+    "cover": "https://mapmc.app/map-library/2026-08-batch-02/rome-colosseum-roman-forum/screenshot-01.webp",
+    "download": "https://mapmc.app/api/world-tour/download/rome-colosseum-roman-forum/java",
+    "sha256": "cf1c5bc4ac0de0f62887c2d06412c01301c81c2a72d3050e1037421036546b2a"
+  },
+  {
+    "id": "grand-canal-rialto-bridge-venice",
+    "title": "Venice Grand Canal & Rialto Bridge",
+    "source": "MapMC",
+    "category": "exploration",
+    "versions": ["1.21.4"],
+    "website": "https://mapmc.app/showcase/grand-canal-rialto-bridge-venice",
+    "download": "https://mapmc.app/api/world-tour/download/grand-canal-rialto-bridge-venice/java"
+  },
+  {
+    "id": "athens-acropolis-plaka",
+    "title": "Acropolis of Athens & Plaka",
+    "source": "MapMC",
+    "category": "exploration",
+    "versions": ["1.21.4"],
+    "website": "https://mapmc.app/showcase/athens-acropolis-plaka",
+    "download": "https://mapmc.app/api/world-tour/download/athens-acropolis-plaka/java"
+  }
+]

@@ -209,7 +209,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         >
           <div className="h-px flex-1 bg-accent/35" />
           <span className="text-[10.5px] font-medium text-accent-text leading-tight">
-            {lang === "ru" ? "Новые сообщения" : "New messages"}
+            {lang === "ru" ? "новые сообщения" : "new messages"}
           </span>
           <div className="h-px flex-1 bg-accent/35" />
         </div>
@@ -336,7 +336,7 @@ export const ChatMessageList = memo(function ChatMessageList({
             <div className="flex items-center gap-1.5 text-[11px] font-medium text-accent-text/90 leading-tight">
               <Share2 className="w-3 h-3 shrink-0" />
               <span className="truncate">
-                {lang === "ru" ? "Переслано от" : "Forwarded from"}{" "}
+                {lang === "ru" ? "переслано от" : "forwarded from"}{" "}
                 {msg.forwardedFromUsername}
               </span>
             </div>
@@ -363,8 +363,8 @@ export const ChatMessageList = memo(function ChatMessageList({
               <div className="text-[10.5px] font-semibold text-accent-text leading-tight truncate">
                 {quoted.senderId === "me"
                   ? lang === "ru"
-                    ? "Вы"
-                    : "You"
+                    ? "вы"
+                    : "you"
                   : peer.username}
               </div>
               <div className="text-[11.5px] text-(color:--text-secondary) leading-tight truncate mt-0.5">
@@ -388,8 +388,8 @@ export const ChatMessageList = memo(function ChatMessageList({
                 <div className="min-w-0">
                   <div className="text-[10.5px] font-medium text-accent-text">
                     {lang === "ru"
-                      ? "Приглашение на сервер"
-                      : "Server invite"}
+                      ? "приглашение на сервер"
+                      : "server invite"}
                   </div>
                   <div className="text-[12.5px] font-mono font-semibold text-(color:--text-primary) truncate">
                     {inviteAddr}
@@ -652,7 +652,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 e.stopPropagation();
                 setReactionBarKey((cur) => (cur === rowKey ? null : rowKey));
               }}
-              title={lang === "ru" ? "Реакция" : "React"}
+              title={lang === "ru" ? "реакция" : "react"}
               className="w-6 h-6 rounded-lg text-white/40 hover:text-white hover:bg-white/[0.08] flex items-center justify-center transition-colors cursor-pointer"
             >
               <Smile className="w-3.5 h-3.5" />

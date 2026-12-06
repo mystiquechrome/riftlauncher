@@ -1,4 +1,5 @@
 mod commands;
+mod embedded_companion;
 mod updater;
 
 use std::sync::Arc;
@@ -169,6 +170,11 @@ pub fn run() {
             let core = RiftCore::init_with_default(default_data_dir, active_data_dir)
                 .expect("Failed to initialize RiftCore");
 
+            #[cfg(not(debug_assertions))]
+            {
+                let _ = embedded_companion::sync_embedded_companion_jars(&core.paths.root);
+            }
+
             if let Some(webview) = app.get_webview_window("main") {
                 #[cfg(not(target_os = "macos"))]
                 {
@@ -260,6 +266,7 @@ pub fn run() {
             commands::install_local_shaderpacks,
             commands::delete_instance_shaderpack,
             commands::list_instance_worlds,
+            commands::download_instance_world,
             commands::backup_instance_world,
             commands::delete_instance_world,
             commands::list_all_screenshots,

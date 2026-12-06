@@ -1,5 +1,8 @@
 package app.rift.companion.ui;
 
+import app.rift.companion.RiftCompanionClient;
+import app.rift.companion.avatar.core.VanillaPartMask;
+import app.rift.companion.avatar.core.WardrobeStorage;
 import app.rift.companion.state.CompanionState;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -32,10 +35,18 @@ final class HubOverlays {
             renderWallAttachPopover(ctx, g, mx, my);
         } else if (ctx.reactionPickerMsgId != null) {
             renderReactionBar(ctx, g, mx, my);
+        } else if (ctx.chatMessageMenu != null) {
+            ChatMessageActions.renderMenu(ctx, g, mx, my);
         } else if (ctx.friendMenuPeerId != null) {
             renderFriendActionsPopover(ctx, g, mx, my);
         } else if (ctx.chatEmojiPickerOpen) {
             renderChatEmojiPopover(ctx, g, mx, my);
+        } else if (ctx.wardrobeCategoryPopoverOpen) {
+            WardrobePanel.renderCategoryPopover(ctx, g, mx, my);
+        } else if (ctx.wardrobePosePopoverOpen) {
+            renderWardrobePosePopover(ctx, g, mx, my);
+        } else if (ctx.wardrobeLayersPopoverOpen) {
+            renderWardrobeLayersPopover(ctx, g, mx, my);
         }
 
         if (ctx.profileEditorOpen) {
@@ -881,7 +892,7 @@ final class HubOverlays {
         if (ctx.friendMenuShowProfileLink) {
             boolean pHov = ctx.isInRect(mx, my, rx, ry, rw, rowH);
             if (pHov) RiftUiTextures.drawRect(g, rx, ry, rw, rowH, RiftUiTextures.BG_SELECTED);
-            RiftIcons.draw(g, RiftIcons.Icon.PROFILE, rx + 5, ry + (rowH - RiftIcons.NATIVE_SIZE) / 2, accent);
+            RiftIcons.draw(g, RiftIcons.Icon.PROFILE, rx + 5, ry + (rowH - RiftIcons.SMALL_SIZE) / 2, accent);
             RiftUiTextures.drawTextCenteredY(g, font,
                     font.plainSubstrByWidth(Component.translatable("riftcompanion.chats.profile").getString(), rw - 24),
                     rx + 20, ry, rowH, pHov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY);
@@ -899,7 +910,7 @@ final class HubOverlays {
         boolean fHov = ctx.isInRect(mx, my, rx, ry, rw, rowH);
         if (fHov) RiftUiTextures.drawRect(g, rx, ry, rw, rowH, RiftUiTextures.BG_SELECTED);
         RiftIcons.draw(g, friend.isFavorite() ? RiftIcons.Icon.STAR_FILLED : RiftIcons.Icon.STAR,
-                rx + 5, ry + (rowH - RiftIcons.NATIVE_SIZE) / 2,
+                rx + 5, ry + (rowH - RiftIcons.SMALL_SIZE) / 2,
                 friend.isFavorite() ? RiftUiTextures.COLOR_WARN : RiftUiTextures.TEXT_MUTED);
         String favLbl = Component.translatable(friend.isFavorite()
                 ? "riftcompanion.profile.unfavorite"
@@ -919,7 +930,7 @@ final class HubOverlays {
         boolean mHov = ctx.isInRect(mx, my, rx, ry, rw, rowH);
         if (mHov) RiftUiTextures.drawRect(g, rx, ry, rw, rowH, RiftUiTextures.BG_SELECTED);
         RiftIcons.draw(g, friend.isMuted() ? RiftIcons.Icon.BELL : RiftIcons.Icon.BELL_OFF,
-                rx + 5, ry + (rowH - RiftIcons.NATIVE_SIZE) / 2, RiftUiTextures.TEXT_MUTED);
+                rx + 5, ry + (rowH - RiftIcons.SMALL_SIZE) / 2, RiftUiTextures.TEXT_MUTED);
         String muteLbl = Component.translatable(friend.isMuted()
                 ? "riftcompanion.profile.unmute"
                 : "riftcompanion.profile.mute").getString();
@@ -950,7 +961,7 @@ final class HubOverlays {
             RiftUiTextures.drawRect(g, rx, ry, rw, rowH, RiftUiTextures.withAlpha(RiftUiTextures.COLOR_DANGER, 0x38));
         }
         RiftIcons.draw(g, remArmed ? RiftIcons.Icon.CHECK : RiftIcons.Icon.USER_MINUS,
-                rx + 5, ry + (rowH - RiftIcons.NATIVE_SIZE) / 2,
+                rx + 5, ry + (rowH - RiftIcons.SMALL_SIZE) / 2,
                 remArmed ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.COLOR_DND);
         String remLbl = Component.translatable(remArmed
                 ? "riftcompanion.confirm.click_again"
@@ -1004,5 +1015,209 @@ final class HubOverlays {
                 }
             }));
         }
+    }
+
+    // ---- 11. Wardrobe Pose & Blockbench Animation Popover ----
+
+    private static void renderWardrobePosePopover(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        Font font = ctx.font();
+        int accent = ctx.state.getAccentArgb();
+        WardrobeStorage storage = RiftCompanionClient.getWardrobe();
+        List<String> customAnims = storage != null ? storage.getAvailableAnimations() : List.of();
+        String activeManual = storage != null ? storage.getManualAnimationName() : null;
+
+        String[] poses = { "idle", "walk", "sprint", "crouch", "elytra" };
+        int animSectionH = customAnims.isEmpty() ? 0 : (16 + Math.min(customAnims.size(), 6) * 18 + 6);
+        ctx.popoverW = 136;
+        ctx.popoverH = 18 + poses.length * 18 + animSectionH + 6;
+        ctx.popoverX = ctx.wardrobeStageX + ctx.wardrobeStageW - ctx.popoverW - 7;
+        ctx.popoverY = ctx.wardrobeStageY + 29;
+
+        RiftUiTextures.drawWindowShadow(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
+        RiftUiTextures.drawPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH,
+                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
+
+        int y = ctx.popoverY + 6;
+        g.text(font, Component.translatable("riftcompanion.wardrobe.pose_header"),
+                ctx.popoverX + 8, y, RiftUiTextures.TEXT_SUBTLE, false);
+        y += 12;
+
+        for (String pose : poses) {
+            boolean active = (activeManual == null || activeManual.isBlank()) && pose.equals(ctx.wardrobePose);
+            boolean hov = ctx.isInRect(mx, my, ctx.popoverX + 5, y, ctx.popoverW - 10, 17);
+            if (active || hov) {
+                RiftUiTextures.drawRect(g, ctx.popoverX + 5, y, ctx.popoverW - 10, 17,
+                        active ? RiftUiTextures.BG_SELECTED : 0x10FFFFFF);
+            }
+            if (active) {
+                RiftIcons.drawCentered(g, RiftIcons.Icon.CHECK, ctx.popoverX + 7, y + 2, 12, 12, accent);
+            }
+            String lbl = Component.translatable("riftcompanion.wardrobe.pose_" + pose).getString();
+            g.text(font, lbl, ctx.popoverX + (active ? 21 : 10), RiftUiTextures.centerTextY(y, 17),
+                    active ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY, false);
+            ctx.popoverHitRects.add(new HubContext.HitRect(ctx.popoverX + 5, y, ctx.popoverW - 10, 17, () -> {
+                ctx.playClick();
+                ctx.wardrobePose = pose;
+                if (storage != null) storage.setManualAnimation(null, 0.0);
+                ctx.wardrobePosePopoverOpen = false;
+            }));
+            y += 18;
+        }
+
+        if (!customAnims.isEmpty()) {
+            RiftUiTextures.drawHorizontalLine(g, ctx.popoverX + 6, y + 2, ctx.popoverW - 12, RiftUiTextures.BORDER_SUBTLE);
+            y += 6;
+            g.text(font, Component.translatable("riftcompanion.wardrobe.anims_header"),
+                    ctx.popoverX + 8, y, RiftUiTextures.TEXT_SUBTLE, false);
+            y += 12;
+            int maxShown = Math.min(customAnims.size(), 6);
+            for (int i = 0; i < maxShown; i++) {
+                String animName = customAnims.get(i);
+                boolean active = animName.equalsIgnoreCase(activeManual);
+                boolean hov = ctx.isInRect(mx, my, ctx.popoverX + 5, y, ctx.popoverW - 10, 17);
+                if (active || hov) {
+                    RiftUiTextures.drawRect(g, ctx.popoverX + 5, y, ctx.popoverW - 10, 17,
+                            active ? RiftUiTextures.BG_SELECTED : 0x10FFFFFF);
+                }
+                RiftIcons.drawCentered(g, active ? RiftIcons.Icon.CHECK : RiftIcons.Icon.PLAY,
+                        ctx.popoverX + 7, y + 2, 12, 12, active ? accent : RiftUiTextures.TEXT_MUTED);
+                g.text(font, font.plainSubstrByWidth(animName, ctx.popoverW - 28),
+                        ctx.popoverX + 21, RiftUiTextures.centerTextY(y, 17),
+                        active ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY, false);
+                ctx.popoverHitRects.add(new HubContext.HitRect(ctx.popoverX + 5, y, ctx.popoverW - 10, 17, () -> {
+                    ctx.playClick();
+                    if (storage != null) {
+                        if (active) {
+                            storage.setManualAnimation(null, 0.0);
+                        } else {
+                            double nowSec = (System.currentTimeMillis() - ctx.wardrobeOpenedMs) / 1000.0;
+                            storage.setManualAnimation(animName, nowSec);
+                        }
+                    }
+                    ctx.wardrobePosePopoverOpen = false;
+                }));
+                y += 18;
+            }
+        }
+    }
+
+    // ---- 12. Wardrobe Vanilla Body Parts & Quick Actions Popover ----
+
+    private static void renderWardrobeLayersPopover(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        Font font = ctx.font();
+        int accent = ctx.state.getAccentArgb();
+        WardrobeStorage storage = RiftCompanionClient.getWardrobe();
+        VanillaPartMask mask = storage != null ? storage.getEffectiveVanillaMask() : VanillaPartMask.NONE;
+
+        record PartToggle(String labelKey, int bits) {}
+        PartToggle[] toggles = {
+                new PartToggle("riftcompanion.wardrobe.part_head", VanillaPartMask.Part.HEAD.bit | VanillaPartMask.Part.HAT.bit),
+                new PartToggle("riftcompanion.wardrobe.part_outer", VanillaPartMask.ALL_OUTER_BITS),
+                new PartToggle("riftcompanion.wardrobe.part_body", VanillaPartMask.Part.BODY.bit | VanillaPartMask.Part.JACKET.bit),
+                new PartToggle("riftcompanion.wardrobe.part_arms", VanillaPartMask.Part.RIGHT_ARM.bit | VanillaPartMask.Part.RIGHT_SLEEVE.bit | VanillaPartMask.Part.LEFT_ARM.bit | VanillaPartMask.Part.LEFT_SLEEVE.bit),
+                new PartToggle("riftcompanion.wardrobe.part_legs", VanillaPartMask.Part.RIGHT_LEG.bit | VanillaPartMask.Part.RIGHT_PANTS.bit | VanillaPartMask.Part.LEFT_LEG.bit | VanillaPartMask.Part.LEFT_PANTS.bit),
+                new PartToggle("riftcompanion.wardrobe.part_armor", VanillaPartMask.Part.ARMOR.bit),
+                new PartToggle("riftcompanion.wardrobe.part_cape", VanillaPartMask.Part.CAPE.bit | VanillaPartMask.Part.ELYTRA.bit)
+        };
+
+        boolean hasOverride = storage != null && storage.hasManualMaskOverride();
+        int gridRows = (toggles.length + 1) / 2;
+        ctx.popoverW = 166;
+        ctx.popoverH = 18 + gridRows * 19 + (hasOverride ? 18 : 0) + 6 + 2 * 18 + 6;
+        ctx.popoverX = ctx.wardrobeStageX + ctx.wardrobeStageW - ctx.popoverW - 7;
+        ctx.popoverY = ctx.wardrobeStageY + 29;
+
+        RiftUiTextures.drawWindowShadow(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
+        RiftUiTextures.drawPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH,
+                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
+
+        int y = ctx.popoverY + 6;
+        g.text(font, Component.translatable("riftcompanion.wardrobe.vanilla_parts_header"),
+                ctx.popoverX + 8, y, RiftUiTextures.TEXT_SUBTLE, false);
+        y += 12;
+
+        // 2-column compact chip grid for showing/hiding vanilla Minecraft body parts
+        int colW = (ctx.popoverW - 14) / 2;
+        for (int i = 0; i < toggles.length; i++) {
+            PartToggle pt = toggles[i];
+            int col = i % 2;
+            int row = i / 2;
+            int cx = ctx.popoverX + 5 + col * (colW + 4);
+            int cy = y + row * 19;
+            boolean isVisible = (mask.bits() & pt.bits()) != pt.bits();
+            boolean hov = ctx.isInRect(mx, my, cx, cy, colW, 17);
+
+            int bg = isVisible
+                    ? (hov ? RiftUiTextures.BG_SELECTED : RiftUiTextures.BG_CONTROL)
+                    : (hov ? RiftUiTextures.BG_CARD : RiftUiTextures.BG_RECESSED);
+            int border = isVisible ? RiftUiTextures.BORDER_DEFAULT : RiftUiTextures.BORDER_SUBTLE;
+            RiftUiTextures.drawPanel(g, cx, cy, colW, 17, bg, border);
+            RiftUiTextures.drawDot(g, cx + 5, cy + 6, 4, isVisible ? accent : RiftUiTextures.TEXT_SUBTLE);
+            String lbl = font.plainSubstrByWidth(Component.translatable(pt.labelKey()).getString(), colW - 15);
+            g.text(font, lbl, cx + 12, RiftUiTextures.centerTextY(cy, 17),
+                    isVisible ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_MUTED, false);
+
+            final boolean hideNext = isVisible;
+            ctx.popoverHitRects.add(new HubContext.HitRect(cx, cy, colW, 17, () -> {
+                ctx.playClick();
+                if (storage != null) {
+                    storage.setVanillaMaskOverride(storage.getEffectiveVanillaMask().withBits(pt.bits(), hideNext));
+                }
+            }));
+        }
+        y += gridRows * 19;
+
+        if (hasOverride) {
+            boolean rHov = ctx.isInRect(mx, my, ctx.popoverX + 5, y, ctx.popoverW - 10, 17);
+            if (rHov) RiftUiTextures.drawRect(g, ctx.popoverX + 5, y, ctx.popoverW - 10, 17, 0x10FFFFFF);
+            g.text(font, Component.translatable("riftcompanion.wardrobe.reset_parts"),
+                    ctx.popoverX + 9, RiftUiTextures.centerTextY(y, 17), accent, false);
+            ctx.popoverHitRects.add(new HubContext.HitRect(ctx.popoverX + 5, y, ctx.popoverW - 10, 17, () -> {
+                ctx.playClick();
+                if (storage != null) storage.resetVanillaMaskOverride();
+            }));
+            y += 18;
+        }
+
+        RiftUiTextures.drawHorizontalLine(g, ctx.popoverX + 6, y + 2, ctx.popoverW - 12, RiftUiTextures.BORDER_SUBTLE);
+        y += 6;
+
+        // Compact utility actions
+        drawPopoverActionRow(ctx, g, ctx.popoverX + 5, y, ctx.popoverW - 10, RiftIcons.Icon.REFRESH,
+                Component.translatable("riftcompanion.wardrobe.reset_camera").getString(), mx, my, () -> {
+                    WardrobePanel.resetWardrobeCamera(ctx);
+                    ctx.wardrobeLayersPopoverOpen = false;
+                });
+        y += 18;
+
+        drawPopoverActionRow(ctx, g, ctx.popoverX + 5, y, ctx.popoverW - 10, RiftIcons.Icon.PLUS,
+                Component.translatable("riftcompanion.wardrobe.open_folder").getString(), mx, my, () -> {
+                    ctx.wardrobeLayersPopoverOpen = false;
+                    WardrobePanel.openWardrobeFolder(ctx);
+                });
+    }
+
+    private static void drawPopoverActionRow(
+            HubContext ctx,
+            GuiGraphicsExtractor g,
+            int x,
+            int y,
+            int w,
+            RiftIcons.Icon icon,
+            String label,
+            int mx,
+            int my,
+            Runnable action
+    ) {
+        boolean hov = ctx.isInRect(mx, my, x, y, w, 17);
+        if (hov) RiftUiTextures.drawRect(g, x, y, w, 17, 0x10FFFFFF);
+        RiftIcons.drawCentered(g, icon, x + 3, y + 2, 12, 12,
+                hov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_MUTED);
+        g.text(ctx.font(), ctx.font().plainSubstrByWidth(label, w - 22), x + 18, RiftUiTextures.centerTextY(y, 17),
+                hov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY, false);
+        ctx.popoverHitRects.add(new HubContext.HitRect(x, y, w, 17, () -> {
+            ctx.playClick();
+            action.run();
+        }));
     }
 }

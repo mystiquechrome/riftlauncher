@@ -11,9 +11,9 @@ import { useLauncherStore, useT } from "@/app/store";
 import { riftApi } from "@/shared/api/rift";
 import type { Account } from "@/shared/types";
 import { AccountAvatar } from "@/shared/ui/AccountAvatar";
+import { ConfirmMorphIconButton } from "@/shared/ui/ConfirmMorphButton";
 import { Check, Plus, RefreshCw, Trash2, X } from "@/shared/ui/icons";
 import { SolarUserIcon } from "@/shared/ui/SolarMenuIcons";
-import { useConfirmShortcuts } from "@/shared/useConfirmShortcuts";
 import { getFixedAnchorRect, getFixedViewportSize } from "@/shared/zoom";
 
 interface AccountSwitcherProps {
@@ -53,14 +53,11 @@ export function AccountSwitcher({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const deleteButtonRef = useRef<HTMLButtonElement>(null);
-  const cancelDeleteButtonRef = useRef<HTMLButtonElement>(null);
   const avatarRefs = useRef<Map<string, HTMLElement>>(new Map());
   const pendingSwitchOriginRef = useRef<{ accountId: string; dx: number; dy: number } | null>(null);
   const pendingGlideRef = useRef<{ dx: number; dy: number } | null>(null);
   const triggerAnimRef = useRef<Animation | null>(null);
   const closeCleanupTimerRef = useRef<number | null>(null);
-  const [confirmDeleteAccountId, setConfirmDeleteAccountId] = useState<string | null>(null);
   const [refreshingAccountId, setRefreshingAccountId] = useState<string | null>(null);
   const [closingSnapshot, setClosingSnapshot] = useState<ClosingSnapshot | null>(null);
 
@@ -94,7 +91,7 @@ export function AccountSwitcher({
   });
 
   const handleSelectAccount = (account: Account) => {
-    if (accountChangePending || Boolean(confirmingAccount)) return;
+    if (accountChangePending) return;
     const avatarEl = avatarRefs.current.get(account.id);
     const surfaceEl = surfaceRef.current;
     if (avatarEl && surfaceEl) {
@@ -120,7 +117,6 @@ export function AccountSwitcher({
       if (contentRef.current?.contains(document.activeElement)) {
         triggerRef.current?.focus({ preventScroll: true });
       }
-      setConfirmDeleteAccountId(null);
       queryClient.setQueryData(["accounts"], updated);
       if (updated.length === 0) onOpenChange(false);
     },
@@ -141,32 +137,7 @@ export function AccountSwitcher({
     }
   };
 
-  const confirmingAccount = open
-    ? accounts.find((account) => account.id === confirmDeleteAccountId)
-    : undefined;
-  const displayConfirmingAccount = accounts.find((account) => account.id === confirmDeleteAccountId);
-  const confirmationId = confirmingAccount?.id;
-  const displayConfirmationId = displayConfirmingAccount?.id;
   const accountChangePending = removeAccount.isPending || switchAccount.isPending;
-
-  const cancelRemove = () => {
-    setConfirmDeleteAccountId(null);
-    deleteButtonRef.current?.focus({ preventScroll: true });
-  };
-
-  const confirmRemove = () => {
-    if (confirmingAccount && !accountChangePending) {
-      removeAccount.mutate(confirmingAccount.id);
-    }
-  };
-
-  useConfirmShortcuts({
-    active: Boolean(confirmingAccount),
-    isModal: true,
-    cancelRef: cancelDeleteButtonRef,
-    onConfirm: confirmRemove,
-    onCancel: cancelRemove,
-  });
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -239,10 +210,6 @@ export function AccountSwitcher({
     };
   }, []);
 
-  useLayoutEffect(() => {
-    if (confirmationId) cancelDeleteButtonRef.current?.focus();
-  }, [confirmationId]);
-
   useEffect(() => {
     if (closeCleanupTimerRef.current !== null) {
       window.clearTimeout(closeCleanupTimerRef.current);
@@ -254,7 +221,6 @@ export function AccountSwitcher({
       closeCleanupTimerRef.current = window.setTimeout(() => {
         closeCleanupTimerRef.current = null;
         setClosingSnapshot(null);
-        setConfirmDeleteAccountId(null);
       }, CLOSE_DURATION_MS + 25);
       return () => {
         if (closeCleanupTimerRef.current !== null) {
@@ -298,51 +264,24 @@ export function AccountSwitcher({
           <RefreshCw className={`size-3.5 ${refreshingAccountId === account.id ? "animate-spin" : ""}`} />
         </button>
       )}
-      <button
-        type="button"
-        disabled={accountChangePending}
-        onClick={(event) => {
-          deleteButtonRef.current = event.currentTarget;
-          setConfirmDeleteAccountId(account.id);
+      <ConfirmMorphIconButton
+        onConfirm={() => {
+          if (!accountChangePending) removeAccount.mutate(account.id);
         }}
+        disabled={accountChangePending}
         title={t("removeAccount")}
-        aria-label={`${t("removeAccount")} ${account.username}`}
-        className="flex size-6 cursor-pointer items-center justify-center rounded-md text-white/40 transition-colors hover:bg-red-500/12 hover:text-red-400 disabled:opacity-50"
-      >
-        <Trash2 className="size-3.5" />
-      </button>
-    </div>
-  );
-
-  const renderConfirmation = (account: Account) => (
-    <div className="mt-1 space-y-2 rounded-lg border border-red-400/20 bg-red-500/[0.08] px-2.5 py-2">
-      <div className="break-words text-[11.5px] leading-snug text-red-200/95">
-        <span className="font-medium text-white">{account.username}</span>
-        <span className="text-red-300/75"> — </span>
-        {t(accounts.length === 1
-          ? "confirmRemoveLastAccount"
-          : account.id === activeAccount?.id
-            ? "confirmRemoveActiveAccount"
-            : "confirmRemoveAccount")}
-      </div>
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
-        <button
-          ref={cancelDeleteButtonRef}
-          type="button"
-          onClick={cancelRemove}
-          className="h-6 cursor-pointer rounded-md bg-(--bg-control) px-2.5 text-[11px] leading-none text-(color:--text-secondary) inline-flex items-center justify-center transition-colors hover:bg-(--bg-selected)"
-        >
-          {t("cancel")}
-        </button>
-        <button
-          type="button"
-          disabled={accountChangePending}
-          onClick={confirmRemove}
-          className="h-6 cursor-pointer rounded-md bg-danger px-2.5 text-[11px] leading-none font-medium text-white inline-flex items-center justify-center transition-colors hover:bg-danger-hover disabled:opacity-50"
-        >
-          {t("delete")}
-        </button>
-      </div>
+        confirmTitle={t(
+          accounts.length === 1
+            ? "confirmRemoveLastAccount"
+            : account.id === activeAccount?.id
+              ? "confirmRemoveActiveAccount"
+              : "confirmRemoveAccount"
+        )}
+        icon={<Trash2 className="size-3.5" />}
+        sizeClass="size-6 rounded-md"
+        className="text-white/40 hover:bg-red-500/12 hover:text-red-400"
+        confirmClassName="bg-red-500/24 border border-red-400/50 text-red-200 hover:bg-red-500/35 scale-[1.04]"
+      />
     </div>
   );
 
@@ -364,6 +303,7 @@ export function AccountSwitcher({
         className="account-switcher-surface"
         onKeyDown={(event) => {
           if (open && event.key === "Escape") {
+            if (document.querySelector('[data-armed="true"]')) return;
             event.stopPropagation();
             closeMenu();
           }
@@ -413,7 +353,7 @@ export function AccountSwitcher({
               <X className="size-3.5" />
             </button>
           </div>
-          {(displayOtherAccounts.length > 0 || displayConfirmingAccount) && (
+          {displayOtherAccounts.length > 0 && (
             <div className="account-switcher-list space-y-0.5">
               {displayOtherAccounts.map((account) => (
                 <div key={account.id}>
@@ -424,7 +364,7 @@ export function AccountSwitcher({
                   >
                     <button
                       type="button"
-                      disabled={accountChangePending || Boolean(confirmingAccount)}
+                      disabled={accountChangePending}
                       onClick={() => handleSelectAccount(account)}
                       className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[10px] px-2 py-1.5 disabled:opacity-60"
                     >
@@ -441,10 +381,8 @@ export function AccountSwitcher({
                     </button>
                     {renderAccountActions(account)}
                   </div>
-                  {displayConfirmationId === account.id && renderConfirmation(account)}
                 </div>
               ))}
-              {displayActiveAccount && displayConfirmationId === displayActiveAccount.id && renderConfirmation(displayActiveAccount)}
             </div>
           )}
           <div className="shrink-0 px-1.5 py-1">

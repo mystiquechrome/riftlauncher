@@ -552,7 +552,7 @@ export const riftBackendApi = {
     onProgress?: (percent: number) => void
   ): Promise<{ mediaUrl: string; sizeBytes: number; contentType: string }> => {
     if (file.size <= 0 || file.size > MAX_MEDIA_UPLOAD_BYTES) {
-      throw new Error("Файл превышает лимит 100 МБ");
+      throw new Error("файл превышает лимит 100 МБ");
     }
     const contentType = file.type || "video/mp4";
 

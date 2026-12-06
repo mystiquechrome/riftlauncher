@@ -11,7 +11,7 @@ export type PlayerRelation =
 
 export type PackVisibility = "private" | "selected" | "friends" | "public";
 
-export type PlayersSubView = "profile" | "chat" | "discover" | "pack_detail";
+export type PlayersSubView = "profile" | "chat" | "friends" | "discover" | "pack_detail";
 
 export interface SharedModItem {
   name: string;

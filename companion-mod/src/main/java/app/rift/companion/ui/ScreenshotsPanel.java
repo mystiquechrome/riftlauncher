@@ -139,7 +139,8 @@ final class ScreenshotsPanel {
         int gridH = Math.max(20, gridBottom - gridTop);
 
         if (visible.isEmpty()) {
-            RiftIcons.draw(g, RiftIcons.Icon.SCREENSHOTS, ctx.mainX + ctx.mainW / 2 - 11, gridTop + gridH / 2 - 22, 22, RiftUiTextures.TEXT_SUBTLE);
+            RiftIcons.draw(g, RiftIcons.Icon.SCREENSHOTS, ctx.mainX + (ctx.mainW - RiftIcons.LARGE_SIZE) / 2,
+                    gridTop + gridH / 2 - 12 - RiftIcons.LARGE_SIZE / 2, RiftIcons.LARGE_SIZE, RiftUiTextures.TEXT_SUBTLE);
             RiftUiTextures.drawCenteredText(g, font, Component.translatable("riftcompanion.shots.empty"),
                     ctx.mainX + ctx.mainW / 2, gridTop + gridH / 2 + 6, RiftUiTextures.TEXT_MUTED);
             return;

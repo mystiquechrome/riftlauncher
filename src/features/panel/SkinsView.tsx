@@ -27,6 +27,7 @@ import type {
 } from "@/shared/types";
 import { useLauncherStore, useT } from "@/app/store";
 import { SkinViewer3D, type SkinViewerCamera, type SkinViewerPose } from "@/shared/ui/SkinViewer3D";
+import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
 import { getSkinDisplayName, useSkinProfile } from "./skinProfile";
 import {
   BTN_ICON,
@@ -121,8 +122,6 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [confirmReset, setConfirmReset] = useState(false);
   const [renaming, setRenaming] = useState(false);
 
   // Editable draft controls for the currently previewed skin
@@ -173,8 +172,6 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
       setDraftName("");
       setDraftVariant("classic");
     }
-    setConfirmDelete(false);
-    setConfirmReset(false);
     setRenaming(false);
   }, [selectedSkin?.id, selectedSkin?.name, selectedSkin?.variant]);
 
@@ -184,15 +181,11 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
     const onDown = (e: MouseEvent) => {
       if (!topRightControlsRef.current?.contains(e.target as Node)) {
         setOpenPopover(null);
-        setConfirmDelete(false);
-        setConfirmReset(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setOpenPopover(null);
-        setConfirmDelete(false);
-        setConfirmReset(false);
       }
     };
     window.addEventListener("mousedown", onDown);
@@ -295,7 +288,6 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
       if (selectedSkinId === deletedId) {
         selectSkin(updatedSkins[0]?.id ?? null);
       }
-      setConfirmDelete(false);
       setOpenPopover(null);
       pushToast(t("skinsDeletedToast"));
     },
@@ -305,7 +297,6 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
   const resetMutation = useMutation({
     mutationFn: () => riftApi.resetActiveSkin(accountId!),
     onSuccess: (next) => {
-      setConfirmReset(false);
       setOpenPopover(null);
       commitProfileState(next);
       pushToast(t("skinsResetToast"));
@@ -466,8 +457,6 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
     selectedSkin?.variant !== draftVariant;
 
   const togglePopover = (next: Exclude<OpenPopover, null>) => {
-    setConfirmDelete(false);
-    setConfirmReset(false);
     setRenaming(false);
     setOpenPopover((prev) => (prev === next ? null : next));
   };
@@ -731,29 +720,14 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                     <span className="truncate">{t("skinsDownloadPng")}</span>
                   </button>
 
-                  <button
-                    type="button"
+                  <ConfirmMorphMenuItem
+                    onConfirm={() => deleteMutation.mutate(selectedSkin.id)}
                     disabled={deleteMutation.isPending}
-                    onClick={() => {
-                      if (!confirmDelete) {
-                        setConfirmDelete(true);
-                        return;
-                      }
-                      deleteMutation.mutate(selectedSkin.id);
-                    }}
-                    className={
-                      confirmDelete
-                        ? "w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-[12.5px] bg-red-500/22 text-red-100 transition-colors cursor-pointer text-left"
-                        : MENU_ITEM_DANGER
-                    }
-                  >
-                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">
-                      {confirmDelete
-                        ? t("skinsDeleteConfirm")
-                        : t("skinsDelete")}
-                    </span>
-                  </button>
+                    label={t("skinsDelete")}
+                    confirmLabel={t("skinsDeleteConfirm")}
+                    icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
+                    className={MENU_ITEM_DANGER}
+                  />
 
                   <div className={MENU_DIVIDER} />
                 </>
@@ -821,29 +795,14 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                   )}
 
                   {activeAccount?.skinUrl && (
-                    <button
-                      type="button"
+                    <ConfirmMorphMenuItem
+                      onConfirm={() => resetMutation.mutate()}
                       disabled={resetMutation.isPending}
-                      onClick={() => {
-                        if (!confirmReset) {
-                          setConfirmReset(true);
-                          return;
-                        }
-                        resetMutation.mutate();
-                      }}
-                      className={
-                        confirmReset
-                          ? "w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-[12.5px] bg-red-500/22 text-red-100 transition-colors cursor-pointer text-left"
-                          : MENU_ITEM
-                      }
-                    >
-                      <RotateCcw className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
-                      <span className="truncate">
-                        {confirmReset
-                          ? t("skinsResetConfirm")
-                          : t("skinsReset")}
-                      </span>
-                    </button>
+                      label={t("skinsReset")}
+                      confirmLabel={t("skinsResetConfirm")}
+                      icon={<RotateCcw className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />}
+                      className={MENU_ITEM}
+                    />
                   )}
                 </>
               )}
@@ -882,11 +841,11 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
         className="pointer-events-none absolute inset-0"
         style={{
           backgroundImage:
-            "radial-gradient(ellipse 56% 52% at 50% 40%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 72%), radial-gradient(ellipse 54% 26% at 50% 96%, rgba(0, 0, 0, 0.36), transparent 78%)",
+            "radial-gradient(ellipse 56% 52% at 50% 50%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 72%), radial-gradient(ellipse 54% 26% at 50% 96%, rgba(0, 0, 0, 0.36), transparent 78%)",
         }}
       />
 
-      <div className="relative flex-1 min-h-0">
+      <div className="relative flex-1 min-h-0 w-full h-full">
         {canPreview && (
           <SkinViewer3D
             key={accountId}
@@ -921,9 +880,9 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
         )}
       </div>
 
-      <div className="relative min-h-12 shrink-0 flex items-center justify-between gap-2 px-3">
-        {canPreview && (
-          <div role="group" aria-label={t("skinsModelLabel")} className={SEGMENT_TRACK}>
+      {canPreview && (
+        <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-20 flex items-center justify-between gap-2">
+          <div role="group" aria-label={t("skinsModelLabel")} className={`pointer-events-auto ${SEGMENT_TRACK}`}>
             {(["classic", "slim"] as const).map((v) => {
               const active = draftVariant === v;
               return (
@@ -949,9 +908,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
               );
             })}
           </div>
-        )}
-        {canPreview && (
-          <div className="flex items-center gap-1" role="group" aria-label={t("skinsViewSection")}>
+          <div className="pointer-events-auto flex items-center gap-1" role="group" aria-label={t("skinsViewSection")}>
             <button
               type="button"
               className={BTN_ICON_SM}
@@ -980,8 +937,8 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
               <RotateCcw className="w-4 h-4" />
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -247,9 +247,9 @@ final class ProfileView {
                     RiftUiTextures.drawPanel(g, ddX, actY, ddW, btnH,
                             ddOpen ? RiftUiTextures.BG_SELECTED : (ddHov ? RiftUiTextures.BG_SELECTED : RiftUiTextures.BG_CONTROL),
                             ddOpen ? RiftUiTextures.BORDER_DEFAULT : (ddHov ? RiftUiTextures.BORDER_DEFAULT : RiftUiTextures.BORDER_SUBTLE));
-                    RiftIcons.draw(g, RiftIcons.Icon.USER_CHECK, ddX + 4, actY + (btnH - RiftIcons.NATIVE_SIZE) / 2, accent);
+                    RiftIcons.draw(g, RiftIcons.Icon.USER_CHECK, ddX + 4, actY + (btnH - RiftIcons.SMALL_SIZE) / 2, accent);
                     RiftIcons.draw(g, ddOpen ? RiftIcons.Icon.CHEVRON_UP : RiftIcons.Icon.CHEVRON_DOWN,
-                            ddX + 15, actY + (btnH - RiftIcons.NATIVE_SIZE) / 2,
+                            ddX + 4 + RiftIcons.SMALL_SIZE, actY + (btnH - RiftIcons.SMALL_SIZE) / 2,
                             ddOpen || ddHov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_MUTED);
                     if (actClipH > 0) {
                         ctx.dynamicHitRects.add(new HubContext.HitRect(ddX, actClipTop, ddW, actClipH, () -> {
@@ -721,7 +721,7 @@ final class ProfileView {
             String label,
             String value
     ) {
-        RiftIcons.draw(g, icon, cardX + 7, rowY + (rowH - RiftIcons.NATIVE_SIZE) / 2, RiftUiTextures.TEXT_SUBTLE);
+        RiftIcons.draw(g, icon, cardX + 7, rowY + (rowH - RiftIcons.SMALL_SIZE) / 2, RiftUiTextures.TEXT_SUBTLE);
         int valW = font.width(value);
         int maxLblW = Math.max(24, cardW - 30 - valW);
         RiftUiTextures.drawTextCenteredY(g, font, font.plainSubstrByWidth(label, maxLblW),
@@ -1578,11 +1578,11 @@ final class ProfileView {
         }
         if (repliedTo != null) {
             int arrowX = tx + authorW + 1;
-            int remW = rightC - arrowX - 11;
+            int remW = rightC - arrowX - RiftIcons.SMALL_SIZE;
             if (remW > 18) {
                 RiftIcons.draw(g, RiftIcons.Icon.CHEVRON_RIGHT, arrowX, y - 1, RiftUiTextures.TEXT_SUBTLE);
                 String targetName = font.plainSubstrByWidth(repliedTo.authorName(), remW);
-                g.text(font, targetName, arrowX + 11, y + 1, RiftUiTextures.TEXT_MUTED, false);
+                g.text(font, targetName, arrowX + RiftIcons.SMALL_SIZE, y + 1, RiftUiTextures.TEXT_MUTED, false);
             }
         }
 

@@ -15,6 +15,7 @@ import { riftApi } from "@/shared/api/rift";
 import type { Account, SkinEntry, SkinProfileState } from "@/shared/types";
 import { useLauncherStore, useT } from "@/app/store";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
+import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
 import { SkinPreviewThumb } from "@/shared/ui/SkinPreviewThumb";
 import { getSkinDisplayName, useSkinProfile } from "./skinProfile";
 import {
@@ -74,7 +75,6 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
   const [search, setSearch] = useState("");
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
-  const [confirmMenuDelete, setConfirmMenuDelete] = useState(false);
 
   const [addOpen, setAddOpen] = useState(false);
   const [addPos, setAddPos] = useState<PopoverCoords | null>(null);
@@ -118,13 +118,11 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
     const onDown = (e: MouseEvent) => {
       if (!menuRef.current?.contains(e.target as Node)) {
         setContextMenu(null);
-        setConfirmMenuDelete(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setContextMenu(null);
-        setConfirmMenuDelete(false);
       }
     };
     window.addEventListener("mousedown", onDown);
@@ -231,7 +229,6 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
       if (selectedSkinId === deleted.id) {
         selectSkin(updatedSkins[0]?.id ?? null);
       }
-      setConfirmMenuDelete(false);
       pushToast(t("skinsDeletedToast"));
     },
     onError: (err) => pushToast(err, "error"),
@@ -378,7 +375,6 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
                   }}
                   onContextMenu={(e) => {
                     e.preventDefault();
-                    setConfirmMenuDelete(false);
                     const { x, y } = getFixedMenuCoords(e, 184, 168);
                     setContextMenu({ skin, x, y });
                   }}
@@ -571,30 +567,18 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
               <span>{t("skinsDownloadPng")}</span>
             </button>
             <div className={MENU_DIVIDER} />
-            <button
-              type="button"
-              disabled={deleteMutation.isPending}
-              onClick={() => {
-                if (!confirmMenuDelete) {
-                  setConfirmMenuDelete(true);
-                  return;
-                }
+            <ConfirmMorphMenuItem
+              onConfirm={() => {
                 const s = contextMenu.skin;
                 setContextMenu(null);
-                setConfirmMenuDelete(false);
                 deleteMutation.mutate(s);
               }}
-              className={
-                confirmMenuDelete
-                  ? "w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-[12.5px] bg-red-500/22 text-red-100 transition-colors cursor-pointer text-left"
-                  : MENU_ITEM_DANGER
-              }
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>
-                {confirmMenuDelete ? t("skinsDeleteConfirm") : t("skinsDelete")}
-              </span>
-            </button>
+              disabled={deleteMutation.isPending}
+              label={t("skinsDelete")}
+              confirmLabel={t("skinsDeleteConfirm")}
+              icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
+              className={MENU_ITEM_DANGER}
+            />
           </div>,
           document.body
         )}

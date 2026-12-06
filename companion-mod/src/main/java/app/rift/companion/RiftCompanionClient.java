@@ -1,5 +1,11 @@
 package app.rift.companion;
 
+import app.rift.companion.avatar.core.WardrobeStorage;
+import app.rift.companion.avatar.mc.AvatarTextureManager;
+import app.rift.companion.avatar.mc.RiftAvatarRenderData;
+import app.rift.companion.avatar.mc.RiftAvatarRenderLayer;
+import app.rift.companion.avatar.mc.WardrobeGalleryPipRenderer;
+import app.rift.companion.avatar.mc.WardrobeStagePipRenderer;
 import app.rift.companion.ipc.RiftIpcClient;
 import app.rift.companion.presence.PresenceTracker;
 import app.rift.companion.state.CompanionConfig;
@@ -12,8 +18,12 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.rendering.v1.LivingEntityFeatureRenderEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.PictureInPictureRendererRegistry;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -22,11 +32,13 @@ import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.renderer.entity.player.AvatarRenderer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Path;
 import java.util.List;
 
 public final class RiftCompanionClient implements ClientModInitializer {
@@ -38,6 +50,8 @@ public final class RiftCompanionClient implements ClientModInitializer {
     private static CompanionState state;
     private static RiftIpcClient ipcClient;
     private static PresenceTracker presenceTracker;
+    private static WardrobeStorage wardrobeStorage;
+    private static AvatarTextureManager avatarTextures;
     private static KeyMapping openHubKey;
 
     private static volatile String lastToastPeerId = null;
@@ -61,6 +75,29 @@ public final class RiftCompanionClient implements ClientModInitializer {
         );
         presenceTracker = new PresenceTracker(ipcClient);
 
+        // Initialize Blockbench Wardrobe storage (<gameDir>/rift_wardrobe/) & GPU texture cache
+        Path wardrobeDir = FabricLoader.getInstance().getGameDir().resolve("rift_wardrobe");
+        wardrobeStorage = new WardrobeStorage(wardrobeDir);
+        wardrobeStorage.initialize();
+        avatarTextures = new AvatarTextureManager();
+
+        // Register custom Blockbench RenderLayer on all AvatarRenderers (Classic & Slim)
+        LivingEntityRenderLayerRegistrationCallback.EVENT.register((entityType, renderer, helper, context) -> {
+            if (renderer instanceof AvatarRenderer<?> avatarRenderer) {
+                helper.register(new RiftAvatarRenderLayer(avatarRenderer));
+            }
+        });
+
+        // Respect VanillaPartMask.hideCape() cleanly via Fabric API
+        LivingEntityFeatureRenderEvents.ALLOW_CAPE_RENDER.register(avatarState -> {
+            RiftAvatarRenderData data = avatarState.getData(RiftAvatarRenderData.KEY);
+            return data == null || data.vanillaMask() == null || !data.vanillaMask().hideCape();
+        });
+
+        // Register custom 3D Wardrobe stage + batched 3D catalog gallery PictureInPicture renderers
+        PictureInPictureRendererRegistry.register(ctx -> new WardrobeStagePipRenderer());
+        PictureInPictureRendererRegistry.register(ctx -> new WardrobeGalleryPipRenderer());
+
         // Register hotkey (default: R) in Controls -> Rift Companion
         KeyMapping.Category category = KeyMapping.Category.register(
                 Identifier.fromNamespaceAndPath(MOD_ID, "main")
@@ -74,11 +111,19 @@ public final class RiftCompanionClient implements ClientModInitializer {
 
         // Start local IPC client once Minecraft finishes booting
         ClientLifecycleEvents.CLIENT_STARTED.register(client -> ipcClient.start());
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> ipcClient.shutdown());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            ipcClient.shutdown();
+            if (avatarTextures != null) {
+                avatarTextures.dispose(client);
+            }
+        });
 
-        // Tick: open Hub on hotkey + sync live presence (menu / singleplayer / multiplayer)
+        // Tick: open Hub on hotkey + sync live presence + poll Blockbench wardrobe hot-reload
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             presenceTracker.tick(client);
+            if (wardrobeStorage != null) {
+                wardrobeStorage.pollHotReload();
+            }
             while (openHubKey.consumeClick()) {
                 if (client.gui.screen() == null) {
                     String jumpPeerId = consumeToastJumpPeerId();
@@ -199,5 +244,13 @@ public final class RiftCompanionClient implements ClientModInitializer {
 
     public static PresenceTracker getPresenceTracker() {
         return presenceTracker;
+    }
+
+    public static WardrobeStorage getWardrobe() {
+        return wardrobeStorage;
+    }
+
+    public static AvatarTextureManager getAvatarTextures() {
+        return avatarTextures;
     }
 }

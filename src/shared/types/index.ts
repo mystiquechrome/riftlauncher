@@ -534,6 +534,7 @@ export interface InstalledShaderPack {
 
 export interface WorldSummary {
   folderName: string;
+  catalogId?: string | null;
   displayName: string;
   iconData: string | null;
   gameType: "survival" | "creative" | "adventure" | "spectator" | "hardcore" | string;

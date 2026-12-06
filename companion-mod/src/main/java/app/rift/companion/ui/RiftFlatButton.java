@@ -83,10 +83,10 @@ public final class RiftFlatButton extends AbstractButton {
 
             int badgeCount = badgeCountSupplier != null ? badgeCountSupplier.getAsInt() : 0;
             int logoX = x + 6;
-            int logoY = y + (h - RiftIcons.NATIVE_SIZE) / 2;
+            int logoY = y + (h - RiftIcons.SMALL_SIZE) / 2;
             RiftIcons.draw(g, RiftIcons.Icon.RIFT_LOGO, logoX, logoY, accent);
 
-            int textX = logoX + RiftIcons.NATIVE_SIZE + 4;
+            int textX = logoX + RiftIcons.SMALL_SIZE + 4;
             RiftUiTextures.drawTextCenteredY(g, font, this.getMessage(), textX, y, h, RiftUiTextures.TEXT_PRIMARY);
 
             if (badgeCount > 0) {

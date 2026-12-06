@@ -15,7 +15,6 @@ import {
   Loader2,
   Minus,
   Play,
-  Plus,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -46,11 +45,15 @@ import {
   SolarFolderOpenIcon,
   SolarResourcePacksIcon,
   SolarShadersIcon,
-  SolarUploadIcon,
   SolarWorldsIcon,
 } from "@/shared/ui/SolarMenuIcons";
 import { Switch } from "@/shared/ui/Switch";
+import {
+  ConfirmMorphButton,
+  ConfirmMorphIconButton,
+} from "@/shared/ui/ConfirmMorphButton";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
+import { INPUT_XS } from "@/shared/ui/ui";
 import { usePackSelection } from "@/features/panel/contentSelection";
 
 // Fallback banner palettes for installed packs.
@@ -92,13 +95,11 @@ const emptyPacks: InstalledPack[] = [];
 
 const PACK_ACTIONS = {
   resourcepack: {
-    folder: "resourcepacks",
     key: "instance-resourcepacks",
     tab: "tabResourcepacks",
     empty: "resourcepacksEmpty",
     search: "resourcepacksSearchPlaceholder",
     drop: "resourcepacksDropHint",
-    import: "resourcepacksImportZip",
     delete: "resourcepacksDeleteTitle",
     icon: SolarResourcePacksIcon,
     list: riftApi.listInstanceResourcepacks,
@@ -107,13 +108,11 @@ const PACK_ACTIONS = {
     install: riftApi.installLocalResourcepacks,
   },
   shader: {
-    folder: "shaderpacks",
     key: "instance-shaderpacks",
     tab: "tabShaders",
     empty: "shadersEmpty",
     search: "shadersSearchPlaceholder",
     drop: "shadersDropHint",
-    import: "shadersImportZip",
     delete: "shadersDeleteTitle",
     icon: SolarShadersIcon,
     list: riftApi.listInstanceShaderpacks,
@@ -124,7 +123,44 @@ const PACK_ACTIONS = {
 } as const;
 
 const PACK_BUTTON = "h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] font-medium text-white/85 transition-colors cursor-pointer disabled:opacity-50";
-const PACK_DELETE_BUTTON = "h-7 px-2.5 rounded-lg bg-danger hover:bg-danger-hover text-[11.5px] font-medium text-white transition-colors cursor-pointer disabled:opacity-50";
+
+export interface ContentSectionActions {
+  browseLabel: string;
+  folderLabel: string;
+  openCatalog: () => void;
+  openFolder: () => void;
+}
+
+export function ContentSearch({ label, value, onChange }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useT();
+  return (
+    <div className="relative ml-auto mb-2.5 w-[132px] @[460px]:w-[176px] shrink-0">
+      <Search className="size-3 text-white/28 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+      <input
+        type="text"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        aria-label={label}
+        title={label}
+        className={`w-full ${INPUT_XS} pl-7 pr-6`}
+      />
+      {value && (
+        <button
+          type="button"
+          onClick={() => onChange("")}
+          aria-label={t("clear")}
+          className="absolute right-2 top-1/2 -translate-y-1/2 text-white/35 hover:text-white cursor-pointer"
+        >
+          <X className="size-3" />
+        </button>
+      )}
+    </div>
+  );
+}
 
 function getPackIcon(pack: InstalledPack) {
   return "iconData" in pack ? pack.iconData ?? pack.iconUrl : pack.iconUrl;
@@ -234,9 +270,10 @@ interface InstalledPacksTabProps {
   instance: Instance;
   kind: PackKind;
   mods: InstalledMod[];
+  sectionActions: ContentSectionActions;
 }
 
-export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabProps) {
+export function InstalledPacksTab({ instance, kind, mods, sectionActions }: InstalledPacksTabProps) {
   const { t } = useT();
   const openContentCatalog = useLauncherStore((s) => s.openContentCatalog);
   const openProjectInCatalog = useLauncherStore((s) => s.openProjectInCatalog);
@@ -252,8 +289,6 @@ export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabPro
   const shader = kind === "shader";
 
   const [search, setSearch] = useState("");
-  const [confirmDeleteFile, setConfirmDeleteFile] = useState<string | null>(null);
-  const [confirmDeleteSelection, setConfirmDeleteSelection] = useState(false);
   const [detailFile, setDetailFile] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -270,15 +305,11 @@ export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabPro
     );
   }, [packs, search]);
 
-  const selection = usePackSelection(filtered, () => {
-    setConfirmDeleteFile(null);
-    setConfirmDeleteSelection(false);
-  });
+  const selection = usePackSelection(filtered);
   const { clear: clearSelection } = selection;
   const selected = packs.filter((pack) => selection.files.has(pack.fileName));
   const allVisibleSelected = filtered.length > 0 &&
     filtered.every((pack) => selection.files.has(pack.fileName));
-  const enabledCount = packs.filter((pack) => pack.enabled).length;
   const selectedEnabled = selected.filter((pack) => pack.enabled);
   const selectedDisabled = selected.filter((pack) => !pack.enabled);
   const detail = packs.find((pack) => pack.fileName === detailFile);
@@ -325,10 +356,6 @@ export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabPro
         queryClient.setQueryData(queryKey, updated);
       }
       if (operation.type === "install") pushToast(t("saved"));
-      if (operation.type === "delete") {
-        setConfirmDeleteFile(null);
-        setConfirmDeleteSelection(false);
-      }
       if (errors.length > 0) {
         pushToast(errors[0], "error");
         await queryClient.invalidateQueries({ queryKey, exact: true });
@@ -383,29 +410,16 @@ export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabPro
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (confirmDeleteFile) setConfirmDeleteFile(null);
-      else if (confirmDeleteSelection) setConfirmDeleteSelection(false);
-      else if (detail) setDetailFile(null);
+      if (detail) setDetailFile(null);
       else if (selected.length > 0) clearSelection();
       else return;
       event.preventDefault();
     };
     window.addEventListener("keydown", onEscape, true);
     return () => window.removeEventListener("keydown", onEscape, true);
-  }, [confirmDeleteFile, confirmDeleteSelection, detail, selected.length, clearSelection]);
-
-  const handleImportZip = async () => {
-    try {
-      const paths = await riftApi.pickZipFiles(t(actions.import));
-      if (paths.length > 0) run({ type: "install", paths });
-    } catch (error) {
-      pushToast(error, "error");
-    }
-  };
+  }, [detail, selected.length, clearSelection]);
 
   const openDetails = (pack: InstalledPack) => {
-    setConfirmDeleteFile(null);
-    setConfirmDeleteSelection(false);
     if (!pack.projectId) {
       setDetailFile(pack.fileName);
       return;
@@ -447,7 +461,7 @@ export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabPro
         importDroppedFiles(Array.from(event.dataTransfer.files)
           .map((file) => (file as File & { path?: string }).path ?? file.name));
       }}
-      className="relative flex-1 min-h-0 flex flex-col pt-3 view-enter"
+      className="relative flex-1 min-h-0 flex flex-col pt-3"
     >
       {isDragging && (
         <div className="pointer-events-none absolute inset-0 z-30 rounded-xl border-2 border-dashed border-accent-text/60 bg-(--bg-panel)/95 flex flex-col items-center justify-center gap-2 text-accent-text">
@@ -484,67 +498,8 @@ export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabPro
         </>
       ) : (
         <>
-          {packs.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pb-2.5 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="text-[12.5px] font-medium text-white/70">{t(actions.tab)}</span>
-                <span className="text-[11.5px] text-white/32 font-mono tabular-nums">{enabledCount}/{packs.length}</span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5 justify-end ml-auto">
-                {(packs.length >= 3 || search.length > 0) && (
-                  <div className="relative w-[132px] @[460px]:w-[176px]">
-                    <Search className="w-3 h-3 text-white/28 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={search}
-                      onChange={(event) => setSearch(event.target.value)}
-                      placeholder={t(actions.search)}
-                      className="w-full h-7 pl-7 pr-6 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[12px] text-(color:--text-primary) placeholder:text-white/28 focus:outline-none focus:border-(--border-strong) transition-colors"
-                    />
-                    {search && (
-                      <button
-                        type="button"
-                        onClick={() => setSearch("")}
-                        aria-label={t("clear")}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-white/35 hover:text-white cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void riftApi.openFolder(`${instance.path}/${actions.folder}`)}
-                  title={t("folder")}
-                  aria-label={t("folder")}
-                  className="w-7 h-7 rounded-lg bg-white/[0.045] hover:bg-white/[0.1] text-white/50 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                >
-                  <SolarFolderOpenIcon size={14} />
-                </button>
-                {isTauriRuntime() && (
-                  <button
-                    type="button"
-                    onClick={() => void handleImportZip()}
-                    disabled={busy}
-                    title={t("importLocal")}
-                    aria-label={t("importLocal")}
-                    className="w-7 h-7 rounded-lg bg-white/[0.045] hover:bg-white/[0.1] text-white/55 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45"
-                  >
-                    <SolarUploadIcon size={14} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => openContentCatalog(kind)}
-                  className="h-7 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-[12px] font-medium text-white/90 hover:text-white flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{t("addShort")}</span>
-                </button>
-              </div>
-            </div>
+          {packs.length > 0 && (packs.length >= 3 || search.length > 0) && (
+            <ContentSearch label={t(actions.search)} value={search} onChange={setSearch} />
           )}
 
           {needsShaderEngine && (
@@ -574,11 +529,14 @@ export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabPro
               <ContentEmptyState
                 icon={<ListIcon active size={28} />}
                 title={t(actions.empty)}
-                primaryLabel={t("browseCatalog")}
-                onPrimaryAction={() => openContentCatalog(kind)}
-                onImportLocal={isTauriRuntime() ? () => void handleImportZip() : undefined}
-                importLocalLabel={t("importLocal")}
-                importLocalPending={busy}
+                primaryLabel={sectionActions.browseLabel}
+                iconOnly
+                onPrimaryAction={sectionActions.openCatalog}
+                secondaryAction={{
+                  icon: <SolarFolderOpenIcon size={15} />,
+                  label: sectionActions.folderLabel,
+                  onClick: sectionActions.openFolder,
+                }}
               />
             ) : filtered.length === 0 ? (
               <div className="min-h-[160px] flex flex-col items-center justify-center gap-2 text-[12px] text-white/40 py-6">
@@ -595,7 +553,6 @@ export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabPro
               >
                 {filtered.map((pack) => {
                   const isSelected = selection.files.has(pack.fileName);
-                  const isConfirming = confirmDeleteFile === pack.fileName;
                   const thumbnail = (
                     <button
                       type="button"
@@ -672,46 +629,27 @@ export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabPro
                         <div className="pt-2 border-t border-white/[0.055] flex items-center justify-between gap-2">
                           <PackMetadata pack={pack} />
                           <div className="flex items-center gap-1 shrink-0">
-                            {isConfirming ? (
-                              <>
-                                <button type="button" className={PACK_BUTTON} onClick={() => setConfirmDeleteFile(null)}>{t("cancel")}</button>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  className={PACK_DELETE_BUTTON}
-                                  onClick={() => run({ type: "delete", packs: [pack] })}
-                                >
-                                  {t("delete")}
-                                </button>
-                              </>
-                            ) : (
-                              <>
-                                {pack.projectId && (
-                                  <button
-                                    type="button"
-                                    onClick={() => void riftApi.openUrl(`https://modrinth.com/${kind}/${pack.projectId}`)}
-                                    title={t("catalogOpenModrinth")}
-                                    aria-label={t("catalogOpenModrinth")}
-                                    className="w-6 h-6 rounded-md text-white/30 hover:text-white/80 hover:bg-white/[0.07] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center transition-all cursor-pointer"
-                                  >
-                                    <ExternalLink className="w-3 h-3" />
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setConfirmDeleteSelection(false);
-                                    setConfirmDeleteFile(pack.fileName);
-                                  }}
-                                  disabled={busy}
-                                  title={t(actions.delete)}
-                                  aria-label={t(actions.delete)}
-                                  className="w-6 h-6 rounded-md text-white/30 hover:text-red-400 hover:bg-red-500/12 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center transition-all cursor-pointer disabled:opacity-40"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </>
+                            {pack.projectId && (
+                              <button
+                                type="button"
+                                onClick={() => void riftApi.openUrl(`https://modrinth.com/${kind}/${pack.projectId}`)}
+                                title={t("catalogOpenModrinth")}
+                                aria-label={t("catalogOpenModrinth")}
+                                className="w-6 h-6 rounded-md text-white/30 hover:text-white/80 hover:bg-white/[0.07] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center transition-all cursor-pointer"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                              </button>
                             )}
+                            <ConfirmMorphIconButton
+                              onConfirm={() => run({ type: "delete", packs: [pack] })}
+                              disabled={busy}
+                              title={t(actions.delete)}
+                              confirmTitle={t("delete")}
+                              icon={<Trash2 className="w-3.5 h-3.5" />}
+                              sizeClass="w-6 h-6 rounded-md"
+                              className="text-white/30 hover:text-red-400 hover:bg-red-500/12 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                              confirmClassName="bg-red-500/24 border border-red-400/50 text-red-200 hover:bg-red-500/35 opacity-100 scale-[1.04]"
+                            />
                           </div>
                         </div>
                       </div>
@@ -741,54 +679,32 @@ export function InstalledPacksTab({ instance, kind, mods }: InstalledPacksTabPro
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                {confirmDeleteSelection ? (
-                  <>
-                    <button type="button" className={PACK_BUTTON} onClick={() => setConfirmDeleteSelection(false)}>
-                      {t("cancel")}
-                    </button>
-                    <button
-                      type="button"
-                      className={PACK_DELETE_BUTTON}
-                      disabled={busy}
-                      onClick={() => run({ type: "delete", packs: selected })}
-                    >
-                      {t("delete")} ({selected.length})
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {selectedDisabled.length > 0 && (
-                      <button type="button" className={PACK_BUTTON} disabled={busy} onClick={() => run({ type: "toggle", packs: selectedDisabled })}>
-                        {t("enableMod")}
-                      </button>
-                    )}
-                    {selectedEnabled.length > 0 && (
-                      <button type="button" className={PACK_BUTTON} disabled={busy} onClick={() => run({ type: "toggle", packs: selectedEnabled })}>
-                        {t("disableMod")}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setConfirmDeleteFile(null);
-                        setConfirmDeleteSelection(true);
-                      }}
-                      className={`${PACK_BUTTON} text-red-300 bg-red-500/14 hover:bg-red-500/24`}
-                    >
-                      {t("delete")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={clearSelection}
-                      title={t("clearSelection")}
-                      aria-label={t("clearSelection")}
-                      className="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-white/45 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </>
+                {selectedDisabled.length > 0 && (
+                  <button type="button" className={PACK_BUTTON} disabled={busy} onClick={() => run({ type: "toggle", packs: selectedDisabled })}>
+                    {t("enableMod")}
+                  </button>
                 )}
+                {selectedEnabled.length > 0 && (
+                  <button type="button" className={PACK_BUTTON} disabled={busy} onClick={() => run({ type: "toggle", packs: selectedEnabled })}>
+                    {t("disableMod")}
+                  </button>
+                )}
+                <ConfirmMorphButton
+                  onConfirm={() => run({ type: "delete", packs: selected })}
+                  disabled={busy}
+                  label={t("delete")}
+                  confirmLabel={`${t("delete")} (${selected.length})`}
+                  icon={<Trash2 className="w-3 h-3 shrink-0" />}
+                />
+                <button
+                  type="button"
+                  onClick={clearSelection}
+                  title={t("clearSelection")}
+                  aria-label={t("clearSelection")}
+                  className="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-white/45 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
           )}
@@ -806,6 +722,7 @@ interface WorldsTabProps {
   instance: Instance;
   activeAccount: Account | null;
   mods: InstalledMod[];
+  sectionActions: ContentSectionActions;
 }
 
 function getWorldModeBadge(
@@ -847,22 +764,18 @@ function getWorldModeBadge(
   }
 }
 
-export function WorldsTab({ instance, activeAccount, mods }: WorldsTabProps) {
+export function WorldsTab({ instance, activeAccount, mods, sectionActions }: WorldsTabProps) {
   const { t, lang } = useT();
   const activeSession = useLauncherStore((s) => s.sessions[instance.id]);
   const pushToast = useLauncherStore((s) => s.pushToast);
   const queryClient = useQueryClient();
 
   const [search, setSearch] = useState("");
-  const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<string | null>(
-    null
-  );
   const [backingUpFolder, setBackingUpFolder] = useState<string | null>(null);
   const [copiedSeedFolder, setCopiedSeedFolder] = useState<string | null>(null);
 
   useEffect(() => {
     setSearch("");
-    setConfirmDeleteFolder(null);
   }, [instance.id]);
 
   const { data: worlds = [], refetch } = useQuery({
@@ -881,7 +794,6 @@ export function WorldsTab({ instance, activeAccount, mods }: WorldsTabProps) {
       riftApi.deleteInstanceWorld(instance.id, folderName),
     onSuccess: (updated) => {
       queryClient.setQueryData(["instance-worlds", instance.id], updated);
-      setConfirmDeleteFolder(null);
       pushToast(t("deletedToast"));
     },
     onError: (err) => pushToast(err, "error"),
@@ -939,61 +851,10 @@ export function WorldsTab({ instance, activeAccount, mods }: WorldsTabProps) {
     );
   }, [worlds, search]);
 
-  const totalSize = useMemo(
-    () => worlds.reduce((acc, w) => acc + w.sizeBytes, 0),
-    [worlds]
-  );
-
   return (
-    <div className="flex-1 min-h-0 flex flex-col pt-3 view-enter">
-      {/* Toolbar */}
-      {worlds.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pb-2.5 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[12.5px] font-medium text-white/70">
-              {t("tabWorlds")}
-            </span>
-            <span className="text-[11.5px] text-white/32 font-mono tabular-nums">
-              {worlds.length} · {formatFileSize(totalSize)}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 justify-end ml-auto">
-            {(worlds.length >= 3 || search.length > 0) && (
-              <div className="relative w-[132px] @[460px]:w-[176px]">
-                <Search className="w-3 h-3 text-white/28 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t("worldsSearchPlaceholder")}
-                  className="w-full h-7 pl-7 pr-6 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[12px] text-(color:--text-primary) placeholder:text-white/28 focus:outline-none focus:border-(--border-strong) transition-colors"
-                />
-                {search && (
-                  <button
-                    type="button"
-                    onClick={() => setSearch("")}
-                    aria-label={t("clear")}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-white/35 hover:text-white cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => void riftApi.openFolder(`${instance.path}/saves`)}
-              title={t("openSaves")}
-              aria-label={t("openSaves")}
-              className="h-7 px-2.5 rounded-lg bg-white/[0.045] hover:bg-white/[0.1] text-[11.5px] text-white/60 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-            >
-              <SolarFolderOpenIcon size={14} />
-              <span className="hidden @[500px]:inline">{t("openSaves")}</span>
-            </button>
-          </div>
-        </div>
+    <div className="flex-1 min-h-0 flex flex-col pt-3">
+      {worlds.length > 0 && (worlds.length >= 3 || search.length > 0) && (
+        <ContentSearch label={t("worldsSearchPlaceholder")} value={search} onChange={setSearch} />
       )}
 
       {/* World Showcase Cards */}
@@ -1007,11 +868,14 @@ export function WorldsTab({ instance, activeAccount, mods }: WorldsTabProps) {
           <ContentEmptyState
             icon={<SolarWorldsIcon active size={28} />}
             title={t("worldsEmpty")}
-            primaryLabel={t("openSaves")}
-            primaryVariant="folder"
-            onPrimaryAction={() =>
-              void riftApi.openFolder(`${instance.path}/saves`)
-            }
+            primaryLabel={sectionActions.browseLabel}
+            iconOnly
+            onPrimaryAction={sectionActions.openCatalog}
+            secondaryAction={{
+              icon: <SolarFolderOpenIcon size={15} />,
+              label: sectionActions.folderLabel,
+              onClick: sectionActions.openFolder,
+            }}
           />
         ) : filtered.length === 0 ? (
           <div className="min-h-[160px] flex flex-col items-center justify-center gap-2 text-[12px] text-white/40 py-6">
@@ -1032,7 +896,6 @@ export function WorldsTab({ instance, activeAccount, mods }: WorldsTabProps) {
                 ? new Date(world.lastPlayedMs).toISOString()
                 : null;
               const isBackingUp = backingUpFolder === world.folderName;
-              const isConfirming = confirmDeleteFolder === world.folderName;
               const seedCopied = copiedSeedFolder === world.folderName;
 
               return (
@@ -1127,108 +990,80 @@ export function WorldsTab({ instance, activeAccount, mods }: WorldsTabProps) {
                     </div>
                   </div>
 
-                  {/* Bottom action bar / delete confirmation */}
-                  {isConfirming ? (
-                    <div className="relative pt-2.5 border-t border-red-400/18 flex items-center justify-between gap-2 view-enter">
-                      <span className="text-[11px] text-red-200/85 truncate">
-                        {t("worldsDeleteConfirm")}
-                      </span>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteFolder(null)}
-                          className="h-7 px-2.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] text-[11.5px] text-white/80 cursor-pointer"
-                        >
-                          {t("cancel")}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={deleteMutation.isPending}
-                          onClick={() =>
-                            deleteMutation.mutate(world.folderName)
-                          }
-                          className="h-7 px-2.5 rounded-lg bg-danger hover:bg-danger-hover text-[11.5px] font-medium text-white cursor-pointer disabled:opacity-50"
-                        >
-                          {t("delete")}
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="relative pt-2.5 border-t border-white/[0.06] flex items-center justify-between gap-2">
+                  {/* Bottom action bar */}
+                  <div className="relative pt-2.5 border-t border-white/[0.06] flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(activeSession)}
+                      onClick={() => handleQuickPlay(world)}
+                      className="h-7.5 px-3 rounded-xl bg-accent hover:bg-accent-hover active:bg-accent-active text-on-accent text-[12px] font-medium btn-bevel flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
+                    >
+                      <Play className="w-3 h-3 fill-current" />
+                      <span>{t("worldsQuickPlay")}</span>
+                    </button>
+
+                    <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        disabled={Boolean(activeSession)}
-                        onClick={() => handleQuickPlay(world)}
-                        className="h-7.5 px-3 rounded-xl bg-accent hover:bg-accent-hover active:bg-accent-active text-on-accent text-[12px] font-medium btn-bevel flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
+                        disabled={Boolean(backingUpFolder)}
+                        onClick={() => void handleBackupWorld(world)}
+                        title={t("worldsBackup")}
+                        className="h-7.5 px-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.065] text-[11.5px] text-white/75 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45"
                       >
-                        <Play className="w-3 h-3 fill-current" />
-                        <span>{t("worldsQuickPlay")}</span>
+                        {isBackingUp ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Archive className="w-3 h-3 text-white/55" />
+                        )}
+                        <span className="hidden @[340px]:inline">
+                          {isBackingUp
+                            ? t("worldsBackingUp")
+                            : t("worldsBackup")}
+                        </span>
                       </button>
 
-                      <div className="flex items-center gap-1 shrink-0">
+                      {world.seed && (
                         <button
                           type="button"
-                          disabled={Boolean(backingUpFolder)}
-                          onClick={() => void handleBackupWorld(world)}
-                          title={t("worldsBackup")}
-                          className="h-7.5 px-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.065] text-[11.5px] text-white/75 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45"
-                        >
-                          {isBackingUp ? (
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                          ) : (
-                            <Archive className="w-3 h-3 text-white/55" />
-                          )}
-                          <span className="hidden @[340px]:inline">
-                            {isBackingUp
-                              ? t("worldsBackingUp")
-                              : t("worldsBackup")}
-                          </span>
-                        </button>
-
-                        {world.seed && (
-                          <button
-                            type="button"
-                            onClick={() => void handleCopySeed(world)}
-                            title={`${t("worldsCopySeed")}: ${world.seed}`}
-                            aria-label={t("worldsCopySeed")}
-                            className="w-7.5 h-7.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-white/48 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                          >
-                            {seedCopied ? (
-                              <Check className="w-3.5 h-3.5 text-accent-text" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void riftApi.openFolder(
-                              `${instance.path}/saves/${world.folderName}`
-                            )
-                          }
-                          title={t("worldsOpenFolder")}
-                          aria-label={t("worldsOpenFolder")}
+                          onClick={() => void handleCopySeed(world)}
+                          title={`${t("worldsCopySeed")}: ${world.seed}`}
+                          aria-label={t("worldsCopySeed")}
                           className="w-7.5 h-7.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-white/48 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                         >
-                          <FolderOpen className="w-3.5 h-3.5" />
+                          {seedCopied ? (
+                            <Check className="w-3.5 h-3.5 text-accent-text" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
                         </button>
+                      )}
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setConfirmDeleteFolder(world.folderName)
-                          }
-                          title={t("worldsDeleteTitle")}
-                          aria-label={t("worldsDeleteTitle")}
-                          className="w-7.5 h-7.5 rounded-xl bg-white/[0.04] hover:bg-red-500/14 text-white/35 hover:text-red-400 flex items-center justify-center transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void riftApi.openFolder(
+                            `${instance.path}/saves/${world.folderName}`
+                          )
+                        }
+                        title={t("worldsOpenFolder")}
+                        aria-label={t("worldsOpenFolder")}
+                        className="w-7.5 h-7.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-white/48 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                      </button>
+
+                      <ConfirmMorphIconButton
+                        onConfirm={() => deleteMutation.mutate(world.folderName)}
+                        disabled={deleteMutation.isPending}
+                        title={t("worldsDeleteTitle")}
+                        confirmTitle={t("worldsDeleteConfirm")}
+                        icon={<Trash2 className="w-3.5 h-3.5" />}
+                        sizeClass="w-7.5 h-7.5 rounded-xl"
+                        className="bg-white/[0.04] hover:bg-red-500/14 text-white/35 hover:text-red-400"
+                        confirmClassName="bg-red-500/24 border border-red-400/50 text-red-200 hover:bg-red-500/35 scale-[1.04]"
+                      />
                     </div>
-                  )}
+                  </div>
                 </div>
               );
             })}

@@ -10,7 +10,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.components.PlayerSkinWidget;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -18,6 +17,7 @@ import net.minecraft.network.chat.Component;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Rift Companion Hub — orchestrates the 3-island square graphite UI, exact integer
@@ -36,8 +36,24 @@ public final class RiftHubScreen extends Screen {
     private final HubContext ctx;
     private final boolean autoFocusChatOnOpen;
 
-    private PlayerSkinWidget skinWidget;
-    private boolean skinDragging = false;
+    private boolean wardrobeStageDragging = false;
+    private boolean wardrobeStagePanning = false;
+    private double wardrobeDragLastX = 0.0;
+    private double wardrobeDragLastY = 0.0;
+
+    private final Consumer<String> wardrobeReloadListener = this::onWardrobeReloaded;
+
+    private void onWardrobeReloaded(String changedFile) {
+        Minecraft mc = this.minecraft;
+        if (mc != null) {
+            mc.execute(() -> {
+                String msg = (changedFile != null && !changedFile.isBlank())
+                        ? Component.translatable("riftcompanion.wardrobe.hot_reloaded", changedFile).getString()
+                        : Component.translatable("riftcompanion.wardrobe.reloaded").getString();
+                this.ctx.showNotice(msg);
+            });
+        }
+    }
 
     private final Runnable stateListener = () -> {
         Minecraft mc = this.minecraft;
@@ -85,6 +101,9 @@ public final class RiftHubScreen extends Screen {
     public void added() {
         super.added();
         ctx.state.addListener(stateListener);
+        if (RiftCompanionClient.getWardrobe() != null) {
+            RiftCompanionClient.getWardrobe().addReloadListener(wardrobeReloadListener);
+        }
         if (this.minecraft != null) {
             ctx.gallery.refresh(this.minecraft);
         }
@@ -93,6 +112,9 @@ public final class RiftHubScreen extends Screen {
     @Override
     public void removed() {
         ctx.state.removeListener(stateListener);
+        if (RiftCompanionClient.getWardrobe() != null) {
+            RiftCompanionClient.getWardrobe().removeReloadListener(wardrobeReloadListener);
+        }
         clearTypingIfNeeded();
         if (this.minecraft != null) {
             ctx.gallery.dispose(this.minecraft);
@@ -259,6 +281,13 @@ public final class RiftHubScreen extends Screen {
         ctx.sidebarW = Math.min(HubContext.SIDEBAR_W, Math.max(124, ctx.winW / 4));
         ctx.mainX = ctx.sidebarX + ctx.sidebarW + HubContext.ISLAND_GAP;
         ctx.mainW = (ctx.winX + ctx.winW - HubContext.OUTER_PAD) - ctx.mainX;
+
+        // Variant 3 Wardrobe two-island geometry right of the 36px Rail (324px Catalog + 236px Stage at 620w)
+        int wardrobeTotalW = (ctx.winX + ctx.winW - HubContext.OUTER_PAD) - ctx.sidebarX;
+        ctx.wardrobeCatalogX = ctx.sidebarX;
+        ctx.wardrobeCatalogW = Math.min(324, Math.max(176, (int) Math.round((wardrobeTotalW - HubContext.ISLAND_GAP) * 0.5785)));
+        ctx.wardrobeRightX = ctx.wardrobeCatalogX + ctx.wardrobeCatalogW + HubContext.ISLAND_GAP;
+        ctx.wardrobeRightW = (ctx.winX + ctx.winW - HubContext.OUTER_PAD) - ctx.wardrobeRightX;
     }
 
     @Override
@@ -301,6 +330,7 @@ public final class RiftHubScreen extends Screen {
         ctx.chatInputBox = null;
         ctx.chatSearchBox = null;
         ctx.modFilterBox = null;
+        ctx.wardrobeSearchBox = null;
         ctx.shotCaptionBox = null;
         ctx.pickerSearchBox = null;
         ctx.wallPostBox = null;
@@ -308,8 +338,9 @@ public final class RiftHubScreen extends Screen {
         ctx.wallCommentBox = null;
         ctx.profileBioBox = null;
         ctx.sendButton = null;
-        this.skinWidget = null;
-        this.skinDragging = false;
+        this.wardrobeStageDragging = false;
+        this.wardrobeStagePanning = false;
+        ctx.wardrobeStageInteracting = false;
 
         // Shared popover friend-picker search box (added as non-renderable widget so it draws ABOVE the popover)
         ctx.pickerSearchBox = createBorderlessInput(
@@ -522,31 +553,18 @@ public final class RiftHubScreen extends Screen {
     }
 
     private void initWardrobeWidgets() {
-        if (this.minecraft != null) {
-            int stageX = ctx.mainX + 12;
-            int stageY = ctx.islandY + HubContext.HEADER_H + 10;
-            int stageW = ctx.mainW - 24;
-            int stageH = ctx.islandH - HubContext.HEADER_H - 22;
-
-            int vWidgetW = Math.min(stageW - 20, 200);
-            int vWidgetH = Math.max(110, stageH - 26);
-            int vWidgetX = stageX + (stageW - vWidgetW) / 2;
-            int vWidgetY = stageY + (stageH - vWidgetH) / 2 - 4;
-
-            int rawW = Math.max(40, Math.round(vWidgetW * ctx.uiScaleFactor));
-            int rawH = Math.max(60, Math.round(vWidgetH * ctx.uiScaleFactor));
-            int rawX = Math.round(vWidgetX * ctx.uiScaleFactor);
-            int rawY = Math.round(vWidgetY * ctx.uiScaleFactor);
-
-            this.skinWidget = new PlayerSkinWidget(
-                    rawW,
-                    rawH,
-                    this.minecraft.getEntityModels(),
-                    RiftUiTextures.createOwnSkinSupplier(this.minecraft)
-            );
-            this.skinWidget.setX(rawX);
-            this.skinWidget.setY(rawY);
-        }
+        ctx.wardrobeSearchBox = createBorderlessInput(
+                0, 0, 0,
+                Component.translatable("riftcompanion.wardrobe.search_hint"),
+                ctx.wardrobeSearchQuery,
+                48
+        );
+        ctx.wardrobeSearchBox.visible = false;
+        ctx.wardrobeSearchBox.setResponder(val -> {
+            ctx.wardrobeSearchQuery = val;
+            ctx.wardrobeScroll = 0;
+        });
+        this.addRenderableWidget(ctx.wardrobeSearchBox);
     }
 
     private void initScreenshotWidgets() {
@@ -731,6 +749,7 @@ public final class RiftHubScreen extends Screen {
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int rawMouseX, int rawMouseY, float partialTick) {
         ctx.dynamicHitRects.clear();
+        ctx.chatMessageTargets.clear();
         ctx.popoverHitRects.clear();
         ctx.modalHitRects.clear();
         ctx.scrollTracks.clear();
@@ -747,8 +766,13 @@ public final class RiftHubScreen extends Screen {
         RiftUiTextures.drawPanel(g, ctx.winX, ctx.winY, ctx.winW, ctx.winH, RiftUiTextures.BG_CANVAS, RiftUiTextures.BORDER_DEFAULT);
 
         RiftUiTextures.drawPanel(g, ctx.railX, ctx.islandY, HubContext.RAIL_W, ctx.islandH, RiftUiTextures.BG_PANEL, RiftUiTextures.BORDER_SUBTLE);
-        RiftUiTextures.drawPanel(g, ctx.sidebarX, ctx.islandY, ctx.sidebarW, ctx.islandH, RiftUiTextures.BG_PANEL, RiftUiTextures.BORDER_SUBTLE);
-        RiftUiTextures.drawPanel(g, ctx.mainX, ctx.islandY, ctx.mainW, ctx.islandH, RiftUiTextures.BG_PANEL, RiftUiTextures.BORDER_SUBTLE);
+        if (ctx.activeSection == Section.WARDROBE) {
+            RiftUiTextures.drawPanel(g, ctx.wardrobeCatalogX, ctx.islandY, ctx.wardrobeCatalogW, ctx.islandH, RiftUiTextures.BG_PANEL, RiftUiTextures.BORDER_SUBTLE);
+            RiftUiTextures.drawPanel(g, ctx.wardrobeRightX, ctx.islandY, ctx.wardrobeRightW, ctx.islandH, RiftUiTextures.BG_PANEL, RiftUiTextures.BORDER_SUBTLE);
+        } else {
+            RiftUiTextures.drawPanel(g, ctx.sidebarX, ctx.islandY, ctx.sidebarW, ctx.islandH, RiftUiTextures.BG_PANEL, RiftUiTextures.BORDER_SUBTLE);
+            RiftUiTextures.drawPanel(g, ctx.mainX, ctx.islandY, ctx.mainW, ctx.islandH, RiftUiTextures.BG_PANEL, RiftUiTextures.BORDER_SUBTLE);
+        }
 
         // 2. Left NavRail
         renderNavRail(g, mx, my);
@@ -756,11 +780,21 @@ public final class RiftHubScreen extends Screen {
         // 3. Active Section Panel
         switch (ctx.activeSection) {
             case SOCIAL -> SocialPanel.render(ctx, g, mx, my);
-            case WARDROBE -> WardrobePanel.render(ctx, g, mx, my);
+            case WARDROBE -> {
+                WardrobePanel.renderBaseLayer(ctx, g, mx, my);
+                g.pose().popMatrix();
+                WardrobePanel.submitGallery3D(ctx, g);
+                WardrobePanel.submitStage3D(ctx, g);
+                g.nextStratum();
+                g.pose().pushMatrix();
+                g.pose().scale(ctx.uiScaleFactor, ctx.uiScaleFactor);
+                WardrobePanel.renderForegroundLayer(ctx, g, mx, my);
+            }
             case SCREENSHOTS -> ScreenshotsPanel.render(ctx, g, mx, my);
             case MODPACK -> ModpackPanel.render(ctx, g, mx, my);
             case SETTINGS -> SettingsPanel.render(ctx, g, mx, my);
         }
+        if (ctx.chatMessageTargets.isEmpty()) ctx.chatMessageHover = null;
 
         // 4. Native scaled widgets (EditBoxes, Send button)
         super.extractRenderState(g, mx, my, partialTick);
@@ -781,13 +815,7 @@ public final class RiftHubScreen extends Screen {
 
         g.pose().popMatrix();
 
-        // 8. 3D PlayerSkinWidget renders in RAW GUI coordinates outside scaled pose()
-        if (ctx.activeSection == Section.WARDROBE && skinWidget != null
-                && ctx.confirmDialog == null && ctx.chatLightboxImageUrl == null) {
-            skinWidget.extractRenderState(g, rawMouseX, rawMouseY, partialTick);
-        }
-
-        // 9. Tooltip in raw screen coords
+        // 8. Tooltip in raw screen coords
         if (ctx.pendingTooltip != null) {
             g.setTooltipForNextFrame(this.font, ctx.pendingTooltip, rawMouseX, rawMouseY);
         }
@@ -871,8 +899,10 @@ public final class RiftHubScreen extends Screen {
 
         int iconColor = selected
                 ? RiftUiTextures.contrastText(accent)
-                : (hovered ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY);
-        RiftIcons.drawCentered(g, icon, x, y, size, size, iconColor);
+                : (hovered ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_MUTED);
+        int iconSize = 14;
+        int iconOffset = (size - iconSize) / 2;
+        RiftIcons.draw(g, icon, x + iconOffset, y + iconOffset, iconSize, iconColor);
 
         if (badgeCount > 0) {
             String countStr = badgeCount > 9 ? "9+" : String.valueOf(badgeCount);
@@ -1002,8 +1032,12 @@ public final class RiftHubScreen extends Screen {
             }
         }
 
+        if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT && ChatMessageActions.rightClick(ctx, vx, vy)) {
+            return true;
+        }
+
         // 2. Draggable Scrollbar hit check (works both inside popovers and main panels)
-        if (isLeft) {
+        if (isLeft && ctx.chatMessageMenu == null) {
             for (int i = ctx.scrollTracks.size() - 1; i >= 0; i--) {
                 HubContext.ScrollBarTrack track = ctx.scrollTracks.get(i);
                 if (track.hitTrack(vx, vy)) {
@@ -1048,15 +1082,7 @@ public final class RiftHubScreen extends Screen {
             }
         }
 
-        // 4. 3D Skin Widget receives RAW coordinates
-        if (ctx.activeSection == Section.WARDROBE && skinWidget != null) {
-            if (skinWidget.mouseClicked(event, isDoubleClick)) {
-                skinDragging = true;
-                return true;
-            }
-        }
-
-        // 5. Recessed input box hit containers -> focus borderless EditBox
+        // 4. Recessed input box hit containers -> focus borderless EditBox
         if (isLeft) {
             if (ctx.activeSection == Section.SOCIAL && ctx.searchBox != null
                     && vx >= ctx.searchBoxX && vx < ctx.searchBoxX + ctx.searchBoxW
@@ -1126,6 +1152,13 @@ public final class RiftHubScreen extends Screen {
                 ctx.modFilterBox.mouseClicked(vEvent, isDoubleClick);
                 return true;
             }
+            if (ctx.activeSection == Section.WARDROBE && ctx.wardrobeSearchBox != null && ctx.wardrobeSearchBox.visible
+                    && vx >= ctx.wardrobeSearchBoxX && vx < ctx.wardrobeSearchBoxX + ctx.wardrobeSearchBoxW
+                    && vy >= ctx.wardrobeSearchBoxY && vy < ctx.wardrobeSearchBoxY + ctx.wardrobeSearchBoxH) {
+                this.setFocused(ctx.wardrobeSearchBox);
+                ctx.wardrobeSearchBox.mouseClicked(vEvent, isDoubleClick);
+                return true;
+            }
         }
 
         // 6. Native scaled widgets (EditBoxes, Send button)
@@ -1143,11 +1176,39 @@ public final class RiftHubScreen extends Screen {
                     return true;
                 }
             }
+            // Start 3D Wardrobe stage orbit or Shift+LMB pan (double-click smoothly resets camera)
+            if (ctx.activeSection == Section.WARDROBE
+                    && !ctx.hasOpenOverlay()
+                    && vx >= ctx.wardrobeStageX && vx < ctx.wardrobeStageX + ctx.wardrobeStageW
+                    && vy >= ctx.wardrobeStageY && vy < ctx.wardrobeStageY + ctx.wardrobeStageH) {
+                if (isDoubleClick) {
+                    WardrobePanel.resetWardrobeCamera(ctx);
+                    return true;
+                }
+                this.wardrobeStageDragging = true;
+                this.wardrobeStagePanning = event.hasShiftDown();
+                ctx.wardrobeStageInteracting = true;
+                this.wardrobeDragLastX = vx;
+                this.wardrobeDragLastY = vy;
+                return true;
+            }
             if (vx < ctx.winX || vx >= ctx.winX + ctx.winW || vy < ctx.winY || vy >= ctx.winY + ctx.winH) {
                 onClose();
                 return true;
             }
             this.setFocused(null);
+        } else if ((event.button() == InputConstants.MOUSE_BUTTON_RIGHT || event.button() == InputConstants.MOUSE_BUTTON_MIDDLE)
+                && ctx.activeSection == Section.WARDROBE
+                && !ctx.hasOpenOverlay()
+                && vx >= ctx.wardrobeStageX && vx < ctx.wardrobeStageX + ctx.wardrobeStageW
+                && vy >= ctx.wardrobeStageY && vy < ctx.wardrobeStageY + ctx.wardrobeStageH) {
+            // Right-drag or middle-drag pans the 3D preview just like the launcher
+            this.wardrobeStageDragging = true;
+            this.wardrobeStagePanning = true;
+            ctx.wardrobeStageInteracting = true;
+            this.wardrobeDragLastX = vx;
+            this.wardrobeDragLastY = vy;
+            return true;
         }
         return false;
     }
@@ -1166,8 +1227,22 @@ public final class RiftHubScreen extends Screen {
                 }
             }
         }
-        if (skinDragging && skinWidget != null) {
-            return skinWidget.mouseDragged(event, dragX, dragY);
+        if (wardrobeStageDragging) {
+            double vx = event.x() / ctx.uiScaleFactor;
+            double vy = event.y() / ctx.uiScaleFactor;
+            double dx = vx - wardrobeDragLastX;
+            double dy = vy - wardrobeDragLastY;
+            wardrobeDragLastX = vx;
+            wardrobeDragLastY = vy;
+            if (wardrobeStagePanning) {
+                float stageW = Math.max(1.0F, ctx.wardrobeStageW);
+                float stageH = Math.max(1.0F, ctx.wardrobeStageH);
+                WardrobePanel.panWardrobeBy(ctx, (float) (dx / stageW), (float) (dy / stageH));
+            } else {
+                ctx.wardrobeTargetYaw += (float) (dx * 0.90);
+                ctx.wardrobeTargetPitch = Math.clamp(ctx.wardrobeTargetPitch + (float) (dy * 0.55), -42.0F, 42.0F);
+            }
+            return true;
         }
         return super.mouseDragged(toVirtualEvent(event), dragX / ctx.uiScaleFactor, dragY / ctx.uiScaleFactor);
     }
@@ -1178,11 +1253,10 @@ public final class RiftHubScreen extends Screen {
             ctx.draggingScrollbarId = null;
             return true;
         }
-        if (skinDragging) {
-            skinDragging = false;
-            if (skinWidget != null) {
-                skinWidget.mouseReleased(event);
-            }
+        if (wardrobeStageDragging) {
+            wardrobeStageDragging = false;
+            wardrobeStagePanning = false;
+            ctx.wardrobeStageInteracting = false;
             return true;
         }
         return super.mouseReleased(toVirtualEvent(event));
@@ -1197,6 +1271,9 @@ public final class RiftHubScreen extends Screen {
         if (ctx.confirmDialog != null || ctx.chatLightboxImageUrl != null || ctx.profileEditorOpen) {
             return true;
         }
+
+        ctx.chatMessageHover = null;
+        if (ctx.chatMessageMenu != null) ctx.closePopovers();
 
         // Scroll inside open popovers first
         if (ctx.shareFriendPickerOpen
@@ -1236,6 +1313,20 @@ public final class RiftHubScreen extends Screen {
                 } else {
                     ctx.profileScroll = Math.max(0, ctx.profileScroll + delta);
                 }
+                return true;
+            }
+        } else if (ctx.activeSection == Section.WARDROBE) {
+            if (vx >= ctx.wardrobeCatalogX && vx < ctx.wardrobeCatalogX + ctx.wardrobeCatalogW) {
+                if (ctx.wardrobeStudioOpen) {
+                    ctx.wardrobeStudioScroll = Math.max(0, ctx.wardrobeStudioScroll + delta);
+                } else {
+                    ctx.wardrobeScroll = Math.max(0, ctx.wardrobeScroll + delta);
+                }
+                return true;
+            }
+            if (vx >= ctx.wardrobeStageX && vx < ctx.wardrobeStageX + ctx.wardrobeStageW
+                    && vy >= ctx.wardrobeStageY && vy < ctx.wardrobeStageY + ctx.wardrobeStageH) {
+                WardrobePanel.zoomWardrobeBy(ctx, (float) Math.exp(scrollY * 0.14));
                 return true;
             }
         } else if (ctx.activeSection == Section.MODPACK && vx >= ctx.mainX && vx < ctx.mainX + ctx.mainW) {

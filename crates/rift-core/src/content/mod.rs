@@ -19,6 +19,9 @@ use crate::modrinth::{
 };
 use crate::storage::{AppPaths, Database};
 
+mod world_download;
+pub use world_download::download_instance_world;
+
 const MAX_PACK_ICON_BYTES: usize = 512 * 1024;
 const MAX_SCREENSHOT_BYTES: usize = 32 * 1024 * 1024;
 
@@ -598,6 +601,7 @@ pub fn delete_instance_shaderpack(
 #[serde(rename_all = "camelCase")]
 pub struct WorldSummary {
     pub folder_name: String,
+    pub catalog_id: Option<String>,
     pub display_name: String,
     pub icon_data: Option<String>,
     pub game_type: String,
@@ -916,14 +920,21 @@ pub fn list_instance_worlds(paths: &AppPaths, instance_id: &str) -> RiftResult<V
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_millis() as i64);
 
+        let catalog_source = world_download::read_catalog_source(&path);
         let display_name = meta
             .level_name
             .map(|s| strip_mc_formatting(&s))
-            .filter(|s| !s.is_empty())
+            .filter(|name| {
+                !name.is_empty()
+                    && catalog_source
+                        .as_ref()
+                        .is_none_or(|source| source.level_name != *name)
+            })
             .unwrap_or_else(|| folder_name.clone());
 
         worlds.push(WorldSummary {
             folder_name,
+            catalog_id: catalog_source.map(|source| source.id),
             display_name,
             icon_data,
             game_type: game_type_label(meta.game_type, meta.hardcore),
@@ -1266,7 +1277,7 @@ mod tests {
     use flate2::Compression;
     use std::io::Write;
 
-    fn build_sample_level_dat() -> Vec<u8> {
+    pub(super) fn build_sample_level_dat() -> Vec<u8> {
         let mut nbt: Vec<u8> = Vec::new();
         let write_str = |buf: &mut Vec<u8>, s: &str| {
             buf.extend_from_slice(&(s.len() as u16).to_be_bytes());

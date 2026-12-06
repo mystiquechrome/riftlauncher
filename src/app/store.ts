@@ -44,9 +44,11 @@ export type InstanceOverviewTab =
   | "mods"
   | "resourcepacks"
   | "shaderpacks"
-  | "worlds";
+  | "worlds"
+  | "companion";
 
-export type CatalogContentKind = "mod" | "resourcepack" | "shader";
+export type ModrinthContentKind = "mod" | "resourcepack" | "shader";
+export type CatalogContentKind = ModrinthContentKind | "world";
 
 export type InstanceSettingsTab = "general" | "minecraft";
 
@@ -300,7 +302,7 @@ interface LauncherUiState {
   openInstanceSettings: (instanceId: string, tab?: InstanceSettingsTab) => void;
   openGameSettings: () => void;
   closeGameSettings: () => void;
-  openProjectInCatalog: (kind: CatalogContentKind, target: CatalogTarget) => void;
+  openProjectInCatalog: (kind: ModrinthContentKind, target: CatalogTarget) => void;
   clearCatalogTarget: () => void;
   setModInstall: (
     instanceId: string,
@@ -475,6 +477,7 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
       catalogKind,
       catalogTarget: null,
       panelMode: "add_mods",
+      ...(catalogKind === "world" ? { instanceOverviewTab: "worlds" } : {}),
     }),
 
   setPanelMode: (panelMode) => {

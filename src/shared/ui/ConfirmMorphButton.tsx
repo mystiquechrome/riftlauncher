@@ -41,7 +41,10 @@ export function ConfirmMorphIconButton({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setArmed(false);
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setArmed(false);
+      }
     };
     window.addEventListener("pointerdown", onOutside, true);
     window.addEventListener("keydown", onKey, true);
@@ -57,6 +60,7 @@ export function ConfirmMorphIconButton({
       ref={btnRef}
       type="button"
       disabled={disabled}
+      data-armed={armed ? "true" : undefined}
       onClick={(e) => {
         e.stopPropagation();
         if (!armed) {
@@ -77,6 +81,87 @@ export function ConfirmMorphIconButton({
   );
 }
 
+interface ConfirmMorphButtonProps {
+  onConfirm: () => void;
+  label: string;
+  confirmLabel: string;
+  icon?: React.ReactNode;
+  className?: string;
+  confirmClassName?: string;
+  timeoutMs?: number;
+  disabled?: boolean;
+  title?: string;
+  confirmTitle?: string;
+}
+
+/**
+ * Pill/text destructive button that morphs in place into a red confirm state
+ * with a check icon on first click (no cancel/delete dual-button spawn).
+ */
+export function ConfirmMorphButton({
+  onConfirm,
+  label,
+  confirmLabel,
+  icon,
+  className = "h-7 px-2.5 rounded-lg bg-red-500/14 hover:bg-red-500/24 text-[11.5px] font-medium text-red-300",
+  confirmClassName = "h-7 px-2.5 rounded-lg bg-red-500/28 border border-red-400/50 text-[11.5px] font-medium text-red-100 hover:bg-red-500/38",
+  timeoutMs = 3000,
+  disabled = false,
+  title,
+  confirmTitle,
+}: ConfirmMorphButtonProps) {
+  const [armed, setArmed] = useState(false);
+  const btnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!armed) return;
+    const timer = window.setTimeout(() => setArmed(false), timeoutMs);
+    const onOutside = (e: PointerEvent) => {
+      if (!btnRef.current?.contains(e.target as Node)) {
+        setArmed(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setArmed(false);
+      }
+    };
+    window.addEventListener("pointerdown", onOutside, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointerdown", onOutside, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [armed, timeoutMs]);
+
+  return (
+    <button
+      ref={btnRef}
+      type="button"
+      disabled={disabled}
+      data-armed={armed ? "true" : undefined}
+      title={armed ? (confirmTitle ?? confirmLabel) : (title ?? label)}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!armed) {
+          setArmed(true);
+          return;
+        }
+        setArmed(false);
+        onConfirm();
+      }}
+      className={`inline-flex items-center justify-center gap-1 transition-all duration-150 cursor-pointer shrink-0 disabled:opacity-45 ${
+        armed ? confirmClassName : className
+      }`}
+    >
+      {armed ? <Check className="w-3 h-3 stroke-[2.5] shrink-0" /> : icon}
+      <span className="truncate">{armed ? confirmLabel : label}</span>
+    </button>
+  );
+}
+
 interface ConfirmMorphMenuItemProps {
   onConfirm: () => void;
   label: string;
@@ -84,6 +169,7 @@ interface ConfirmMorphMenuItemProps {
   icon: React.ReactNode;
   className: string;
   disabled?: boolean;
+  timeoutMs?: number;
 }
 
 /**
@@ -96,20 +182,42 @@ export function ConfirmMorphMenuItem({
   icon,
   className,
   disabled = false,
+  timeoutMs = 3000,
 }: ConfirmMorphMenuItemProps) {
   const [armed, setArmed] = useState(false);
+  const btnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!armed) return;
-    const t = window.setTimeout(() => setArmed(false), 3000);
-    return () => window.clearTimeout(t);
-  }, [armed]);
+    const t = window.setTimeout(() => setArmed(false), timeoutMs);
+    const onOutside = (e: PointerEvent) => {
+      if (!btnRef.current?.contains(e.target as Node)) {
+        setArmed(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setArmed(false);
+      }
+    };
+    window.addEventListener("pointerdown", onOutside, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener("pointerdown", onOutside, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [armed, timeoutMs]);
 
   return (
     <button
+      ref={btnRef}
       type="button"
       disabled={disabled}
-      onClick={() => {
+      data-armed={armed ? "true" : undefined}
+      onClick={(e) => {
+        e.stopPropagation();
         if (!armed) {
           setArmed(true);
           return;

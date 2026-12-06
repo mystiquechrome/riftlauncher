@@ -109,7 +109,7 @@ export function ShareToFriendModal({
     const names = pickedFriends.map((f) => f.username).join(", ");
     pushToast(
       forwardMessage
-        ? `${lang === "ru" ? "Переслано:" : "Forwarded to:"} ${names}`
+        ? `${lang === "ru" ? "переслано:" : "forwarded to:"} ${names}`
         : `${packId ? t("playersChatSentPackToast") : t("playersChatSentPostToast")} ${names}`
     );
     onClose();

@@ -569,8 +569,8 @@ export function PlayerChatPanel({
     if (file.size > MAX_MEDIA_UPLOAD_BYTES) {
       pushToast(
         lang === "ru"
-          ? "Видео превышает лимит 100 МБ"
-          : "Video exceeds 100 MB limit",
+          ? "видео превышает лимит 100 МБ"
+          : "video exceeds 100 MB limit",
         "error"
       );
       return;
@@ -578,8 +578,8 @@ export function PlayerChatPanel({
     if (!authToken) {
       pushToast(
         lang === "ru"
-          ? "Подключитесь к Rift для отправки видео"
-          : "Connect to Rift to send video",
+          ? "подключитесь к Rift для отправки видео"
+          : "connect to Rift to send video",
         "error"
       );
       return;
@@ -728,8 +728,8 @@ export function PlayerChatPanel({
         <div className="pointer-events-none absolute inset-0 z-40 rounded-2xl border-2 border-dashed border-accent/70 bg-accent/[0.08] backdrop-blur-[2px] flex items-center justify-center">
           <div className="px-4 py-2 rounded-xl bg-(--bg-elevated) border border-accent/40 text-[12.5px] font-medium text-(color:--text-primary)">
             {lang === "ru"
-              ? "Отпустите, чтобы прикрепить фото или видео"
-              : "Drop to attach photo or video"}
+              ? "отпустите, чтобы прикрепить фото или видео"
+              : "drop to attach photo or video"}
           </div>
         </div>
       )}
@@ -1025,7 +1025,7 @@ export function PlayerChatPanel({
               >
                 {loadingHistory && <Loader2 className="w-3 h-3 animate-spin" />}
                 <span>
-                  {lang === "ru" ? "Загрузить ранние сообщения" : "Load older messages"}
+                  {lang === "ru" ? "загрузить ранние сообщения" : "load older messages"}
                 </span>
               </button>
             </div>
@@ -1420,7 +1420,7 @@ export function PlayerChatPanel({
               <button
                 type="button"
                 onClick={() => setEmojiPickerOpen((v) => !v)}
-                title={lang === "ru" ? "Эмодзи" : "Emoji"}
+                title={lang === "ru" ? "эмодзи" : "emoji"}
                 className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
                   emojiPickerOpen
                     ? "bg-(--bg-selected) border-white/[0.16] text-(color:--text-primary)"
@@ -1556,7 +1556,7 @@ export function PlayerChatPanel({
               className={MENU_ITEM}
             >
               <Share2 className="w-3.5 h-3.5 text-(color:--text-muted)" />
-              <span>{lang === "ru" ? "Переслать" : "Forward"}</span>
+              <span>{lang === "ru" ? "переслать" : "forward"}</span>
             </button>
             {contextMenu.msg.text && (
               <button
@@ -1599,7 +1599,7 @@ export function PlayerChatPanel({
                     setContextMenu(null);
                   }}
                   label={t("playersChatDelete")}
-                  confirmLabel={lang === "ru" ? "Точно удалить?" : "Confirm delete?"}
+                  confirmLabel={lang === "ru" ? "точно удалить?" : "confirm delete?"}
                   icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
                   className={MENU_ITEM_DANGER}
                 />

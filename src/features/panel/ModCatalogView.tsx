@@ -16,7 +16,6 @@ import {
   Eye,
   Globe,
   Grid2x2,
-  Image as ImageIcon,
   Layers,
   LayoutGrid,
   Library,
@@ -56,7 +55,7 @@ import type {
 import {
   useLauncherStore,
   useT,
-  type CatalogContentKind,
+  type ModrinthContentKind,
 } from "@/app/store";
 import { LoaderIcon } from "@/shared/ui/LoaderIcon";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
@@ -68,8 +67,6 @@ import {
   MENU_ITEM,
   MENU_ITEM_DANGER,
   POPOVER_SURFACE,
-  SEGMENT_TRACK,
-  segmentTabClass,
 } from "@/shared/ui/ui";
 import {
   CatalogCategoryFilter,
@@ -82,6 +79,8 @@ import {
   VersionChangelogExpander,
   type ModrinthDetailTab,
 } from "@/features/panel/ModrinthProjectDetail";
+import { CatalogKindSwitcher } from "@/features/panel/CatalogKindSwitcher";
+import { WorldCatalogView } from "@/features/panel/WorldCatalogView";
 
 interface ModCatalogViewProps {
   instance: Instance;
@@ -124,7 +123,7 @@ const SHADER_CATEGORIES: CatalogCategory[] = [
   { id: "reflections", labelKey: "catalogShaderCatReflections", icon: Droplets },
 ];
 
-const CATEGORIES_BY_KIND: Record<CatalogContentKind, CatalogCategory[]> = {
+const CATEGORIES_BY_KIND: Record<ModrinthContentKind, CatalogCategory[]> = {
   mod: MOD_CATEGORIES,
   resourcepack: RESOURCEPACK_CATEGORIES,
   shader: SHADER_CATEGORIES,
@@ -324,9 +323,16 @@ function CatalogDependencyStatus({ name }: { name: string }) {
 }
 
 export function ModCatalogView({ instance }: ModCatalogViewProps) {
-  const { t, lang } = useT();
   const catalogKind = useLauncherStore((s) => s.catalogKind);
-  const openContentCatalog = useLauncherStore((s) => s.openContentCatalog);
+  return catalogKind === "world"
+    ? <WorldCatalogView key={instance.id} instance={instance} />
+    : <ModrinthCatalogView instance={instance} catalogKind={catalogKind} />;
+}
+
+function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
+  catalogKind: ModrinthContentKind;
+}) {
+  const { t, lang } = useT();
   const setPanelMode = useLauncherStore((s) => s.setPanelMode);
   const catalogTarget = useLauncherStore((s) => s.catalogTarget);
   const clearCatalogTarget = useLauncherStore((s) => s.clearCatalogTarget);
@@ -1096,42 +1102,8 @@ export function ModCatalogView({ instance }: ModCatalogViewProps) {
         : t("catalogResultsCount");
 
   const catalogKindSwitcher =
-    !selectedHit && instance.loader !== "vanilla" ? (
-      <div className={`${SEGMENT_TRACK} max-w-full`}>
-        {(
-          [
-            { id: "mod" as const, label: t("tabMods"), icon: Package },
-            {
-              id: "resourcepack" as const,
-              label: t("tabResourcepacks"),
-              icon: ImageIcon,
-            },
-            {
-              id: "shader" as const,
-              label: t("tabShaders"),
-              icon: Sparkles,
-            },
-          ] as const
-        ).map((item) => {
-          const Icon = item.icon;
-          const active = catalogKind === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => openContentCatalog(item.id)}
-              className={`${segmentTabClass(active, "sm")} inline-flex items-center gap-1.5 whitespace-nowrap`}
-            >
-              <Icon
-                className={`w-3 h-3 shrink-0 ${
-                  active ? "text-[#1bd96a]" : "opacity-60"
-                }`}
-              />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </div>
+    !selectedHit && (instance.loader !== "vanilla" || isPackKind) ? (
+      <CatalogKindSwitcher vanilla={instance.loader === "vanilla"} />
     ) : undefined;
 
   return (

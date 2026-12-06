@@ -378,6 +378,18 @@ pub async fn list_instance_worlds(
 }
 
 #[tauri::command]
+pub async fn download_instance_world(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    map_id: String,
+) -> Result<(), String> {
+    let instance = instances::get_instance(&core.db, &core.paths, &instance_id).map_err(map_err)?;
+    content::download_instance_world(std::path::Path::new(&instance.path), &map_id)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
 pub async fn backup_instance_world(
     core: State<'_, RiftCore>,
     instance_id: String,
@@ -1273,6 +1285,14 @@ fn companion_search_dirs(app: &AppHandle, core: &RiftCore) -> Vec<std::path::Pat
         let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         dirs.push(manifest_dir.join("../companion-mod/build/libs"));
         dirs.push(manifest_dir.join("resources/companion"));
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        if let Some(bundled_dir) =
+            crate::embedded_companion::sync_embedded_companion_jars(&core.paths.root)
+        {
+            dirs.push(bundled_dir);
+        }
     }
     if let Ok(res_dir) = app.path().resource_dir() {
         dirs.push(res_dir.join("resources").join("companion"));

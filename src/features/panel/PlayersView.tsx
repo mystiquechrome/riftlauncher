@@ -30,7 +30,7 @@ import { getFixedAnchorRect, getFixedViewportSize } from "@/shared/zoom";
 import { useLauncherStore, useT } from "@/app/store";
 import { PlayerAvatar } from "@/features/players/PlayerAvatar";
 import { PlayerChatPanel } from "@/features/players/PlayerChatPanel";
-import { PlayerDiscoverPanel } from "@/features/players/PlayerDiscoverPanel";
+import { PlayerDirectoryPanel } from "@/features/players/PlayerDirectoryPanel";
 import { PlayerProfilePanel } from "@/features/players/PlayerProfilePanel";
 import { SharedPackDetail } from "@/features/players/SharedPackDetail";
 import { useSocialStore } from "@/features/players/socialStore";
@@ -250,8 +250,8 @@ export function PlayersView({
         </div>
         <h1 className="text-[16px] font-semibold text-(color:--text-primary)">
           {lang === "ru"
-            ? "Не удалось подключиться к серверу Rift"
-            : "Could not connect to Rift server"}
+            ? "не удалось подключиться к серверу Rift"
+            : "could not connect to Rift server"}
         </h1>
         {connectionError && (
           <p className="mt-1.5 text-[12px] text-(color:--text-muted) max-w-sm">
@@ -263,14 +263,14 @@ export function PlayersView({
           onClick={() => void connect(activeAccount)}
           className={`mt-4 ${BTN_PRIMARY}`}
         >
-          {lang === "ru" ? "Повторить" : "Retry"}
+          {lang === "ru" ? "повторить" : "retry"}
         </button>
       </div>
     );
   }
 
-  if (subView === "discover") {
-    return <PlayerDiscoverPanel activeAccount={activeAccount} />;
+  if (subView === "friends" || subView === "discover") {
+    return <PlayerDirectoryPanel key={subView} adding={subView === "discover"} />;
   }
 
   if (subView === "pack_detail" && selectedPackId) {
@@ -295,7 +295,7 @@ export function PlayersView({
   }
 
   if (!selectedRemotePlayer) {
-    return <PlayerDiscoverPanel activeAccount={activeAccount} />;
+    return <PlayerDirectoryPanel />;
   }
 
   const isTyping = Boolean(typingPeerIds[selectedRemotePlayer.id]);
@@ -380,10 +380,10 @@ export function PlayersView({
                   }}
                   title={
                     lang === "ru"
-                      ? "Поиск по чату (⌘F / Ctrl+F)"
-                      : "Search chat (⌘F / Ctrl+F)"
+                      ? "поиск по чату (⌘F / Ctrl+F)"
+                      : "search chat (⌘F / Ctrl+F)"
                   }
-                  aria-label={lang === "ru" ? "Поиск по чату" : "Search chat"}
+                  aria-label={lang === "ru" ? "поиск по чату" : "search chat"}
                   aria-expanded={chatSearchOpen && !attachmentsOpen}
                   className={`w-[30px] h-[30px] shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer ${
                     chatSearchOpen && !attachmentsOpen
@@ -418,7 +418,7 @@ export function PlayersView({
                         stepSearchMatch(e.shiftKey ? -1 : 1);
                       }
                     }}
-                    placeholder={lang === "ru" ? "Поиск…" : "Search…"}
+                    placeholder={lang === "ru" ? "поиск…" : "search…"}
                     className="flex-1 min-w-0 h-full bg-transparent text-[12px] text-(color:--text-primary) placeholder:text-white/32 focus:outline-none pr-1"
                   />
 
@@ -436,8 +436,8 @@ export function PlayersView({
                         type="button"
                         disabled={selectedChatMatches.length === 0}
                         onClick={() => stepSearchMatch(1)}
-                        title={lang === "ru" ? "Предыдущее" : "Previous match"}
-                        aria-label={lang === "ru" ? "Предыдущее" : "Previous match"}
+                        title={lang === "ru" ? "предыдущее" : "previous match"}
+                        aria-label={lang === "ru" ? "предыдущее" : "previous match"}
                         className="w-5.5 h-5.5 rounded-md hover:bg-white/[0.1] disabled:opacity-30 text-white/70 hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <ChevronUp className="w-3 h-3" />
@@ -446,8 +446,8 @@ export function PlayersView({
                         type="button"
                         disabled={selectedChatMatches.length === 0}
                         onClick={() => stepSearchMatch(-1)}
-                        title={lang === "ru" ? "Следующее" : "Next match"}
-                        aria-label={lang === "ru" ? "Следующее" : "Next match"}
+                        title={lang === "ru" ? "следующее" : "next match"}
+                        aria-label={lang === "ru" ? "следующее" : "next match"}
                         className="w-5.5 h-5.5 rounded-md hover:bg-white/[0.1] disabled:opacity-30 text-white/70 hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <ChevronDown className="w-3 h-3" />
@@ -586,7 +586,7 @@ export function PlayersView({
                         );
                       }}
                       label={t("playersRemoveFriend")}
-                      confirmLabel={lang === "ru" ? "Точно удалить?" : "Confirm remove?"}
+                      confirmLabel={lang === "ru" ? "точно удалить?" : "confirm remove?"}
                       icon={<UserMinus className="w-3.5 h-3.5 shrink-0" />}
                       className={MENU_ITEM_DANGER}
                     />

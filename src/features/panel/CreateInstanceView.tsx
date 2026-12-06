@@ -95,6 +95,7 @@ export function CreateInstanceView({
   const queryClient = useQueryClient();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const [descriptionOpen, setDescriptionOpen] = useState(Boolean(draft.description));
 
   const step = draft.step;
@@ -102,6 +103,12 @@ export function CreateInstanceView({
     (nextStep: CreateWizardStep) => updateDraft({ step: nextStep }),
     [updateDraft]
   );
+
+  useEffect(() => {
+    if (step === "custom") {
+      nameInputRef.current?.focus();
+    }
+  }, [step]);
 
   const [isDraggingMrpack, setIsDraggingMrpack] = useState(false);
   const [pendingMrpackPath, setPendingMrpackPath] = useState<string | null>(null);
@@ -567,6 +574,7 @@ export function CreateInstanceView({
             <label className="block text-[12px] font-medium text-(--text-secondary)">
               {t("name")}
               <input
+                ref={nameInputRef}
                 type="text"
                 value={name}
                 onChange={(event) => setName(event.target.value)}

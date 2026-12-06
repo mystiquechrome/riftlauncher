@@ -236,6 +236,7 @@ interface SocialStoreState {
   // Navigation
   openPlayerProfile: (playerId: string) => void;
   openPlayerChat: (playerId: string) => void;
+  openFriends: () => void;
   openDiscover: () => void;
   openPackDetail: (packId: string) => void;
   closePackDetail: () => void;
@@ -986,10 +987,12 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     },
 
     searchPlayersRemote: async (query) => {
-      const token = get().authToken;
+      const { authToken: token, players } = get();
       if (!token) return;
+      const previousRelations = new Map(players.map((player) => [player.id, player.relation]));
       try {
         const found = await riftBackendApi.searchPlayers(token, query);
+        if (get().authToken !== token) return;
         set((s) => {
           const byId = new Map(s.players.map((p) => [p.id, p]));
           for (const pl of found) {
@@ -999,6 +1002,10 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
               existing
                 ? {
                     ...pl,
+                    relation:
+                      previousRelations.get(pl.id) === existing.relation
+                        ? pl.relation
+                        : existing.relation,
                     isFavorite: existing.isFavorite,
                     isMuted: existing.isMuted,
                     friendsCount: Math.max(pl.friendsCount, existing.friendsCount),
@@ -1043,10 +1050,11 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       get().markConversationRead(playerId);
     },
 
-    openDiscover: () => {
-      set({ subView: "discover", selectedPackId: null });
-      void get().searchPlayersRemote("");
-    },
+    openFriends: () =>
+      set({ selectedPlayerId: "me", subView: "friends", selectedPackId: null }),
+
+    openDiscover: () =>
+      set({ selectedPlayerId: "me", subView: "discover", selectedPackId: null }),
 
     openPackDetail: (packId) => {
       const { subView } = get();

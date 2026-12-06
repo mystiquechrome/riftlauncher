@@ -505,15 +505,15 @@ export function useCompanionBridge(
                   msg.text ||
                   (msg.sharedPackId
                     ? lang === "ru"
-                      ? "Поделился модпаком"
-                      : "Shared a modpack"
+                      ? "поделился модпаком"
+                      : "shared a modpack"
                     : msg.imageData
                       ? lang === "ru"
-                        ? "Отправил скриншот"
-                        : "Sent a screenshot"
+                        ? "отправил скриншот"
+                        : "sent a screenshot"
                       : lang === "ru"
-                        ? "Новое сообщение"
-                        : "New message"),
+                        ? "новое сообщение"
+                        : "new message"),
                 peer_id: peer.id,
                 sender_username: peer.username,
                 sender_uuid: peer.uuid,
@@ -536,8 +536,8 @@ export function useCompanionBridge(
                 title: p.username,
                 body:
                   lang === "ru"
-                    ? "Заявка в друзья"
-                    : "Sent you a friend request",
+                    ? "заявка в друзья"
+                    : "sent you a friend request",
                 peer_id: p.id,
                 sender_username: p.username,
                 sender_uuid: p.uuid,

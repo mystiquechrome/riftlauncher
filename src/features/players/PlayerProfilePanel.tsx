@@ -524,8 +524,8 @@ export function PlayerProfilePanel({
     if (file.size > MAX_MEDIA_UPLOAD_BYTES) {
       pushToast(
         lang === "ru"
-          ? "Видео превышает лимит 100 МБ"
-          : "Video exceeds 100 MB limit",
+          ? "видео превышает лимит 100 МБ"
+          : "video exceeds 100 MB limit",
         "error"
       );
       return;
@@ -533,8 +533,8 @@ export function PlayerProfilePanel({
     if (!authToken) {
       pushToast(
         lang === "ru"
-          ? "Подключитесь к Rift для загрузки видео"
-          : "Connect to Rift to upload video",
+          ? "подключитесь к Rift для загрузки видео"
+          : "connect to Rift to upload video",
         "error"
       );
       return;
@@ -1281,7 +1281,7 @@ export function PlayerProfilePanel({
                                   );
                                 }}
                                 label={t("playersRemoveFriend")}
-                                confirmLabel={lang === "ru" ? "Точно удалить?" : "Confirm remove?"}
+                                confirmLabel={lang === "ru" ? "точно удалить?" : "confirm remove?"}
                                 icon={<UserMinus className="w-3.5 h-3.5 shrink-0" />}
                                 className={MENU_ITEM_DANGER}
                               />
@@ -1424,8 +1424,8 @@ export function PlayerProfilePanel({
                     {isMe
                       ? t("playersStatFriends")
                       : lang === "ru"
-                        ? "Общие друзья"
-                        : "Mutual friends"}
+                        ? "общие друзья"
+                        : "mutual friends"}
                   </span>
                   <span className="font-mono text-[11px] text-(color:--text-muted) tabular-nums">
                     {railFriends.length}
@@ -1437,8 +1437,8 @@ export function PlayerProfilePanel({
                     {isMe
                       ? t("playersNoFriendsTitle")
                       : lang === "ru"
-                        ? "Общих друзей пока нет"
-                        : "No mutual friends yet"}
+                        ? "общих друзей пока нет"
+                        : "no mutual friends yet"}
                   </p>
                 ) : (
                   <div className="space-y-2">
@@ -1474,11 +1474,11 @@ export function PlayerProfilePanel({
                       >
                         {friendsExpanded
                           ? lang === "ru"
-                            ? "Свернуть"
-                            : "Show less"
+                            ? "свернуть"
+                            : "show less"
                           : lang === "ru"
-                            ? `Показать всех (${railFriends.length})`
-                            : `Show all (${railFriends.length})`}
+                            ? `показать всех (${railFriends.length})`
+                            : `show all (${railFriends.length})`}
                       </button>
                     )}
                   </div>

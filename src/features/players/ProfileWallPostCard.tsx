@@ -6,7 +6,6 @@ import {
   Heart,
   MessageSquare,
   Pencil,
-  Reply,
   Send,
   Trash2,
   Video,
@@ -31,7 +30,8 @@ import type {
   WallPost,
 } from "@/features/players/types";
 
-const COMMENTS_PREVIEW_LIMIT = 4;
+const COMMENTS_COLLAPSE_THRESHOLD = 4;
+const COMMENTS_PREVIEW_LIMIT = 2;
 const russianPluralRules = new Intl.PluralRules("ru");
 
 function formatBytesMb(bytes: number): string {
@@ -45,16 +45,16 @@ function formatRepliesToggleLabel(count: number, lang: string): string {
   if (lang === "ru") {
     const plural = russianPluralRules.select(count);
     const word = plural === "one" ? "ответ" : plural === "few" ? "ответа" : "ответов";
-    return `Показать ${count} ${word}`;
+    return `показать ${count} ${word}`;
   }
-  return count === 1 ? "View 1 reply" : `View ${count} replies`;
+  return count === 1 ? "view 1 reply" : `view ${count} replies`;
 }
 
 function formatMoreCommentsLabel(count: number, lang: string): string {
   if (lang === "ru") {
     const plural = russianPluralRules.select(count);
     const word = plural === "one" ? "комментарий" : plural === "few" ? "комментария" : "комментариев";
-    return `Ещё ${count} ${word}`;
+    return `ещё ${count} ${word}`;
   }
   return `${count} more ${count === 1 ? "comment" : "comments"}`;
 }
@@ -172,7 +172,9 @@ export function ProfileWallPostCard({
     return { rootComments: roots, repliesByRoot: replies, commentById: byId };
   }, [post.comments]);
 
-  const hiddenCommentCount = Math.max(0, rootComments.length - COMMENTS_PREVIEW_LIMIT);
+  const hiddenCommentCount = rootComments.length > COMMENTS_COLLAPSE_THRESHOLD
+    ? rootComments.length - COMMENTS_PREVIEW_LIMIT
+    : 0;
   const hiddenPreview = rootComments[hiddenCommentCount - 1];
   const previewAuthor = hiddenPreview ? resolveUser(hiddenPreview.authorId) : null;
   const recentRootComments = rootComments.slice(hiddenCommentCount);
@@ -284,7 +286,7 @@ export function ProfileWallPostCard({
             <form
               id={replyFormId}
               aria-label={replyLabel}
-              className="mt-2 flex items-center gap-1 rounded-xl border border-accent/20 bg-accent/[0.04] py-1 ps-2 pe-1 focus-within:border-accent/40"
+              className="mt-1.5 flex h-7 w-full max-w-[345px] items-center gap-0.5 rounded-[7px] bg-(--bg-control) ps-1.5 pe-0.5 transition-colors focus-within:bg-white/[0.07]"
               onSubmit={(event) => {
                 event.preventDefault();
                 const text = activeReply.draft.trim();
@@ -297,7 +299,6 @@ export function ProfileWallPostCard({
                 closeReply();
               }}
             >
-              <Reply aria-hidden="true" className="w-3.5 h-3.5 shrink-0 text-accent-text opacity-75" />
               <input
                 ref={replyInputRef}
                 type="text"
@@ -312,13 +313,13 @@ export function ProfileWallPostCard({
                 }}
                 aria-label={replyLabel}
                 placeholder={`${replyLabel}…`}
-                className="h-7 min-w-0 flex-1 bg-transparent px-1 text-[12px] text-(color:--text-primary) placeholder:text-(color:--text-muted) outline-none"
+                className="h-full min-w-0 flex-1 bg-transparent px-0.5 text-[12px] text-(color:--text-primary) placeholder:text-(color:--text-muted) outline-none"
               />
               <button
                 type="button"
                 onClick={closeReply}
                 aria-label={t("cancel")}
-                className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-(color:--text-muted) hover:bg-white/[0.08] hover:text-(color:--text-primary) cursor-pointer"
+                className="grid size-6 shrink-0 place-items-center rounded-[5px] text-(color:--text-muted) hover:bg-white/[0.07] hover:text-(color:--text-primary) transition-colors cursor-pointer"
               >
                 <X aria-hidden="true" className="w-3.5 h-3.5" />
               </button>
@@ -326,7 +327,7 @@ export function ProfileWallPostCard({
                 type="submit"
                 disabled={!activeReply.draft.trim()}
                 aria-label={t("playersChatSend")}
-                className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-accent text-on-accent hover:bg-accent-hover disabled:bg-white/[0.06] disabled:text-(color:--text-muted) disabled:opacity-65 transition-colors cursor-pointer disabled:cursor-default"
+                className="grid size-6 shrink-0 place-items-center rounded-[5px] text-accent-text enabled:hover:bg-white/[0.07] disabled:text-(color:--text-muted) disabled:opacity-45 transition-colors cursor-pointer disabled:cursor-default"
               >
                 <Send aria-hidden="true" className="w-3.5 h-3.5" />
               </button>
@@ -341,7 +342,7 @@ export function ProfileWallPostCard({
                 <ConfirmMorphIconButton
                   onConfirm={() => onDeleteComment(post.id, cmt.id)}
                   title={t("playersChatDelete")}
-                  confirmTitle={lang === "ru" ? "Нажмите ещё раз для удаления" : "Click again to delete"}
+                  confirmTitle={lang === "ru" ? "нажмите ещё раз для удаления" : "click again to delete"}
                   icon={<Trash2 className="w-3 h-3" />}
                   sizeClass="w-6 h-6 rounded-md"
                 />
@@ -427,7 +428,7 @@ export function ProfileWallPostCard({
               <ConfirmMorphIconButton
                 onConfirm={() => onDeletePost(post.id)}
                 title={t("playersWallDeletePost")}
-                confirmTitle={lang === "ru" ? "Нажмите ещё раз для удаления" : "Click again to delete"}
+                confirmTitle={lang === "ru" ? "нажмите ещё раз для удаления" : "click again to delete"}
                 icon={<Trash2 className="w-3.5 h-3.5" />}
               />
             )}
@@ -622,15 +623,18 @@ export function ProfileWallPostCard({
       </div>
 
       {(commentsOpen || post.comments.length > 0) && (
-        <div className="px-3.5 py-3 border-t border-white/[0.06] bg-black/[0.16] flex flex-col gap-3">
+        <div className="relative px-3.5 py-3 border-t border-white/[0.06] bg-black/[0.16] flex flex-col gap-3">
           {hiddenPreview && previewAuthor && (
-            <div className={`relative isolate grid place-items-center ${commentsExpanded ? "min-h-8" : "min-h-13"}`}>
+            <div className={commentsExpanded
+              ? "absolute top-0 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2"
+              : "relative isolate grid min-h-13 justify-items-center items-start pt-1.5"}
+            >
               {!commentsExpanded && (
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl select-none"
+                  className="pointer-events-none absolute inset-0 overflow-hidden select-none"
                 >
-                  <div className="flex items-start gap-2.5 px-0.5 pt-1.5 opacity-65 blur-[1.4px] [mask-image:linear-gradient(to_bottom,transparent,black_30%,black_58%,transparent)]">
+                  <div className="flex items-start gap-2.5 px-0.5 pt-1.5 opacity-40 blur-[1.4px]">
                     <PlayerAvatar {...previewAuthor} size="xs" />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[12px] font-semibold text-(color:--text-primary)">
@@ -641,7 +645,6 @@ export function ProfileWallPostCard({
                       </p>
                     </div>
                   </div>
-                  <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,var(--bg-panel)_12%,transparent_73%)]" />
                 </div>
               )}
               <button
@@ -658,25 +661,27 @@ export function ProfileWallPostCard({
                 }}
                 aria-controls={commentsListId}
                 aria-expanded={commentsExpanded}
-                className="relative flex min-h-8 max-w-full items-center gap-2 rounded-full border border-accent/20 bg-(--bg-elevated) px-3 text-center text-[11.5px] font-medium text-accent-text shadow-sm hover:border-accent/40 hover:bg-(--bg-selected) transition-colors cursor-pointer"
+                aria-label={commentsExpanded ? t("playersWallHideComments") : undefined}
+                title={commentsExpanded ? t("playersWallHideComments") : undefined}
+                className={`transition-colors cursor-pointer ${commentsExpanded
+                  ? "grid h-6 w-6 place-items-center rounded-md text-(color:--text-muted) hover:bg-(--bg-elevated) hover:text-(color:--text-primary)"
+                  : "relative flex min-h-8 max-w-full items-center gap-2 rounded-full border border-accent/20 bg-(--bg-elevated) px-3 text-center text-[11.5px] font-medium text-accent-text shadow-sm hover:border-accent/40 hover:bg-(--bg-selected)"}`}
               >
-                {!commentsExpanded && (
-                  <span aria-hidden="true" className="flex shrink-0">
-                    <PlayerAvatar
-                      {...previewAuthor}
-                      size="xs"
-                      className="!w-4 !h-4 !rounded-[5px]"
-                    />
-                  </span>
+                {commentsExpanded ? (
+                  <ChevronUp aria-hidden="true" className="w-3.5 h-3.5" />
+                ) : (
+                  <>
+                    <span aria-hidden="true" className="flex shrink-0">
+                      <PlayerAvatar
+                        {...previewAuthor}
+                        size="xs"
+                        className="!w-4 !h-4 !rounded-[5px]"
+                      />
+                    </span>
+                    <span>{formatMoreCommentsLabel(hiddenCommentCount, lang)}</span>
+                    <ChevronDown aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                  </>
                 )}
-                <span>
-                  {commentsExpanded
-                    ? t("playersWallHideComments")
-                    : formatMoreCommentsLabel(hiddenCommentCount, lang)}
-                </span>
-                {commentsExpanded
-                  ? <ChevronUp aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
-                  : <ChevronDown aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />}
               </button>
             </div>
           )}
@@ -716,7 +721,7 @@ export function ProfileWallPostCard({
                               className="inline-flex items-center gap-1.5 text-[11px] font-medium text-(color:--text-muted) hover:text-(color:--text-primary) transition-colors cursor-pointer"
                             >
                               <span className="w-4 h-px bg-white/15" />
-                              <span>{lang === "ru" ? "Скрыть" : "Hide"}</span>
+                              <span>{lang === "ru" ? "скрыть" : "hide"}</span>
                               <ChevronUp className="w-3 h-3 opacity-75" />
                             </button>
                           </div>

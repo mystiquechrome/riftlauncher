@@ -22,6 +22,7 @@ import { formatFileSize } from "@/shared/i18n";
 import type { Instance, Language, ScreenshotItem } from "@/shared/types";
 import { useLauncherStore, useT } from "@/app/store";
 import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
+import { ConfirmMorphIconButton } from "@/shared/ui/ConfirmMorphButton";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
 import {
@@ -158,7 +159,6 @@ function ScreenshotCard({
   const { t, lang } = useT();
   const containerRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -189,11 +189,9 @@ function ScreenshotCard({
       ref={containerRef}
       role="button"
       tabIndex={0}
-      onClick={() => {
-        if (!confirmDelete) onOpen();
-      }}
+      onClick={onOpen}
       onKeyDown={(e) => {
-        if ((e.key === "Enter" || e.key === " ") && !confirmDelete) {
+        if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onOpen();
         }
@@ -260,84 +258,56 @@ function ScreenshotCard({
         </button>
       </div>
 
-      {/* Inline delete confirmation overlay */}
-      {confirmDelete ? (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="absolute inset-0 bg-black/78 backdrop-blur-sm flex flex-col items-center justify-center gap-2.5 p-4 text-center view-enter"
-        >
-          <span className="text-[12px] font-medium text-white/90">
-            {t("screenshotsDelete")}?
-          </span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(false)}
-              className="h-7 px-3 rounded-lg bg-white/[0.1] hover:bg-white/[0.18] text-[11.5px] leading-none text-white/85 inline-flex items-center justify-center cursor-pointer"
-            >
-              {t("cancel")}
-            </button>
-            <button
-              type="button"
-              disabled={isDeleting}
-              onClick={onDelete}
-              className="h-7 px-3 rounded-lg bg-danger hover:bg-danger-hover text-[11.5px] leading-none font-medium text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
-            >
-              {t("delete")}
-            </button>
-          </div>
+      {/* Bottom hover chrome */}
+      <div className="absolute inset-x-0 bottom-0 pt-8 pb-2.5 px-2.5 bg-gradient-to-t from-black/85 via-black/40 to-transparent opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-[[data-armed]]:opacity-100 transition-opacity duration-150 flex items-end justify-between gap-2">
+        <div className="min-w-0 text-[11px] font-mono tabular-nums text-white/80 flex items-center gap-1.5 truncate">
+          <span>{formatShotTime(item.takenAt, lang)}</span>
+          {item.width && item.height && (
+            <>
+              <span className="text-white/35">·</span>
+              <span className="text-white/62">
+                {item.width}×{item.height}
+              </span>
+            </>
+          )}
         </div>
-      ) : (
-        /* Bottom hover chrome */
-        <div className="absolute inset-x-0 bottom-0 pt-8 pb-2.5 px-2.5 bg-gradient-to-t from-black/85 via-black/40 to-transparent opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150 flex items-end justify-between gap-2">
-          <div className="min-w-0 text-[11px] font-mono tabular-nums text-white/80 flex items-center gap-1.5 truncate">
-            <span>{formatShotTime(item.takenAt, lang)}</span>
-            {item.width && item.height && (
-              <>
-                <span className="text-white/35">·</span>
-                <span className="text-white/62">
-                  {item.width}×{item.height}
-                </span>
-              </>
-            )}
-          </div>
 
-          <div
-            className="flex items-center gap-1 shrink-0"
-            onClick={(e) => e.stopPropagation()}
+        <div
+          className="flex items-center gap-1 shrink-0"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={onCopy}
+            title={t("screenshotsCopyImage")}
+            aria-label={t("screenshotsCopyImage")}
+            className="w-7 h-7 rounded-lg bg-black/58 hover:bg-white/[0.2] border border-white/[0.12] text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
           >
+            <Copy className="w-3.5 h-3.5" />
+          </button>
+          {isTauriRuntime() && (
             <button
               type="button"
-              onClick={onCopy}
-              title={t("screenshotsCopyImage")}
-              aria-label={t("screenshotsCopyImage")}
+              onClick={onReveal}
+              title={t("screenshotsReveal")}
+              aria-label={t("screenshotsReveal")}
               className="w-7 h-7 rounded-lg bg-black/58 hover:bg-white/[0.2] border border-white/[0.12] text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
-              <Copy className="w-3.5 h-3.5" />
+              <FolderOpen className="w-3.5 h-3.5" />
             </button>
-            {isTauriRuntime() && (
-              <button
-                type="button"
-                onClick={onReveal}
-                title={t("screenshotsReveal")}
-                aria-label={t("screenshotsReveal")}
-                className="w-7 h-7 rounded-lg bg-black/58 hover:bg-white/[0.2] border border-white/[0.12] text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <FolderOpen className="w-3.5 h-3.5" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(true)}
-              title={t("screenshotsDelete")}
-              aria-label={t("screenshotsDelete")}
-              className="w-7 h-7 rounded-lg bg-black/58 hover:bg-red-500/75 border border-white/[0.12] text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          )}
+          <ConfirmMorphIconButton
+            onConfirm={onDelete}
+            disabled={isDeleting}
+            title={t("screenshotsDelete")}
+            confirmTitle={t("delete")}
+            icon={<Trash2 className="w-3.5 h-3.5" />}
+            sizeClass="w-7 h-7 rounded-lg"
+            className="bg-black/58 hover:bg-red-500/75 border border-white/[0.12] text-white/80 hover:text-white"
+            confirmClassName="bg-red-500/80 border border-red-300/60 text-white hover:bg-red-500 scale-[1.04]"
+          />
         </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -415,11 +385,9 @@ function ScreenshotLightbox({
   const { t, lang } = useT();
   const safeIdx = Math.max(0, Math.min(items.length - 1, index));
   const current = items[safeIdx];
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedJustNow, setCopiedJustNow] = useState(false);
 
   useEffect(() => {
-    setConfirmDelete(false);
     setCopiedJustNow(false);
   }, [current?.id]);
 
@@ -435,13 +403,12 @@ function ScreenshotLightbox({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (document.querySelector('[data-armed="true"]')) {
+          return;
+        }
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (confirmDelete) {
-          setConfirmDelete(false);
-        } else {
-          onClose();
-        }
+        onClose();
       } else if (e.key === "ArrowLeft" && items.length > 1) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -462,7 +429,7 @@ function ScreenshotLightbox({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [items.length, safeIdx, current, confirmDelete, onClose, onIndexChange, onToggleFavorite]);
+  }, [items.length, safeIdx, current, onClose, onIndexChange, onToggleFavorite]);
 
   if (!current) return null;
 
@@ -571,35 +538,17 @@ function ScreenshotLightbox({
             </button>
           )}
 
-          {confirmDelete ? (
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(false)}
-                className="h-8 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-[11.5px] text-white/85 cursor-pointer"
-              >
-                {t("cancel")}
-              </button>
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={() => onDelete(current)}
-                className="h-8 px-2.5 rounded-lg bg-danger hover:bg-danger-hover text-[11.5px] font-medium text-white cursor-pointer disabled:opacity-50"
-              >
-                {t("delete")}
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(true)}
-              title={t("screenshotsDelete")}
-              aria-label={t("screenshotsDelete")}
-              className="w-8 h-8 rounded-lg bg-white/[0.06] hover:bg-red-500/25 border border-white/[0.08] text-white/70 hover:text-red-300 flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
+          <ConfirmMorphIconButton
+            key={current.id}
+            onConfirm={() => onDelete(current)}
+            disabled={isDeleting}
+            title={t("screenshotsDelete")}
+            confirmTitle={t("delete")}
+            icon={<Trash2 className="w-3.5 h-3.5" />}
+            sizeClass="w-8 h-8 rounded-lg"
+            className="bg-white/[0.06] hover:bg-red-500/25 border border-white/[0.08] text-white/70 hover:text-red-300"
+            confirmClassName="bg-red-500/28 border border-red-400/55 text-red-200 hover:bg-red-500/38 scale-[1.04]"
+          />
 
           <button
             type="button"

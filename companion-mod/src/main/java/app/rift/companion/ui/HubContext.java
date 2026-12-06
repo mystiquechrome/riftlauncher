@@ -43,12 +43,6 @@ final class HubContext {
         DISCOVER
     }
 
-    enum WardrobeTab {
-        SKINS,
-        ACCESSORIES,
-        CAPES
-    }
-
     enum ModpackSubTab {
         INSTALLED_MODS,
         SHARED_PACKS
@@ -70,6 +64,29 @@ final class HubContext {
         MEDIA,
         PACKS,
         GUESTBOOK
+    }
+
+    enum WardrobeTab {
+        MODELS("riftcompanion.wardrobe.tab_models"),
+        COSMETICS("riftcompanion.wardrobe.tab_cosmetics"),
+        LOOKS("riftcompanion.wardrobe.tab_looks");
+
+        private final String labelKey;
+
+        WardrobeTab(String labelKey) {
+            this.labelKey = labelKey;
+        }
+
+        Component label() {
+            return Component.translatable(labelKey);
+        }
+    }
+
+    enum WardrobeStudioTab {
+        FILES,
+        INSPECTOR,
+        ANIMATIONS,
+        BONES
     }
 
     record BannerPreset(String id, int argb) {}
@@ -158,8 +175,50 @@ final class HubContext {
     // Navigation & selection state
     RiftHubScreen.Section activeSection = RiftHubScreen.Section.SOCIAL;
     SocialMode socialMode = SocialMode.CHAT;
-    WardrobeTab wardrobeTab = WardrobeTab.SKINS;
     ModpackSubTab modpackSubTab = ModpackSubTab.INSTALLED_MODS;
+
+    // Wardrobe v2 (Variant 3: 2-island visual 3D catalog + interactive stage) state
+    WardrobeTab wardrobeTab = WardrobeTab.MODELS;
+    String wardrobeSlotFilter = "all"; // all | head | ears | face | back | tail | arm | other
+    String wardrobeSearchQuery = "";
+    boolean wardrobeCategoryPopoverOpen = false;
+    boolean wardrobeStudioOpen = false;
+    WardrobeStudioTab wardrobeStudioTab = WardrobeStudioTab.FILES;
+    String wardrobeSelectedStudioAssetId = null;
+    boolean wardrobeStudioGrid = false;
+    boolean wardrobeAutoSpin = false;
+    long wardrobeLastFrameMs = System.currentTimeMillis();
+
+    // Hover-to-try-on transient preview state (never mutates WardrobeStorage until clicked)
+    String wardrobeHoveredModelId = null; // "__vanilla__" for Vanilla preview, or asset id
+    String wardrobeHoveredCosmeticId = null;
+    String wardrobeHoveredLookId = null;
+
+    static final float DEFAULT_WARDROBE_YAW = 24.0F;
+    static final float DEFAULT_WARDROBE_PITCH = 8.0F;
+    static final float DEFAULT_WARDROBE_ZOOM = 1.0F;
+
+    int wardrobeScroll = 0;
+    int wardrobeStudioScroll = 0;
+    float wardrobeYaw = DEFAULT_WARDROBE_YAW;
+    float wardrobeTargetYaw = DEFAULT_WARDROBE_YAW;
+    float wardrobePitch = DEFAULT_WARDROBE_PITCH;
+    float wardrobeTargetPitch = DEFAULT_WARDROBE_PITCH;
+    float wardrobeZoom = DEFAULT_WARDROBE_ZOOM;
+    float wardrobeTargetZoom = DEFAULT_WARDROBE_ZOOM;
+    float wardrobePanX = 0.0F;
+    float wardrobeTargetPanX = 0.0F;
+    float wardrobePanY = 0.0F;
+    float wardrobeTargetPanY = 0.0F;
+    boolean wardrobeStageInteracting = false;
+    String wardrobePose = "idle"; // idle | walk | sprint | crouch | elytra
+    boolean wardrobePosePopoverOpen = false;
+    boolean wardrobeLayersPopoverOpen = false;
+    int wardrobeCatalogX, wardrobeCatalogW;
+    int wardrobeRightX, wardrobeRightW;
+    int wardrobeStageX, wardrobeStageY, wardrobeStageW, wardrobeStageH;
+    int wardrobeSearchBoxX, wardrobeSearchBoxY, wardrobeSearchBoxW, wardrobeSearchBoxH;
+    final long wardrobeOpenedMs = System.currentTimeMillis();
     ShotFilter shotFilter = ShotFilter.ALL;
     ProfileTab profileTab = ProfileTab.WALL;
     boolean profileFriendsExpanded = false;
@@ -181,6 +240,9 @@ final class HubContext {
     boolean chatAttachmentsMediaTab = false;
     int chatAttachmentsScroll = 0;
     String reactionPickerMsgId = null;
+    final List<ChatMessageActions.Target> chatMessageTargets = new ArrayList<>();
+    ChatMessageActions.Hover chatMessageHover;
+    ChatMessageActions.Menu chatMessageMenu;
     boolean chatEmojiPickerOpen = false;
     final Map<String, String> chatDraftsByPeer = new HashMap<>();
 
@@ -300,6 +362,7 @@ final class HubContext {
     EditBox chatInputBox;
     EditBox chatSearchBox;
     EditBox modFilterBox;
+    EditBox wardrobeSearchBox;
     EditBox shotCaptionBox;
     EditBox pickerSearchBox;
     EditBox wallPostBox;
@@ -349,8 +412,12 @@ final class HubContext {
                 || attachPopoverOpen
                 || wallAttachPopoverOpen
                 || reactionPickerMsgId != null
+                || chatMessageMenu != null
                 || friendMenuPeerId != null
-                || chatEmojiPickerOpen;
+                || chatEmojiPickerOpen
+                || wardrobeCategoryPopoverOpen
+                || wardrobePosePopoverOpen
+                || wardrobeLayersPopoverOpen;
     }
 
     void closePopovers() {
@@ -359,8 +426,13 @@ final class HubContext {
         attachPopoverOpen = false;
         wallAttachPopoverOpen = false;
         reactionPickerMsgId = null;
+        chatMessageHover = null;
+        chatMessageMenu = null;
         friendMenuPeerId = null;
         chatEmojiPickerOpen = false;
+        wardrobeCategoryPopoverOpen = false;
+        wardrobePosePopoverOpen = false;
+        wardrobeLayersPopoverOpen = false;
         attachSubMode = AttachSubMode.MENU;
         wallAttachSubMode = AttachSubMode.MENU;
         sharePackIdPending = null;

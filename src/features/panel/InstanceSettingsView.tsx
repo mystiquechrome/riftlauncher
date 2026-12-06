@@ -20,7 +20,6 @@ import {
 } from "@/shared/ui/icons";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
 import {
-  BTN_DANGER_XS,
   BTN_PRIMARY_SM,
   BTN_SECONDARY_SM,
   INPUT_SM,
@@ -54,9 +53,11 @@ import {
 import { RangeSlider } from "@/shared/ui/RangeSlider";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
-import { useConfirmShortcuts } from "@/shared/useConfirmShortcuts";
 import { InstanceMcSettingsTab } from "@/features/panel/InstanceMcSettingsTab";
-import { ConfirmMorphIconButton } from "@/shared/ui/ConfirmMorphButton";
+import {
+  ConfirmMorphIconButton,
+  ConfirmMorphMenuItem,
+} from "@/shared/ui/ConfirmMorphButton";
 import {
   formatCompanionVersionDiff,
   useCompanionMutations,
@@ -105,7 +106,6 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const loaderVersionMenuRef = useRef<HTMLDivElement>(null);
-  const cancelDeleteBtnRef = useRef<HTMLButtonElement>(null);
 
   // Core editable fields
   const [name, setName] = useState(instance.name);
@@ -170,7 +170,6 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
   const [postExitHook, setPostExitHook] = useState(instance.postExitHook ?? "");
   const [envVars, setEnvVars] = useState(instance.envVars ?? "");
 
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">(
     "idle"
   );
@@ -415,16 +414,6 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
       setPanelMode("overview");
     },
     onError: (err) => pushToast(err, "error"),
-  });
-
-  useConfirmShortcuts({
-    active: confirmDelete,
-    cancelRef: cancelDeleteBtnRef,
-    onConfirm: () => {
-      if (deleteMutation.isPending) return;
-      deleteMutation.mutate();
-    },
-    onCancel: () => setConfirmDelete(false),
   });
 
   const duplicateMutation = useMutation({
@@ -791,37 +780,18 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
             </button>
 
             <div className="pt-1.5 mt-1 border-t border-white/[0.05]">
-              {confirmDelete ? (
-                <div className="grid grid-cols-2 gap-1.5 view-enter">
-                  <button
-                    ref={cancelDeleteBtnRef}
-                    type="button"
-                    onClick={() => setConfirmDelete(false)}
-                    className="h-7 px-2 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] text-[11.5px] text-white/80 transition-colors cursor-pointer truncate"
-                  >
-                    {t("cancel")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={deleteMutation.isPending}
-                    onClick={() => deleteMutation.mutate()}
-                    title="Enter"
-                    aria-keyshortcuts="Enter"
-                    className={`${BTN_DANGER_XS} truncate`}
-                  >
-                    {deleteMutation.isPending ? t("deleting") : t("delete")}
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(true)}
-                  className="w-full h-7 px-2 rounded-lg text-[12px] text-red-400/80 hover:text-red-300 hover:bg-red-500/[0.1] flex items-center gap-2 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{t("deleteInstance")}</span>
-                </button>
-              )}
+              <ConfirmMorphMenuItem
+                onConfirm={() => deleteMutation.mutate()}
+                disabled={deleteMutation.isPending}
+                label={t("deleteInstance")}
+                confirmLabel={
+                  deleteMutation.isPending
+                    ? t("deleting")
+                    : t("confirmDeleteShort")
+                }
+                icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
+                className="w-full h-7 px-2 rounded-lg text-[12px] text-red-400/80 hover:text-red-300 hover:bg-red-500/[0.1] flex items-center gap-2 cursor-pointer"
+              />
             </div>
           </div>
         </aside>

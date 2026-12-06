@@ -47,6 +47,7 @@ import { AccentColorPicker, RGB_ACCENTS } from "@/shared/ui/AccentColorPicker";
 import { RangeSlider } from "@/shared/ui/RangeSlider";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
+import { ConfirmMorphIconButton } from "@/shared/ui/ConfirmMorphButton";
 
 const INTERFACE_ACCENTS = [DEFAULT_ACCENT_COLOR, RGB_ACCENTS[0], RGB_ACCENTS[2]];
 
@@ -732,22 +733,24 @@ export function ProfileSettingsView() {
                                 <RotateCcw className="w-3 h-3" />
                               )}
                             </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
+                            <ConfirmMorphIconButton
+                              onConfirm={() =>
                                 void handleRemoveManagedJava(rt.major)
                               }
+                              disabled={busy}
                               title={t("javaRemoveBtn")}
-                              aria-label={t("javaRemoveBtn")}
-                              className="h-6 px-2 rounded-md bg-white/[0.04] hover:bg-red-500/18 text-[10.5px] text-white/45 hover:text-red-300 inline-flex items-center transition-colors cursor-pointer disabled:opacity-40"
-                            >
-                              {isRemovingThis ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <Trash2 className="w-3 h-3" />
-                              )}
-                            </button>
+                              confirmTitle={t("delete")}
+                              icon={
+                                isRemovingThis ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-3 h-3" />
+                                )
+                              }
+                              sizeClass="w-6 h-6 rounded-md"
+                              className="bg-white/[0.04] hover:bg-red-500/18 text-white/45 hover:text-red-300"
+                              confirmClassName="bg-red-500/24 border border-red-400/50 text-red-200 hover:bg-red-500/35 scale-[1.04]"
+                            />
                           </>
                         ) : (
                           <button

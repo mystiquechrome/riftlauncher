@@ -224,7 +224,7 @@ public final class RiftUiTextures {
         g.text(font, text, tx, ty, color, false);
     }
 
-    /** Draws a 1:1 native 11x11 pixel icon + label centered together horizontally and vertically inside a button. */
+    /** Centers a compact icon and its label together inside a button. */
     public static void drawIconTextCentered(
             GuiGraphicsExtractor g,
             Font font,
@@ -239,11 +239,11 @@ public final class RiftUiTextures {
             int textColor
     ) {
         int tw = font.width(text);
-        int totalW = RiftIcons.NATIVE_SIZE + gap + tw;
+        int totalW = RiftIcons.SMALL_SIZE + gap + tw;
         int startX = rectX + (rectW - totalW) / 2;
-        int iconY = rectY + (rectH - RiftIcons.NATIVE_SIZE) / 2;
+        int iconY = rectY + (rectH - RiftIcons.SMALL_SIZE) / 2;
         RiftIcons.draw(g, icon, startX, iconY, iconColor);
-        g.text(font, text, startX + RiftIcons.NATIVE_SIZE + gap, centerTextY(rectY, rectH), textColor, false);
+        g.text(font, text, startX + RiftIcons.SMALL_SIZE + gap, centerTextY(rectY, rectH), textColor, false);
     }
 
     /** Compact square tag / badge. */
