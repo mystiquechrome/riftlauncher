@@ -127,6 +127,7 @@ export { DocumentTextIcon as FileText } from "@solar-icons/react/bold-duotone/do
 export { FireIcon as Flame } from "@solar-icons/react/bold-duotone/fire";
 export { FolderCogIcon as FolderCog } from "@solar-icons/react/bold-duotone/folder-cog";
 export { FolderOpenIcon as FolderOpen } from "@solar-icons/react/bold-duotone/folder-open";
+export { ForwardRightIcon as Forward } from "@solar-icons/react/bold-duotone/forward-right";
 export { GamepadIcon as Gamepad2 } from "@solar-icons/react/bold-duotone/gamepad";
 export { GitBranchIcon as GitBranch } from "@solar-icons/react/bold-duotone/git-branch";
 export { GlobalIcon as Globe } from "@solar-icons/react/bold-duotone/global";

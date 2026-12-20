@@ -18,6 +18,7 @@ import type {
   ContentPackKind,
   CrashDiagnosis,
   CreateInstanceInput,
+  CurseForgeApiKeyStatus,
   DataDirChangeResult,
   DataDirInfo,
   ExportMrpackInput,
@@ -339,6 +340,7 @@ export const riftApi = {
         companionEnabled: Boolean(input.companionEnabled),
         mcOptionsMode: resolvedMode,
         mcOptionsApplied: applied,
+        modpackSource: null,
         modpackProjectId: null,
         modpackVersionId: null,
         modpackVersionName: null,
@@ -998,21 +1000,23 @@ export const riftApi = {
 
   async inspectMrpack(filePath: string): Promise<MrpackInspectInfo> {
     if (!isTauriRuntime()) {
+      const isZip = filePath.toLowerCase().endsWith(".zip");
       const base =
         filePath
           .split(/[\\/]/)
           .pop()
-          ?.replace(/\.mrpack$/i, "") || "Imported Modpack";
+          ?.replace(/\.(mrpack|zip)$/i, "") || "Imported Modpack";
       return {
+        format: isZip ? "curseforge" : "mrpack",
         filePath,
         name: base,
         versionId: "1.0.0",
-        summary: "Preview .mrpack archive",
+        summary: isZip ? "Preview CurseForge modpack" : "Preview .mrpack archive",
         mcVersion: "1.21.4",
-        loader: "fabric",
-        loaderVersion: "0.16.10",
+        loader: isZip ? "neoforge" : "fabric",
+        loaderVersion: isZip ? "21.4.115" : "0.16.10",
         fileCount: 24,
-        totalDownloadBytes: 18 * 1024 * 1024,
+        totalDownloadBytes: isZip ? 0 : 18 * 1024 * 1024,
         overridesCount: 6,
         iconData: null,
       };
@@ -2236,6 +2240,308 @@ export const riftApi = {
       title: params.title ?? null,
       iconUrl: params.iconUrl ?? null,
       onProgress: channel,
+    });
+  },
+
+  async getCurseForgeApiKeyStatus(): Promise<CurseForgeApiKeyStatus> {
+    if (!isTauriRuntime()) {
+      const saved = window.localStorage.getItem("rift_preview_cf_key")?.trim();
+      return {
+        configured: Boolean(saved),
+        source: saved ? "saved" : "none",
+        hasSavedKey: Boolean(saved),
+      };
+    }
+    return invoke<CurseForgeApiKeyStatus>("curseforge_get_api_key_status");
+  },
+
+  async saveCurseForgeApiKey(
+    apiKey: string | null
+  ): Promise<CurseForgeApiKeyStatus> {
+    if (!isTauriRuntime()) {
+      const trimmed = apiKey?.trim() || "";
+      if (trimmed) {
+        window.localStorage.setItem("rift_preview_cf_key", trimmed);
+      } else {
+        window.localStorage.removeItem("rift_preview_cf_key");
+      }
+      return {
+        configured: Boolean(trimmed),
+        source: trimmed ? "saved" : "none",
+        hasSavedKey: Boolean(trimmed),
+      };
+    }
+    return invoke<CurseForgeApiKeyStatus>("curseforge_save_api_key", {
+      apiKey: apiKey?.trim() || null,
+    });
+  },
+
+  async searchCurseForgeMods(
+    params: ModrinthSearchParams
+  ): Promise<ModrinthSearchResult> {
+    if (!isTauriRuntime()) {
+      return { hits: [], offset: params.offset ?? 0, limit: params.limit ?? 20, totalHits: 0 };
+    }
+    return invoke<ModrinthSearchResult>("curseforge_search_mods", {
+      params: {
+        query: params.query,
+        mcVersion: params.mcVersion ?? null,
+        loader: params.loader ?? null,
+        categories: params.categories ?? [],
+        sort: params.sort ?? null,
+        offset: params.offset ?? 0,
+        limit: params.limit ?? 20,
+      },
+    });
+  },
+
+  async searchCurseForgeModpacks(
+    params: ModrinthSearchParams
+  ): Promise<ModrinthSearchResult> {
+    if (!isTauriRuntime()) {
+      return { hits: [], offset: params.offset ?? 0, limit: params.limit ?? 20, totalHits: 0 };
+    }
+    return invoke<ModrinthSearchResult>("curseforge_search_modpacks", {
+      params: {
+        query: params.query,
+        mcVersion: params.mcVersion ?? null,
+        loader: params.loader ?? null,
+        categories: params.categories ?? [],
+        sort: params.sort ?? null,
+        offset: params.offset ?? 0,
+        limit: params.limit ?? 20,
+      },
+    });
+  },
+
+  async searchCurseForgeResourcepacks(
+    params: ModrinthSearchParams
+  ): Promise<ModrinthSearchResult> {
+    if (!isTauriRuntime()) {
+      return { hits: [], offset: params.offset ?? 0, limit: params.limit ?? 20, totalHits: 0 };
+    }
+    return invoke<ModrinthSearchResult>("curseforge_search_resourcepacks", {
+      params: {
+        query: params.query,
+        mcVersion: params.mcVersion ?? null,
+        loader: null,
+        categories: params.categories ?? [],
+        sort: params.sort ?? null,
+        offset: params.offset ?? 0,
+        limit: params.limit ?? 20,
+      },
+    });
+  },
+
+  async searchCurseForgeShaders(
+    params: ModrinthSearchParams
+  ): Promise<ModrinthSearchResult> {
+    if (!isTauriRuntime()) {
+      return { hits: [], offset: params.offset ?? 0, limit: params.limit ?? 20, totalHits: 0 };
+    }
+    return invoke<ModrinthSearchResult>("curseforge_search_shaders", {
+      params: {
+        query: params.query,
+        mcVersion: params.mcVersion ?? null,
+        loader: null,
+        categories: params.categories ?? [],
+        sort: params.sort ?? null,
+        offset: params.offset ?? 0,
+        limit: params.limit ?? 20,
+      },
+    });
+  },
+
+  async getCurseForgeProject(projectId: string): Promise<ModrinthProjectDetails> {
+    if (!isTauriRuntime()) {
+      throw new Error("CurseForge API requires desktop runtime");
+    }
+    return invoke<ModrinthProjectDetails>("curseforge_get_project", {
+      projectId,
+    });
+  },
+
+  async getCurseForgeProjectVersions(
+    projectId: string,
+    mcVersion?: string | null,
+    loader?: ModLoader | null
+  ): Promise<ModrinthVersion[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<ModrinthVersion[]>("curseforge_get_project_versions", {
+      projectId,
+      mcVersion: mcVersion ?? null,
+      loader: loader ?? null,
+    });
+  },
+
+  async getCurseForgeModpackVersions(
+    projectId: string,
+    mcVersion?: string | null,
+    loader?: ModLoader | null
+  ): Promise<ModrinthVersion[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<ModrinthVersion[]>("curseforge_get_modpack_versions", {
+      projectId,
+      mcVersion: mcVersion ?? null,
+      loader: loader ?? null,
+    });
+  },
+
+  async getCurseForgeContentVersions(
+    projectId: string,
+    mcVersion?: string | null
+  ): Promise<ModrinthVersion[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<ModrinthVersion[]>("curseforge_get_content_versions", {
+      projectId,
+      mcVersion: mcVersion ?? null,
+    });
+  },
+
+  async installCurseForgeMod(input: {
+    instanceId: string;
+    projectId: string;
+    versionId?: string | null;
+    slug?: string | null;
+    title?: string | null;
+    iconUrl?: string | null;
+    onProgress: (progress: ModInstallProgress) => void;
+  }): Promise<ModrinthInstallResult> {
+    if (!isTauriRuntime()) {
+      throw new Error("CurseForge install requires desktop runtime");
+    }
+    const channel = new Channel<ModInstallProgress>();
+    channel.onmessage = input.onProgress;
+    return invoke<ModrinthInstallResult>("curseforge_install_mod", {
+      instanceId: input.instanceId,
+      projectId: input.projectId,
+      versionId: input.versionId ?? null,
+      slug: input.slug ?? null,
+      title: input.title ?? null,
+      iconUrl: input.iconUrl ?? null,
+      onProgress: channel,
+    });
+  },
+
+  async installCurseForgeContentPack(
+    params: {
+      instanceId: string;
+      kind: ContentPackKind;
+      projectId: string;
+      versionId?: string | null;
+      slug?: string | null;
+      title?: string | null;
+      iconUrl?: string | null;
+    },
+    onProgress?: (progress: ModInstallProgress) => void
+  ): Promise<ContentInstallResult> {
+    if (!isTauriRuntime()) {
+      throw new Error("CurseForge install requires desktop runtime");
+    }
+    const channel = new Channel<ModInstallProgress>();
+    if (onProgress) {
+      channel.onmessage = onProgress;
+    }
+    return invoke<ContentInstallResult>("curseforge_install_content_pack", {
+      instanceId: params.instanceId,
+      kind: params.kind,
+      projectId: params.projectId,
+      versionId: params.versionId ?? null,
+      slug: params.slug ?? null,
+      title: params.title ?? null,
+      iconUrl: params.iconUrl ?? null,
+      onProgress: channel,
+    });
+  },
+
+  async installCurseForgeModpack(
+    input: InstallModrinthModpackInput & {
+      onPreviewProgress?: (ev: ModpackImportProgressEvent) => void;
+    }
+  ): Promise<Instance> {
+    if (!isTauriRuntime()) {
+      const stages: Array<[string, number, number, number]> = [
+        ["resolving", 5, 0, 0],
+        ["downloading_pack", 16, 0, 0],
+        ["extracting", 22, 0, 32],
+        ["downloading_files", 60, 16, 32],
+        ["downloading_files", 90, 32, 32],
+        ["finalizing", 97, 32, 32],
+        ["done", 100, 32, 32],
+      ];
+      await simulateModpackImport(
+        input.importId,
+        stages,
+        "jei-neoforge.jar",
+        input.onPreviewProgress
+      );
+      return this.createInstance({
+        name: input.name?.trim() || input.projectId,
+        mcVersion: input.mcVersion || "1.21.1",
+        loader: input.loader || "neoforge",
+        loaderVersion: "21.1.72",
+        iconAccent: input.iconAccent ?? null,
+        iconData: null,
+        description: input.description ?? null,
+        mcOptionsMode: input.mcOptionsMode ?? null,
+      });
+    }
+    return invoke<Instance>("curseforge_install_modpack", {
+      input: {
+        importId: input.importId,
+        projectId: input.projectId,
+        versionId: input.versionId ?? null,
+        mcVersion: input.mcVersion ?? null,
+        loader: input.loader ?? null,
+        name: input.name ?? null,
+        description: input.description ?? null,
+        iconUrl: input.iconUrl ?? null,
+        iconAccent: input.iconAccent ?? null,
+        mcOptionsMode: input.mcOptionsMode ?? null,
+      },
+    });
+  },
+
+  async importCurseForgeZip(
+    input: ImportMrpackInput & {
+      onPreviewProgress?: (ev: ModpackImportProgressEvent) => void;
+    }
+  ): Promise<Instance> {
+    if (!isTauriRuntime()) {
+      const stages: Array<[string, number, number, number]> = [
+        ["extracting", 15, 0, 24],
+        ["downloading_files", 55, 12, 24],
+        ["downloading_files", 88, 24, 24],
+        ["finalizing", 97, 24, 24],
+        ["done", 100, 24, 24],
+      ];
+      await simulateModpackImport(
+        input.importId,
+        stages,
+        "jei.jar",
+        input.onPreviewProgress
+      );
+      return this.createInstance({
+        name: input.name?.trim() || "Imported CurseForge Modpack",
+        mcVersion: "1.21.1",
+        loader: "neoforge",
+        loaderVersion: "21.1.72",
+        iconAccent: input.iconAccent ?? null,
+        iconData: input.iconData ?? null,
+        description: input.description ?? null,
+        mcOptionsMode: input.mcOptionsMode ?? null,
+      });
+    }
+    return invoke<Instance>("import_curseforge_zip", {
+      input: {
+        importId: input.importId,
+        filePath: input.filePath,
+        name: input.name ?? null,
+        description: input.description ?? null,
+        iconAccent: input.iconAccent ?? null,
+        iconData: input.iconData ?? null,
+        mcOptionsMode: input.mcOptionsMode ?? null,
+      },
     });
   },
 

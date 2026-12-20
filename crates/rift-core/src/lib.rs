@@ -1,6 +1,7 @@
 pub mod accounts;
 pub mod companion;
 pub mod content;
+pub mod curseforge;
 pub mod diagnostics;
 pub mod error;
 pub mod instances;

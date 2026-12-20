@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
+  ArrowLeft,
   ArrowUpRight,
   ChevronRight,
   FileArchive,
-  Flame,
   GitBranch,
   Layers2,
   Plus,
@@ -40,6 +40,7 @@ import { LoaderIcon } from "@/shared/ui/LoaderIcon";
 import { InstanceOptionPicker } from "./InstanceOptionPicker";
 import { MinecraftVersionPicker } from "./MinecraftVersionPicker";
 import { ModrinthMark } from "@/shared/ui/ModrinthMark";
+import { CurseForgeMark } from "@/shared/ui/CurseForgeMark";
 import { AccentColorPicker } from "@/shared/ui/AccentColorPicker";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
@@ -162,12 +163,15 @@ export function CreateInstanceView({
   const handleDroppedPaths = useCallback(
     (paths: string[]) => {
       if (paths.length === 0) return;
-      const mrpack = paths.find((p) => p.toLowerCase().endsWith(".mrpack"));
-      if (!mrpack) {
+      const archive = paths.find((p) => {
+        const lower = p.toLowerCase();
+        return lower.endsWith(".mrpack") || lower.endsWith(".zip");
+      });
+      if (!archive) {
         pushToast(t("mrpackInvalidExtension"), "error");
         return;
       }
-      setPendingMrpackPath(mrpack);
+      setPendingMrpackPath(archive);
       setStep("import_mrpack");
     },
     [pushToast, t, setStep]
@@ -208,7 +212,7 @@ export function CreateInstanceView({
   }, [canAcceptMrpackDrop, handleDroppedPaths]);
 
   useEffect(() => {
-    if (step === "source" || step === "modrinth") return;
+    if (step === "source" || step === "modrinth" || step === "curseforge") return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
@@ -367,9 +371,16 @@ export function CreateInstanceView({
       }
     : {};
 
-  if (step === "modrinth") {
+  if (step === "modrinth" || step === "curseforge") {
     return (
       <ModpackCatalogView
+        source={step}
+        onSourceChange={(next) => {
+          updateDraft({
+            step: next,
+            modpackSelectedHit: null,
+          });
+        }}
         versions={versions}
         onBack={handleBackToSource}
         onOpenLocalImport={() => setStep("import_mrpack")}
@@ -409,13 +420,20 @@ export function CreateInstanceView({
           </div>
         )}
 
-        {/* Top bar */}
-        <PanelHeader
-          onBack={canGoBack ? () => setPanelMode("overview") : undefined}
-          backTitle={t("back")}
-          title={t("createNewInstance")}
-          subtitle={t("srcChooseSubtitle")}
-        />
+        {/* Minimal back button when returning to an existing instance */}
+        {canGoBack && (
+          <div className="shrink-0 pt-0.5">
+            <button
+              type="button"
+              onClick={() => setPanelMode("overview")}
+              title={t("back")}
+              aria-label={t("back")}
+              className="w-8 h-8 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
         {/* Centered source choice list */}
         <ScrollArea
@@ -466,7 +484,27 @@ export function CreateInstanceView({
                 <ChevronRight className="w-4 h-4 text-(color:--text-muted)/50 group-hover:text-(color:--text-primary) shrink-0 transition-colors" />
               </button>
 
-              {/* Local .mrpack archive import */}
+              {/* CurseForge modpacks catalog */}
+              <button
+                type="button"
+                onClick={() => setStep("curseforge")}
+                className="group w-full rounded-xl px-3.5 py-3 bg-white/[0.03] hover:bg-white/[0.07] border border-(--border-subtle) hover:border-(--border-default) flex items-center gap-3 text-left transition-colors cursor-pointer"
+              >
+                <div className="w-9 h-9 rounded-xl bg-[#f16436]/12 group-hover:bg-[#f16436]/18 flex items-center justify-center text-[#f16436] shrink-0 transition-colors">
+                  <CurseForgeMark className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13.5px] font-medium text-(color:--text-primary) leading-tight">
+                    {t("srcCurseforgeTitle")}
+                  </div>
+                  <div className="text-[11.5px] text-(color:--text-muted) truncate mt-0.5">
+                    {t("srcCurseforgeHint")}
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-(color:--text-muted)/50 group-hover:text-(color:--text-primary) shrink-0 transition-colors" />
+              </button>
+
+              {/* Local .mrpack / CurseForge .zip archive import */}
               <button
                 type="button"
                 onClick={() => setStep("import_mrpack")}
@@ -485,27 +523,6 @@ export function CreateInstanceView({
                 </div>
                 <ChevronRight className="w-4 h-4 text-(color:--text-muted)/50 group-hover:text-(color:--text-primary) shrink-0 transition-colors" />
               </button>
-
-              {/* CurseForge (coming soon) */}
-              <div
-                aria-disabled="true"
-                className="w-full rounded-xl px-3.5 py-3 bg-white/[0.015] border border-white/[0.045] flex items-center gap-3 text-left opacity-45 cursor-not-allowed select-none"
-              >
-                <div className="w-9 h-9 rounded-xl bg-white/[0.04] flex items-center justify-center text-(color:--text-muted) shrink-0">
-                  <Flame className="w-4 h-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13.5px] font-medium text-(color:--text-secondary) leading-tight">
-                    {t("srcCurseforgeTitle")}
-                  </div>
-                  <div className="text-[11.5px] text-(color:--text-muted) truncate mt-0.5">
-                    {t("srcCurseforgeHint")}
-                  </div>
-                </div>
-                <span className="text-[10.5px] px-2 py-0.5 rounded-md bg-white/[0.06] text-(color:--text-muted) shrink-0">
-                  {t("soon")}
-                </span>
-              </div>
             </div>
           </div>
         </ScrollArea>

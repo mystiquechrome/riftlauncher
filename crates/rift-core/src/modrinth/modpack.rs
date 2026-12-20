@@ -166,6 +166,8 @@ pub struct MrpackFileEnv {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MrpackInspectInfo {
+    #[serde(default = "default_mrpack_format")]
+    pub format: String,
     pub file_path: String,
     pub name: String,
     pub version_id: String,
@@ -177,6 +179,10 @@ pub struct MrpackInspectInfo {
     pub total_download_bytes: u64,
     pub overrides_count: usize,
     pub icon_data: Option<String>,
+}
+
+fn default_mrpack_format() -> String {
+    "mrpack".to_string()
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -350,7 +356,7 @@ fn detect_image_mime(bytes: &[u8], hint: Option<&str>) -> Option<&'static str> {
     None
 }
 
-fn encode_icon_bytes(bytes: &[u8], hint: Option<&str>) -> Option<String> {
+pub(crate) fn encode_icon_bytes(bytes: &[u8], hint: Option<&str>) -> Option<String> {
     if bytes.is_empty() || bytes.len() > MAX_ICON_BYTES {
         return None;
     }
@@ -470,6 +476,7 @@ pub fn inspect_mrpack(file_path: &Path) -> RiftResult<MrpackInspectInfo> {
         .filter(|s| !s.is_empty());
 
     Ok(MrpackInspectInfo {
+        format: "mrpack".to_string(),
         file_path: file_path.to_string_lossy().to_string(),
         name,
         version_id: index.version_id,
@@ -569,7 +576,7 @@ fn pick_primary_mrpack_file(version: &ModrinthVersion) -> Option<&ModrinthVersio
         .or_else(|| version.files.first())
 }
 
-async fn download_bytes_with_cancel(
+pub(crate) async fn download_bytes_with_cancel(
     client: &reqwest::Client,
     url: &str,
     expected_size: u64,
@@ -865,7 +872,7 @@ async fn populate_mod_sources(
     let _ = instances::write_mod_sources(&mods_dir, &sources);
 }
 
-async fn fetch_icon_data_url(client: &reqwest::Client, icon_url: &str) -> Option<String> {
+pub(crate) async fn fetch_icon_data_url(client: &reqwest::Client, icon_url: &str) -> Option<String> {
     let trimmed = icon_url.trim();
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
         return None;
@@ -1281,6 +1288,7 @@ pub async fn install_modrinth_modpack(
         db,
         paths,
         &created.id,
+        Some("modrinth"),
         Some(&target_version.project_id),
         Some(&target_version.id),
         Some(&version_label),
@@ -1290,6 +1298,7 @@ pub async fn install_modrinth_modpack(
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModpackUpdateInfo {
+    pub source: String,
     pub project_id: String,
     pub current_version_id: Option<String>,
     pub current_version_name: Option<String>,
@@ -1298,6 +1307,8 @@ pub struct ModpackUpdateInfo {
     pub latest_version_name: String,
     pub date_published: String,
     pub changelog: Option<String>,
+    #[serde(default)]
+    pub website_url: Option<String>,
 }
 
 pub async fn check_modpack_update(
@@ -1309,6 +1320,10 @@ pub async fn check_modpack_update(
     let Some(project_id) = instance.modpack_project_id.as_deref() else {
         return Ok(None);
     };
+
+    if instance.modpack_source.as_deref() == Some("curseforge") {
+        return crate::curseforge::check_modpack_update(db, &instance).await;
+    }
 
     let loader_opt = match instance.loader {
         ModLoader::Vanilla => None,
@@ -1324,6 +1339,7 @@ pub async fn check_modpack_update(
     }
 
     Ok(Some(ModpackUpdateInfo {
+        source: "modrinth".to_string(),
         project_id: project_id.to_string(),
         current_version_id: instance.modpack_version_id,
         current_version_name: instance.modpack_version_name,
@@ -1332,6 +1348,7 @@ pub async fn check_modpack_update(
         latest_version_name: latest.name,
         date_published: latest.date_published,
         changelog: latest.changelog,
+        website_url: None,
     }))
 }
 

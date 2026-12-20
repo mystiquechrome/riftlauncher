@@ -17,7 +17,12 @@ const TABS = [
 export function CatalogKindSwitcher({ vanilla }: { vanilla: boolean }) {
   const { t } = useT();
   const catalogKind = useLauncherStore((s) => s.catalogKind);
+  const catalogSource = useLauncherStore((s) => s.catalogSource);
   const openContentCatalog = useLauncherStore((s) => s.openContentCatalog);
+  const activeIconColor =
+    catalogKind !== "world" && catalogSource === "curseforge"
+      ? "text-[#f16436]"
+      : "text-[#1bd96a]";
 
   return (
     <div className={`${SEGMENT_TRACK} max-w-full flex-wrap`}>
@@ -31,7 +36,7 @@ export function CatalogKindSwitcher({ vanilla }: { vanilla: boolean }) {
             onClick={() => openContentCatalog(id)}
             className={`${segmentTabClass(active, "sm")} gap-1.5 whitespace-nowrap`}
           >
-            <Icon className={`size-3 shrink-0 ${active ? "text-[#1bd96a]" : "opacity-60"}`} />
+            <Icon className={`size-3 shrink-0 ${active ? activeIconColor : "opacity-60"}`} />
             {t(label)}
           </button>
         );

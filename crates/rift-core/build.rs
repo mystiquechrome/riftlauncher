@@ -52,4 +52,5 @@ fn main() {
 
     forward_env_var("RIFT_MS_CLIENT_ID", &workspace_root);
     forward_env_var("RIFT_UPDATE_REPO", &workspace_root);
+    forward_env_var("RIFT_CURSEFORGE_API_KEY", &workspace_root);
 }

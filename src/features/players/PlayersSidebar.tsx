@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Gamepad2,
   MessageCircle,
-  RotateCcw,
   Search,
   Star,
   User,
@@ -22,7 +21,6 @@ import { useLauncherStore, useT } from "@/app/store";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
 import {
-  SidebarFooter,
   SidebarIconButton,
   SidebarShell,
 } from "@/shared/ui/SidebarPrimitives";
@@ -80,9 +78,6 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
   const toggleFavoritePlayer = useSocialStore((s) => s.toggleFavoritePlayer);
   const toggleMutePlayer = useSocialStore((s) => s.toggleMutePlayer);
   const removeFriend = useSocialStore((s) => s.removeFriend);
-  const connectionStatus = useSocialStore((s) => s.connectionStatus);
-  const connect = useSocialStore((s) => s.connect);
-  const refreshBootstrap = useSocialStore((s) => s.refreshBootstrap);
 
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -556,47 +551,6 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
           })
         )}
       </ScrollArea>
-
-      {/* Live Rift backend connection status footer */}
-      <SidebarFooter className="mt-1 flex items-center justify-between gap-2 px-1">
-        <span className="text-[10.5px] text-(color:--text-muted)/75 flex items-center gap-1.5">
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              connectionStatus === "connected"
-                ? "bg-emerald-400"
-                : connectionStatus === "connecting"
-                  ? "bg-amber-400 animate-pulse"
-                  : "bg-red-400/80"
-            }`}
-          />
-          {connectionStatus === "connected"
-            ? lang === "ru"
-              ? "Rift онлайн"
-              : "Rift online"
-            : connectionStatus === "connecting"
-              ? lang === "ru"
-                ? "подключение…"
-                : "connecting…"
-              : lang === "ru"
-                ? "нет связи"
-                : "offline"}
-        </span>
-        <button
-          type="button"
-          onClick={() => {
-            if (connectionStatus === "connected") {
-              void refreshBootstrap();
-            } else if (activeAccount) {
-              void connect(activeAccount);
-            }
-          }}
-          title={lang === "ru" ? "обновить" : "refresh"}
-          className="text-[10.5px] text-(color:--text-muted)/75 hover:text-(color:--text-primary) flex items-center gap-1 transition-colors cursor-pointer"
-        >
-          <RotateCcw className="w-2.5 h-2.5" />
-          <span>{lang === "ru" ? "обновить" : "sync"}</span>
-        </button>
-      </SidebarFooter>
 
       {/* Right-click context menu */}
       {contextMenu &&

@@ -912,6 +912,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   const openModDescription = (mod: InstalledMod) => {
     openProjectInCatalog("mod", {
       instanceId: instance.id,
+      source: mod.source === "curseforge" ? "curseforge" : "modrinth",
       projectId: mod.projectId,
       modId: mod.modId,
       displayName: mod.displayName,
@@ -1193,6 +1194,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     setUpdatingModFile("__all__");
     updateModsMutation.mutate(
       availableModUpdates.map((u) => ({
+        source: u.source,
         fileName: u.fileName,
         projectId: u.projectId,
         versionId: u.latestVersionId,
@@ -1206,6 +1208,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     setUpdatingModFile(u.fileName);
     updateModsMutation.mutate([
       {
+        source: u.source,
         fileName: u.fileName,
         projectId: u.projectId,
         versionId: u.latestVersionId,
@@ -1718,7 +1721,10 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
               type="button"
               onClick={() =>
                 void riftApi.openUrl(
-                  `https://modrinth.com/modpack/${modpackUpdate.projectId}/version/${modpackUpdate.latestVersionId}`
+                  modpackUpdate.source === "curseforge"
+                    ? modpackUpdate.websiteUrl ||
+                        "https://www.curseforge.com/minecraft/modpacks"
+                    : `https://modrinth.com/modpack/${modpackUpdate.projectId}/version/${modpackUpdate.latestVersionId}`
                 )
               }
               className="h-6 px-2.5 rounded-lg bg-accent/18 hover:bg-accent/28 text-[11px] font-medium text-accent-text flex items-center gap-1 transition-colors cursor-pointer"
@@ -2699,6 +2705,21 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                       >
                         <ExternalLink className="w-3.5 h-3.5 text-(color:--text-muted)" />
                         <span>{t("catalogOpenModrinth")}</span>
+                      </button>
+                    )}
+                    {targetMod.source === "curseforge" && targetMod.projectId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModContextMenu(null);
+                          void riftApi.openUrl(
+                            `https://www.curseforge.com/minecraft/mc-mods/${targetMod.modId || targetMod.projectId}`
+                          );
+                        }}
+                        className={MENU_ITEM}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-(color:--text-muted)" />
+                        <span>{t("catalogOpenCurseforge")}</span>
                       </button>
                     )}
 

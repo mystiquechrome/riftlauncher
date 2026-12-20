@@ -9,6 +9,7 @@ import type {
   SharedModItem,
   SharedModpack,
   WallComment,
+  WallCursor,
   WallPost,
   WallPostImage,
 } from "@/features/players/types";
@@ -183,6 +184,15 @@ export type WsServerEvent =
     }
   | { type: "pong"; payload: Record<string, never> };
 
+export class RiftApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "RiftApiError";
+    this.status = status;
+  }
+}
+
 async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
@@ -213,7 +223,7 @@ async function apiRequest<T>(
     } catch {
       // ignore non-JSON error
     }
-    throw new Error(msg);
+    throw new RiftApiError(msg, res.status);
   }
 
   if (res.status === 204) {
@@ -223,14 +233,18 @@ async function apiRequest<T>(
 }
 
 export const riftBackendApi = {
-  authDev: (input: {
-    username: string;
-    uuid?: string;
-    skinHeadData?: string;
-  }) =>
+  authDev: (
+    input: {
+      username: string;
+      uuid?: string;
+      skinHeadData?: string;
+    },
+    signal?: AbortSignal
+  ) =>
     apiRequest<AuthResponse>("/api/v1/auth/dev", {
       method: "POST",
       body: JSON.stringify(input),
+      signal,
     }),
 
   authMinecraft: (input: { mcAccessToken: string; skinHeadData?: string }) =>
@@ -239,8 +253,12 @@ export const riftBackendApi = {
       body: JSON.stringify(input),
     }),
 
-  bootstrap: (token: string) =>
-    apiRequest<BootstrapResponse>("/api/v1/bootstrap", { method: "GET" }, token),
+  bootstrap: (token: string, signal?: AbortSignal) =>
+    apiRequest<BootstrapResponse>(
+      "/api/v1/bootstrap",
+      { method: "GET", signal },
+      token
+    ),
 
   updateMyProfile: (
     token: string,
@@ -457,6 +475,23 @@ export const riftBackendApi = {
     apiRequest<{ likedByMe: boolean; likes: number }>(
       `/api/v1/packs/${encodeURIComponent(packId)}/like`,
       { method: "POST" },
+      token
+    ),
+
+  searchWallPosts: (
+    token: string,
+    input: {
+      wallOwnerId: string;
+      query: string;
+      before: WallCursor;
+      authorIds: string[];
+      packIds: string[];
+    },
+    signal: AbortSignal
+  ) =>
+    apiRequest<{ posts: WallPost[]; hasMore: boolean }>(
+      "/api/v1/posts/search",
+      { method: "POST", body: JSON.stringify(input), signal },
       token
     ),
 

@@ -482,6 +482,62 @@ pub async fn bootstrap(
     }
 
     // 7. Wall posts & comments
+    let posts = fetch_wall_posts(&state, &auth.id, None).await?;
+
+    let equipped_accessories = fetch_equipped_for_user(&state, &auth.id).await?;
+
+    Ok(Json(BootstrapResponse {
+        me,
+        my_profile,
+        players,
+        packs,
+        posts,
+        messages,
+        pinned_message_by_peer,
+        equipped_accessories,
+    }))
+}
+
+const SEARCH_PAGE_SIZE: i64 = 30;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WallCursor {
+    created_at: DateTime<Utc>,
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WallSearch {
+    wall_owner_id: String,
+    query: String,
+    // Match the same player and modpack names the viewer can see locally.
+    author_ids: Vec<String>,
+    pack_ids: Vec<String>,
+    before: Option<WallCursor>,
+}
+
+pub async fn search_wall_posts(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(mut search): Json<WallSearch>,
+) -> ApiResult<Json<Value>> {
+    search.query = search.query.trim().to_lowercase();
+    if search.query.is_empty() || search.author_ids.len() > 1000 || search.pack_ids.len() > 1000 {
+        return Err(ApiError::BadRequest("Invalid wall search".into()));
+    }
+    let mut posts = fetch_wall_posts(&state, &auth.id, Some(&search)).await?;
+    let has_more = posts.len() > SEARCH_PAGE_SIZE as usize;
+    posts.truncate(SEARCH_PAGE_SIZE as usize);
+    Ok(Json(json!({ "posts": posts, "hasMore": has_more })))
+}
+
+async fn fetch_wall_posts(
+    state: &AppState,
+    viewer_id: &str,
+    search: Option<&WallSearch>,
+) -> ApiResult<Vec<WallPost>> {
     let post_rows = sqlx::query_as::<
         _,
         (
@@ -506,11 +562,25 @@ pub async fn bootstrap(
                EXISTS(SELECT 1 FROM wall_post_likes l WHERE l.post_id = wp.id AND l.user_id = $1) AS liked_by_me,
                wp.formatted_html
         FROM wall_posts wp
-        ORDER BY wp.created_at DESC
-        LIMIT 250
+        WHERE $2::text IS NULL OR (
+            COALESCE(wp.wall_owner_id, wp.author_id) = $2
+            AND ($3::timestamptz IS NULL OR (wp.created_at, wp.id) < ($3, $4::text))
+            AND (strpos(lower(wp.text), $5) > 0
+                 OR wp.author_id = ANY($6::text[])
+                 OR wp.attached_pack_id = ANY($7::text[]))
+        )
+        ORDER BY wp.created_at DESC, wp.id DESC
+        LIMIT $8
         "#,
     )
-    .bind(&auth.id)
+    .bind(viewer_id)
+    .bind(search.map(|s| s.wall_owner_id.as_str()))
+    .bind(search.and_then(|s| s.before.as_ref()).map(|c| c.created_at))
+    .bind(search.and_then(|s| s.before.as_ref()).map(|c| c.id.as_str()))
+    .bind(search.map(|s| s.query.as_str()))
+    .bind(search.map(|s| s.author_ids.as_slice()))
+    .bind(search.map(|s| s.pack_ids.as_slice()))
+    .bind(if search.is_some() { SEARCH_PAGE_SIZE + 1 } else { 250 })
     .fetch_all(&state.db)
     .await?;
 
@@ -544,7 +614,7 @@ pub async fn bootstrap(
             "#,
         )
         .bind(&post_ids)
-        .bind(&auth.id)
+        .bind(viewer_id)
         .fetch_all(&state.db)
         .await?
     };
@@ -587,18 +657,7 @@ pub async fn bootstrap(
         })
         .collect();
 
-    let equipped_accessories = fetch_equipped_for_user(&state, &auth.id).await?;
-
-    Ok(Json(BootstrapResponse {
-        me,
-        my_profile,
-        players,
-        packs,
-        posts,
-        messages,
-        pinned_message_by_peer,
-        equipped_accessories,
-    }))
+    Ok(posts)
 }
 
 #[derive(Deserialize)]

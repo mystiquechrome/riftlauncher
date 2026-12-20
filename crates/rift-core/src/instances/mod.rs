@@ -71,6 +71,7 @@ pub struct Instance {
     pub companion_enabled: bool,
     pub mc_options_mode: McOptionsMode,
     pub mc_options_applied: bool,
+    pub modpack_source: Option<String>,
     pub modpack_project_id: Option<String>,
     pub modpack_version_id: Option<String>,
     pub modpack_version_name: Option<String>,
@@ -217,6 +218,7 @@ fn row_to_instance(row: &rusqlite::Row<'_>, paths: &AppPaths) -> rusqlite::Resul
         modpack_project_id: row.get(25)?,
         modpack_version_id: row.get(26)?,
         modpack_version_name: row.get(27)?,
+        modpack_source: row.get(28)?,
         playtime_seconds: row.get(19)?,
         last_played_at: row.get(20)?,
         created_at: row.get(21)?,
@@ -229,7 +231,7 @@ const INSTANCE_SELECT: &str = "SELECT id, name, mc_version, loader, loader_versi
         java_path, window_width, window_height, fullscreen, pre_launch_hook, post_exit_hook, env_vars,
         icon_accent, icon_data, description, is_favorite, companion_enabled, playtime_seconds,
         last_played_at, created_at, updated_at, mc_options_mode, mc_options_applied,
-        modpack_project_id, modpack_version_id, modpack_version_name
+        modpack_project_id, modpack_version_id, modpack_version_name, modpack_source
  FROM instances";
 
 pub fn list_instances(db: &Database, paths: &AppPaths) -> RiftResult<Vec<Instance>> {
@@ -276,6 +278,7 @@ pub fn set_instance_modpack_meta(
     db: &Database,
     paths: &AppPaths,
     id: &str,
+    source: Option<&str>,
     project_id: Option<&str>,
     version_id: Option<&str>,
     version_name: Option<&str>,
@@ -284,9 +287,9 @@ pub fn set_instance_modpack_meta(
     db.with_conn(|conn| {
         conn.execute(
             "UPDATE instances
-             SET modpack_project_id = ?1, modpack_version_id = ?2, modpack_version_name = ?3, updated_at = ?4
-             WHERE id = ?5",
-            params![project_id, version_id, version_name, now, id],
+             SET modpack_source = ?1, modpack_project_id = ?2, modpack_version_id = ?3, modpack_version_name = ?4, updated_at = ?5
+             WHERE id = ?6",
+            params![source, project_id, version_id, version_name, now, id],
         )?;
         Ok(())
     })?;
@@ -522,9 +525,9 @@ pub fn duplicate_instance(
                 java_path, window_width, window_height, fullscreen, pre_launch_hook, post_exit_hook, env_vars,
                 icon_accent, icon_data, description, is_favorite, companion_enabled,
                 mc_options_mode, mc_options_applied,
-                modpack_project_id, modpack_version_id, modpack_version_name,
+                modpack_source, modpack_project_id, modpack_version_id, modpack_version_name,
                 playtime_seconds, last_played_at, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 0, ?18, ?19, ?20, ?21, ?22, ?23, 0, NULL, ?24, ?25)",
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 0, ?18, ?19, ?20, ?21, ?22, ?23, ?24, 0, NULL, ?25, ?26)",
             params![
                 new_id,
                 candidate,
@@ -546,6 +549,7 @@ pub fn duplicate_instance(
                 if source.companion_enabled { 1 } else { 0 },
                 source.mc_options_mode.as_str(),
                 if source.mc_options_applied { 1 } else { 0 },
+                source.modpack_source,
                 source.modpack_project_id,
                 source.modpack_version_id,
                 source.modpack_version_name,

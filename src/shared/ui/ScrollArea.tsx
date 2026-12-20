@@ -16,6 +16,8 @@ interface ScrollAreaProps {
   trackInset?: number;
   /** Subtle top/bottom fade mask when content overflows. */
   fadeEdges?: boolean;
+  /** Custom top edge fade height (px) when fadeEdges is enabled. Defaults to 12. */
+  topFadeHeight?: number;
   /** Optional external ref to the underlying scrollable viewport element. */
   viewportRef?: RefObject<HTMLDivElement | null>;
 }
@@ -27,6 +29,7 @@ export function ScrollArea({
   contentClassName = "",
   trackInset = 6,
   fadeEdges = false,
+  topFadeHeight = 12,
   viewportRef: externalRef,
 }: ScrollAreaProps) {
   const internalRef = useRef<HTMLDivElement>(null);
@@ -175,11 +178,15 @@ export function ScrollArea({
 
   const maskImage = (() => {
     if (!fadeEdges || (!edgeFade.top && !edgeFade.bottom)) return undefined;
+    const topStop =
+      topFadeHeight > 12
+        ? `transparent 0px, rgba(0, 0, 0, 0.25) ${Math.round(topFadeHeight * 0.48)}px, black ${topFadeHeight}px`
+        : `transparent 0px, black ${topFadeHeight}px`;
     if (edgeFade.top && edgeFade.bottom) {
-      return "linear-gradient(to bottom, transparent 0px, black 12px, black calc(100% - 14px), transparent 100%)";
+      return `linear-gradient(to bottom, ${topStop}, black calc(100% - 14px), transparent 100%)`;
     }
     if (edgeFade.top) {
-      return "linear-gradient(to bottom, transparent 0px, black 12px, black 100%)";
+      return `linear-gradient(to bottom, ${topStop}, black 100%)`;
     }
     return "linear-gradient(to bottom, black 0px, black calc(100% - 14px), transparent 100%)";
   })();

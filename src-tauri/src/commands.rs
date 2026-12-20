@@ -15,6 +15,9 @@ use rift_core::content::{
     self, InstalledResourcePack, InstalledShaderPack, ScreenshotItem, WorldBackupResult,
     WorldSummary,
 };
+use rift_core::curseforge::{
+    self, CurseForgeApiKeyStatus, ImportCurseForgeZipInput, InstallCurseForgeModpackInput,
+};
 use rift_core::diagnostics::{self, CrashDiagnosis, InstanceLogContent, InstanceLogFile};
 use rift_core::instances::{
     self, CreateInstanceInput, InstalledMod, Instance, ModLoader, UpdateInstanceInput,
@@ -247,14 +250,30 @@ pub async fn check_instance_mod_updates(
     instance_id: String,
 ) -> Result<Vec<ModUpdateInfo>, String> {
     let instance = instances::get_instance(&core.db, &core.paths, &instance_id).map_err(map_err)?;
-    modrinth::check_instance_mod_updates(
-        &core.paths,
-        &instance_id,
-        &instance.mc_version,
-        &instance.loader,
-    )
-    .await
-    .map_err(map_err)
+    let (mr_res, cf_updates) = tokio::join!(
+        modrinth::check_instance_mod_updates(
+            &core.paths,
+            &instance_id,
+            &instance.mc_version,
+            &instance.loader,
+        ),
+        curseforge::check_instance_mod_updates(
+            &core.db,
+            &core.paths,
+            &instance_id,
+            &instance.mc_version,
+            &instance.loader,
+        )
+    );
+    let mut updates = mr_res.map_err(map_err)?;
+    let mut seen_files: HashSet<String> = updates.iter().map(|u| u.file_name.clone()).collect();
+    for cf_item in cf_updates {
+        if seen_files.insert(cf_item.file_name.clone()) {
+            updates.push(cf_item);
+        }
+    }
+    updates.sort_by(|a, b| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()));
+    Ok(updates)
 }
 
 #[tauri::command]
@@ -264,15 +283,84 @@ pub async fn update_instance_mods(
     targets: Vec<ModUpdateTarget>,
 ) -> Result<BatchModUpdateResult, String> {
     let instance = instances::get_instance(&core.db, &core.paths, &instance_id).map_err(map_err)?;
-    modrinth::update_instance_mods(
-        &core.paths,
-        &instance_id,
-        &instance.mc_version,
-        &instance.loader,
-        targets,
-    )
-    .await
-    .map_err(map_err)
+    let (cf_targets, mr_targets): (Vec<_>, Vec<_>) = targets
+        .into_iter()
+        .partition(|t| t.source.eq_ignore_ascii_case("curseforge"));
+
+    let mut updated_count = 0usize;
+    let mut failed = Vec::new();
+
+    if !mr_targets.is_empty() {
+        let mr_res = modrinth::update_instance_mods(
+            &core.paths,
+            &instance_id,
+            &instance.mc_version,
+            &instance.loader,
+            mr_targets,
+        )
+        .await
+        .map_err(map_err)?;
+        updated_count += mr_res.updated_count;
+        failed.extend(mr_res.failed);
+    }
+
+    if !cf_targets.is_empty() {
+        let mods_dir = core.paths.instance_dir(&instance_id).join("mods");
+        for target in cf_targets {
+            let existing_sources = instances::read_mod_sources(&mods_dir);
+            let canonical = target
+                .file_name
+                .strip_suffix(".disabled")
+                .unwrap_or(&target.file_name);
+            let prev_meta = existing_sources.get(canonical).cloned();
+            let was_tracked = prev_meta
+                .as_ref()
+                .is_some_and(|s| s.source == "curseforge" && s.project_id == target.project_id);
+
+            match curseforge::install_mod(
+                &core.db,
+                &core.paths,
+                &instance_id,
+                &instance.mc_version,
+                &instance.loader,
+                &target.project_id,
+                Some(&target.version_id),
+                prev_meta.as_ref().and_then(|s| s.slug.clone()),
+                prev_meta.as_ref().and_then(|s| s.title.clone()),
+                prev_meta.as_ref().and_then(|s| s.icon_url.clone()),
+                None,
+            )
+            .await
+            {
+                Ok(res) => {
+                    if !was_tracked && res.installed_file != target.file_name {
+                        let old_path = mods_dir.join(&target.file_name);
+                        if old_path.is_file() {
+                            let _ = std::fs::remove_file(old_path);
+                        }
+                    }
+                    if !target.enabled {
+                        let _ = instances::toggle_instance_mod(
+                            &core.paths,
+                            &instance_id,
+                            &res.installed_file,
+                        );
+                    }
+                    updated_count += 1;
+                }
+                Err(err) => {
+                    failed.push(format!("{}: {err}", target.file_name));
+                }
+            }
+        }
+    }
+
+    let mods = instances::list_instance_mods(&core.paths, &instance_id).map_err(map_err)?;
+    Ok(BatchModUpdateResult {
+        updated_count,
+        failed,
+        mods,
+    })
 }
 
 #[tauri::command]
@@ -516,7 +604,7 @@ pub async fn modrinth_get_modpack_versions(
 #[tauri::command]
 pub async fn inspect_mrpack(file_path: String) -> Result<MrpackInspectInfo, String> {
     tokio::task::spawn_blocking(move || {
-        modrinth::inspect_mrpack(std::path::Path::new(&file_path))
+        curseforge::inspect_modpack_archive(std::path::Path::new(&file_path))
     })
     .await
     .map_err(map_err)?
@@ -599,6 +687,217 @@ pub async fn modrinth_install_mod(
         slug,
         title,
         icon_url,
+        Some(progress_sink),
+    )
+    .await
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub fn curseforge_get_api_key_status(core: State<'_, RiftCore>) -> CurseForgeApiKeyStatus {
+    curseforge::get_api_key_status(&core.db)
+}
+
+#[tauri::command]
+pub fn curseforge_save_api_key(
+    core: State<'_, RiftCore>,
+    api_key: Option<String>,
+) -> Result<CurseForgeApiKeyStatus, String> {
+    curseforge::save_api_key(&core.db, api_key.as_deref()).map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn curseforge_search_mods(
+    core: State<'_, RiftCore>,
+    params: ModrinthSearchParams,
+) -> Result<ModrinthSearchResult, String> {
+    curseforge::search_mods(&core.db, params)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn curseforge_search_modpacks(
+    core: State<'_, RiftCore>,
+    params: ModrinthSearchParams,
+) -> Result<ModrinthSearchResult, String> {
+    curseforge::search_modpacks(&core.db, params)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn curseforge_search_resourcepacks(
+    core: State<'_, RiftCore>,
+    params: ModrinthSearchParams,
+) -> Result<ModrinthSearchResult, String> {
+    curseforge::search_resourcepacks(&core.db, params)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn curseforge_search_shaders(
+    core: State<'_, RiftCore>,
+    params: ModrinthSearchParams,
+) -> Result<ModrinthSearchResult, String> {
+    curseforge::search_shaders(&core.db, params)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn curseforge_get_project(
+    core: State<'_, RiftCore>,
+    project_id: String,
+) -> Result<ModrinthProjectDetails, String> {
+    curseforge::get_project(&core.db, &project_id)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn curseforge_get_project_versions(
+    core: State<'_, RiftCore>,
+    project_id: String,
+    mc_version: Option<String>,
+    loader: Option<ModLoader>,
+) -> Result<Vec<ModrinthVersion>, String> {
+    curseforge::get_project_versions(&core.db, &project_id, mc_version.as_deref(), loader.as_ref())
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn curseforge_get_modpack_versions(
+    core: State<'_, RiftCore>,
+    project_id: String,
+    mc_version: Option<String>,
+    loader: Option<ModLoader>,
+) -> Result<Vec<ModrinthVersion>, String> {
+    curseforge::get_modpack_versions(&core.db, &project_id, mc_version.as_deref(), loader.as_ref())
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn curseforge_get_content_versions(
+    core: State<'_, RiftCore>,
+    project_id: String,
+    mc_version: Option<String>,
+) -> Result<Vec<ModrinthVersion>, String> {
+    curseforge::get_content_versions(&core.db, &project_id, mc_version.as_deref())
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn curseforge_install_mod(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    project_id: String,
+    version_id: Option<String>,
+    slug: Option<String>,
+    title: Option<String>,
+    icon_url: Option<String>,
+    on_progress: Channel<modrinth::ModInstallProgress>,
+) -> Result<ModrinthInstallResult, String> {
+    let instance = instances::get_instance(&core.db, &core.paths, &instance_id).map_err(map_err)?;
+    let progress_sink: modrinth::ModInstallProgressSink = Arc::new(move |progress| {
+        let _ = on_progress.send(progress);
+    });
+    curseforge::install_mod(
+        &core.db,
+        &core.paths,
+        &instance_id,
+        &instance.mc_version,
+        &instance.loader,
+        &project_id,
+        version_id.as_deref(),
+        slug,
+        title,
+        icon_url,
+        Some(progress_sink),
+    )
+    .await
+    .map_err(map_err)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn curseforge_install_content_pack(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+    kind: ContentPackKind,
+    project_id: String,
+    version_id: Option<String>,
+    slug: Option<String>,
+    title: Option<String>,
+    icon_url: Option<String>,
+    on_progress: Channel<modrinth::ModInstallProgress>,
+) -> Result<ContentInstallResult, String> {
+    let instance = instances::get_instance(&core.db, &core.paths, &instance_id).map_err(map_err)?;
+    let progress_sink: modrinth::ModInstallProgressSink = Arc::new(move |progress| {
+        let _ = on_progress.send(progress);
+    });
+    curseforge::install_content_pack(
+        &core.db,
+        &core.paths,
+        &instance_id,
+        &instance.mc_version,
+        kind,
+        &project_id,
+        version_id.as_deref(),
+        slug,
+        title,
+        icon_url,
+        Some(progress_sink),
+    )
+    .await
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn curseforge_install_modpack(
+    app: AppHandle,
+    core: State<'_, RiftCore>,
+    input: InstallCurseForgeModpackInput,
+) -> Result<Instance, String> {
+    let app_handle = app.clone();
+    let progress_sink: ModpackProgressSink =
+        Arc::new(move |payload: ModpackImportProgress| {
+            let _ = app_handle.emit("rift://modpack-import-progress", payload);
+        });
+
+    curseforge::install_curseforge_modpack(
+        &core.db,
+        &core.paths,
+        Arc::clone(&core.modpack_imports),
+        input,
+        Some(progress_sink),
+    )
+    .await
+    .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn import_curseforge_zip(
+    app: AppHandle,
+    core: State<'_, RiftCore>,
+    input: ImportCurseForgeZipInput,
+) -> Result<Instance, String> {
+    let app_handle = app.clone();
+    let progress_sink: ModpackProgressSink =
+        Arc::new(move |payload: ModpackImportProgress| {
+            let _ = app_handle.emit("rift://modpack-import-progress", payload);
+        });
+
+    curseforge::import_curseforge_zip(
+        &core.db,
+        &core.paths,
+        Arc::clone(&core.modpack_imports),
+        input,
         Some(progress_sink),
     )
     .await

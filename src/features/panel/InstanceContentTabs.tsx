@@ -39,6 +39,7 @@ import type {
 import { launchInstanceSession } from "@/app/launch";
 import { useLauncherStore, useT } from "@/app/store";
 import { ModrinthMark } from "@/shared/ui/ModrinthMark";
+import { CurseForgeMark } from "@/shared/ui/CurseForgeMark";
 import { ContentEmptyState } from "@/shared/ui/ContentEmptyState";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import {
@@ -210,6 +211,14 @@ function PackMetadata({ pack }: { pack: InstalledPack }) {
           className="h-5 px-1.5 rounded-md bg-[#1bd96a]/10 border border-[#1bd96a]/20 text-[#1bd96a] inline-flex items-center"
         >
           <ModrinthMark className="w-2.5 h-2.5" />
+        </span>
+      )}
+      {pack.source === "curseforge" && (
+        <span
+          title="CurseForge"
+          className="h-5 px-1.5 rounded-md bg-[#f16436]/12 border border-[#f16436]/25 text-[#f16436] inline-flex items-center"
+        >
+          <CurseForgeMark className="w-2.5 h-2.5" />
         </span>
       )}
       {"packFormat" in pack && pack.packFormat !== null && (
@@ -426,6 +435,7 @@ export function InstalledPacksTab({ instance, kind, mods, sectionActions }: Inst
     }
     openProjectInCatalog(kind, {
       instanceId: instance.id,
+      source: pack.source === "curseforge" ? "curseforge" : "modrinth",
       projectId: pack.projectId,
       modId: null,
       displayName: pack.displayName,

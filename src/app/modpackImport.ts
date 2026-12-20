@@ -24,6 +24,7 @@ export interface StartModrinthModpackOptions {
 }
 
 export interface StartLocalMrpackOptions {
+  format?: "mrpack" | "curseforge" | string;
   filePath: string;
   title: string;
   subtitle?: string | null;
@@ -116,6 +117,59 @@ export function startModrinthModpackImport(
   return importId;
 }
 
+export function startCurseForgeModpackImport(
+  queryClient: QueryClient,
+  options: StartModrinthModpackOptions
+): string {
+  const importId = crypto.randomUUID();
+  const initialProgress: ModpackImportProgressEvent = {
+    importId,
+    stage: "resolving",
+    progress: 3,
+    completedFiles: 0,
+    totalFiles: 0,
+    currentFile: null,
+  };
+
+  const store = useLauncherStore.getState();
+  store.resetCreateInstanceDraft();
+  store.startModpackImport(
+    {
+      importId,
+      title: options.title,
+      subtitle: options.subtitle ?? null,
+      iconSrc: options.iconUrl ?? null,
+      iconAccent: options.iconAccent ?? "#f16436",
+      loader: options.displayLoader ?? options.loader ?? null,
+      progress: initialProgress,
+      cancelling: false,
+      startedAt: Date.now(),
+    },
+    true
+  );
+
+  void riftApi
+    .installCurseForgeModpack({
+      importId,
+      projectId: options.projectId,
+      versionId: options.versionId ?? null,
+      mcVersion: options.mcVersion ?? null,
+      loader: options.loader ?? null,
+      name: options.title,
+      description: options.description ?? null,
+      iconUrl: options.iconUrl ?? null,
+      iconAccent: options.iconAccent ?? "#f16436",
+      mcOptionsMode: options.mcOptionsMode ?? null,
+      onPreviewProgress: (ev) => {
+        useLauncherStore.getState().updateModpackImportProgress(ev);
+      },
+    })
+    .then((created) => handleImportSuccess(queryClient, importId, created))
+    .catch((err) => handleImportError(importId, err));
+
+  return importId;
+}
+
 export function startLocalMrpackImport(
   queryClient: QueryClient,
   options: StartLocalMrpackOptions
@@ -147,19 +201,34 @@ export function startLocalMrpackImport(
     true
   );
 
-  void riftApi
-    .importMrpack({
-      importId,
-      filePath: options.filePath,
-      name: options.title,
-      description: options.description ?? null,
-      iconAccent: options.iconAccent ?? null,
-      iconData: options.iconData ?? null,
-      mcOptionsMode: options.mcOptionsMode ?? null,
-      onPreviewProgress: (ev) => {
-        useLauncherStore.getState().updateModpackImportProgress(ev);
-      },
-    })
+  const importPromise =
+    options.format === "curseforge"
+      ? riftApi.importCurseForgeZip({
+          importId,
+          filePath: options.filePath,
+          name: options.title,
+          description: options.description ?? null,
+          iconAccent: options.iconAccent ?? null,
+          iconData: options.iconData ?? null,
+          mcOptionsMode: options.mcOptionsMode ?? null,
+          onPreviewProgress: (ev) => {
+            useLauncherStore.getState().updateModpackImportProgress(ev);
+          },
+        })
+      : riftApi.importMrpack({
+          importId,
+          filePath: options.filePath,
+          name: options.title,
+          description: options.description ?? null,
+          iconAccent: options.iconAccent ?? null,
+          iconData: options.iconData ?? null,
+          mcOptionsMode: options.mcOptionsMode ?? null,
+          onPreviewProgress: (ev) => {
+            useLauncherStore.getState().updateModpackImportProgress(ev);
+          },
+        });
+
+  void importPromise
     .then((created) => handleImportSuccess(queryClient, importId, created))
     .catch((err) => handleImportError(importId, err));
 

@@ -86,7 +86,11 @@ export interface WallPostImage {
   title?: string;
 }
 
+export type WallCursor = Pick<WallPost, "id" | "createdAt">;
+
 export interface WallPost {
+  /** Older search hits share the live store for likes, edits and comments. */
+  searchOnly?: boolean;
   id: string;
   authorId: string;
   wallOwnerId: string;

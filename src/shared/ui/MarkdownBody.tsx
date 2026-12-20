@@ -82,6 +82,28 @@ function preprocessMarkdown(raw: string): string {
       .replace(/\r\n?/g, "\n")
       // Remove HTML comments
       .replace(/<!--[\s\S]*?-->/g, "")
+      // Convert YouTube iframes commonly embedded in CurseForge descriptions into clickable links
+      .replace(
+        /<iframe\b[^>]*src\s*=\s*["'](https?:\/\/(?:www\.)?(?:youtube\.com\/embed\/|youtu\.be\/)([^"'?&]+))[^"']*["'][^>]*>[\s\S]*?<\/iframe>/gi,
+        (_, _fullSrc, videoId) =>
+          `\n\n[YouTube video](https://www.youtube.com/watch?v=${String(videoId)})\n\n`
+      )
+      // Strip remaining non-renderable iframes/scripts/styles safely
+      .replace(/<(iframe|script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+      // Convert <pre><code>...</code></pre> or <pre>...</pre> into fenced code blocks
+      .replace(
+        /<pre\b[^>]*>(?:\s*<code\b[^>]*>)?([\s\S]*?)(?:<\/code>\s*)?<\/pre>/gi,
+        (_, inner) => `\n\n\`\`\`\n${decodeHtmlEntities(String(inner)).trim()}\n\`\`\`\n\n`
+      )
+      // Convert <blockquote> into markdown blockquotes
+      .replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (_, inner) => {
+        const lines = String(inner)
+          .replace(/<\/?(?:p|div)\b[^>]*>/gi, "\n")
+          .trim()
+          .split("\n")
+          .map((l) => `> ${l.trim()}`);
+        return `\n\n${lines.join("\n")}\n\n`;
+      })
       // Convert HTML headings to markdown headings on their own lines
       .replace(
         /<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi,

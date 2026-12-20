@@ -721,7 +721,7 @@ export function PlayerChatPanel({
           }
         }
       }}
-      className="h-full flex flex-col min-h-0 relative"
+      className="h-full flex flex-col min-h-0 relative px-4 pb-4"
     >
       {/* Drag & Drop visual overlay */}
       {chatDragOver && (
@@ -736,7 +736,7 @@ export function PlayerChatPanel({
 
       {/* Telegram-style Pinned Strip (only shown when a message is pinned) */}
       {pinnedMsg && !attachmentsOpen && (
-        <div className="pb-2 mb-1 border-b border-white/[0.055] flex items-center gap-2 shrink-0 mx-auto w-full max-w-[960px]">
+        <div className="pt-[68px] pb-2 mb-1 border-b border-white/[0.055] flex items-center gap-2 shrink-0 mx-auto w-full max-w-[960px]">
           <div className="min-w-0 flex-1 flex items-center gap-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.055] border border-white/[0.06] px-2.5 py-1.5 transition-colors">
             <button
               type="button"
@@ -779,7 +779,7 @@ export function PlayerChatPanel({
 
       {/* Main Chat Area OR Telegram-style Shared Attachments Drawer */}
       {attachmentsOpen ? (
-        <div className="flex-1 min-h-0 flex flex-col view-enter">
+        <div className="pt-[68px] flex-1 min-h-0 flex flex-col view-enter">
           <div className="py-2 flex items-center justify-center gap-2 shrink-0">
             <div className={SEGMENT_TRACK}>
               <button
@@ -981,8 +981,9 @@ export function PlayerChatPanel({
           className="h-full"
           viewportRef={viewportRef}
           viewportClassName="pl-1 pr-3.5"
-          contentClassName="py-2.5 mx-auto w-full max-w-[960px]"
+          contentClassName={`${pinnedMsg ? "py-2.5" : "pt-[68px] pb-2.5"} mx-auto w-full max-w-[960px]`}
           fadeEdges
+          topFadeHeight={pinnedMsg ? 12 : 74}
         >
           {thread.length === 0 && (
             <div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-12">

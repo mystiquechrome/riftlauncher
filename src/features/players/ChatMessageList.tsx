@@ -1,7 +1,12 @@
-import { Fragment, memo, useMemo, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useLauncherStore, useT } from "@/app/store";
 import { formatFileSize } from "@/shared/i18n";
-import { getFixedMenuCoords } from "@/shared/zoom";
+import {
+  getFixedAnchorRect,
+  getFixedMenuCoords,
+  getFixedViewportSize,
+} from "@/shared/zoom";
 import {
   Check,
   CheckCheck,
@@ -18,12 +23,14 @@ import {
 } from "@/shared/ui/icons";
 import type { LightboxImageItem } from "@/shared/ui/ImageLightbox";
 import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
+import { POPOVER_SURFACE } from "@/shared/ui/ui";
 import { resolveRiftMediaUrl } from "./backendApi";
 import { useSocialStore } from "./socialStore";
 import { formatClockTime, formatDayDivider } from "./time";
 import type { DirectMessage, PlayerProfile } from "./types";
 
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "🔥", "👀", "💀"] as const;
+const MAX_STACK_EMOJIS = 3;
 
 export interface MsgContextMenu {
   key: string;
@@ -129,6 +136,43 @@ export const ChatMessageList = memo(function ChatMessageList({
     () => new Set(thread.map((m) => m.clientKey ?? m.id))
   );
   const [reactionBarKey, setReactionBarKey] = useState<string | null>(null);
+  const [openStackPopover, setOpenStackPopover] = useState<{
+    msgId: string;
+    rect: {
+      top: number;
+      bottom: number;
+      left: number;
+      right: number;
+      width: number;
+      height: number;
+    };
+    isOwn: boolean;
+  } | null>(null);
+  const stackPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openStackPopover) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && stackPopoverRef.current?.contains(target)) return;
+      if (target?.closest(`[data-reaction-stack-btn="${openStackPopover.msgId}"]`)) {
+        return;
+      }
+      setOpenStackPopover(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenStackPopover(null);
+    };
+    const handleScroll = () => setOpenStackPopover(null);
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("scroll", handleScroll, true);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [openStackPopover]);
 
   // Group messages with day dividers and consecutive-message metadata
   const renderedItems = useMemo(() => {
@@ -187,7 +231,81 @@ export const ChatMessageList = memo(function ChatMessageList({
     [thread]
   );
 
-  return renderedItems.map((entry) => {
+  const activePopoverMsg = openStackPopover
+    ? messagesById.get(openStackPopover.msgId) ?? null
+    : null;
+  const activePopoverReactions = useMemo(() => {
+    const raw = activePopoverMsg?.reactions ?? [];
+    return raw.length > 1
+      ? [...raw].sort((a, b) => b.userIds.length - a.userIds.length)
+      : raw;
+  }, [activePopoverMsg]);
+
+  useEffect(() => {
+    if (openStackPopover && activePopoverReactions.length < 2) {
+      setOpenStackPopover(null);
+    }
+  }, [openStackPopover, activePopoverReactions.length]);
+
+  const popoverPortal = (() => {
+    if (!openStackPopover || activePopoverReactions.length < 2) return null;
+    const { width: vw, height: vh } = getFixedViewportSize();
+    const estW = Math.min(
+      300,
+      Math.max(120, activePopoverReactions.length * 46 + 16)
+    );
+    const left = openStackPopover.isOwn
+      ? Math.max(12, Math.min(openStackPopover.rect.left, vw - estW - 12))
+      : Math.max(12, Math.min(openStackPopover.rect.right - estW, vw - estW - 12));
+    const openAbove = openStackPopover.rect.top >= 76;
+    const posStyle: React.CSSProperties = openAbove
+      ? { left, bottom: vh - openStackPopover.rect.top + 6 }
+      : { left, top: openStackPopover.rect.bottom + 6 };
+
+    return createPortal(
+      <div
+        ref={stackPopoverRef}
+        role="dialog"
+        aria-label={lang === "ru" ? "реакции" : "reactions"}
+        style={posStyle}
+        className={`fixed z-50 flex flex-wrap items-center gap-1 p-1.5 max-w-[min(320px,calc(100vw-24px))] ${POPOVER_SURFACE}`}
+      >
+        {activePopoverReactions.map((r) => {
+          const reactedByMe = Boolean(
+            r.userIds.includes("me") || (myUserId && r.userIds.includes(myUserId))
+          );
+          return (
+            <button
+              key={r.emoji}
+              type="button"
+              data-emoji-btn
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleReaction(openStackPopover.msgId, r.emoji);
+              }}
+              className={`h-6 px-2 rounded-full text-[11.5px] inline-flex items-center gap-1 border transition-colors cursor-pointer ${
+                reactedByMe
+                  ? "bg-accent/20 border-accent/45 text-(color:--text-primary)"
+                  : "bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.08] text-(color:--text-secondary)"
+              }`}
+            >
+              <span data-emoji className="leading-none">
+                {r.emoji}
+              </span>
+              <span className="text-[10.5px] font-mono tabular-nums">
+                {r.userIds.length}
+              </span>
+            </button>
+          );
+        })}
+      </div>,
+      document.body
+    );
+  })();
+
+  return (
+    <>
+      {renderedItems.map((entry) => {
     if (entry.kind === "day") {
       return (
         <div
@@ -239,6 +357,19 @@ export const ChatMessageList = memo(function ChatMessageList({
       : null;
     const inviteAddr = parseServerInviteAddress(msg.text);
     const reactions = msg.reactions ?? [];
+    const sortedReactions =
+      reactions.length > 1
+        ? [...reactions].sort((a, b) => b.userIds.length - a.userIds.length)
+        : reactions;
+    const stackPreview = sortedReactions.slice(0, MAX_STACK_EMOJIS);
+    const totalReactionsCount = reactions.reduce(
+      (sum, r) => sum + r.userIds.length,
+      0
+    );
+    const reactedByMeAny = reactions.some(
+      (r) =>
+        r.userIds.includes("me") || Boolean(myUserId && r.userIds.includes(myUserId))
+    );
 
     const packNeedsSync = Boolean(
       sharedPack &&
@@ -255,8 +386,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         !msg.videoUrl &&
         !sharedPack &&
         !msg.sharedPackId &&
-        !sharedPost &&
-        reactions.length === 0
+        !sharedPost
     );
 
     const inlineMetaSpacerPx =
@@ -312,7 +442,7 @@ export const ChatMessageList = memo(function ChatMessageList({
           initialKeys.has(rowKey)
             ? ""
             : "motion-safe:animate-[viewFade_140ms_ease-out]"
-        } ${spacingClass}`}
+        } ${spacingClass} ${reactions.length > 0 ? "mb-[11px]" : ""}`}
       >
         {/* Bubble */}
         <div
@@ -565,52 +695,96 @@ export const ChatMessageList = memo(function ChatMessageList({
             </button>
           )}
 
-          {/* Inline timestamp (pure text messages without reactions) OR Footer row */}
+          {/* Inline timestamp (pure text messages) OR Footer row */}
           {canInlineMeta ? (
             <div className="pointer-events-none select-none absolute right-2.5 bottom-[5.5px] h-[18px] flex items-center gap-1 text-[10px] leading-none text-white/45 tabular-nums">
               {timestampMeta}
             </div>
           ) : (
-            <div className="flex items-center justify-end gap-2 flex-wrap pt-0.5">
-              {reactions.length > 0 && (
-                <div className="flex items-center gap-1 flex-wrap mr-auto">
-                  {reactions.map((r) => {
-                    const reactedByMe = Boolean(
-                      r.userIds.includes("me") ||
-                        (myUserId && r.userIds.includes(myUserId))
-                    );
-                    return (
-                      <button
-                        key={r.emoji}
-                        type="button"
-                        disabled={isPending}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleReaction(msg.id, r.emoji);
-                        }}
-                        className={`h-5.5 px-1.5 rounded-full text-[11px] inline-flex items-center gap-1 border transition-colors cursor-pointer ${
-                          reactedByMe
-                            ? "bg-accent/18 border-accent/40 text-(color:--text-primary)"
-                            : "bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.08] text-(color:--text-secondary)"
-                        }`}
-                      >
-                        <span data-emoji className="leading-none">{r.emoji}</span>
-                        {r.userIds.length > 1 && (
-                          <span className="text-[10px] font-mono tabular-nums">
-                            {r.userIds.length}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-1 text-[10px] leading-none text-white/45 tabular-nums">
-                {timestampMeta}
-              </div>
+            <div className="flex items-center justify-end gap-1 text-[10px] leading-none text-white/45 tabular-nums pt-0.5">
+              {timestampMeta}
             </div>
           )}
+
+          {/* Borderless reactions anchored to the bubble corner (bare emoji for 1, frosted strip for 2+) */}
+          {reactions.length > 0 &&
+            (reactions.length === 1 && totalReactionsCount === 1 ? (
+              <button
+                type="button"
+                data-emoji-btn
+                data-reaction-stack-btn={msg.id}
+                disabled={isPending}
+                title={reactions[0].emoji}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleReaction(msg.id, reactions[0].emoji);
+                }}
+                style={{ filter: "drop-shadow(0 1px 3px rgba(0,0,0,0.75))" }}
+                className={`absolute -bottom-[9px] ${
+                  isOwn ? "-left-[5px]" : "-right-[5px]"
+                } z-10 inline-flex items-center justify-center transition-transform hover:scale-115 cursor-pointer`}
+              >
+                <span data-emoji className="text-[15px] leading-none">
+                  {reactions[0].emoji}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-emoji-btn
+                data-reaction-stack-btn={msg.id}
+                disabled={isPending}
+                aria-expanded={
+                  reactions.length >= 2
+                    ? openStackPopover?.msgId === msg.id
+                    : undefined
+                }
+                title={
+                  reactions.length === 1
+                    ? reactions[0].emoji
+                    : lang === "ru"
+                      ? "все реакции"
+                      : "all reactions"
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (reactions.length === 1) {
+                    onToggleReaction(msg.id, reactions[0].emoji);
+                    return;
+                  }
+                  const rect = getFixedAnchorRect(e.currentTarget);
+                  setOpenStackPopover((cur) =>
+                    cur?.msgId === msg.id ? null : { msgId: msg.id, rect, isOwn }
+                  );
+                }}
+                style={{
+                  backgroundColor: "rgba(24, 24, 24, 0.82)",
+                  backdropFilter: "blur(8px)",
+                  WebkitBackdropFilter: "blur(8px)",
+                  boxShadow: "0 2px 8px rgba(0, 0, 0, 0.45)",
+                }}
+                className={`absolute -bottom-[10px] ${
+                  isOwn ? "-left-[4px]" : "-right-[4px]"
+                } z-10 h-[19px] px-1.5 rounded-full inline-flex items-center gap-1 transition-transform hover:scale-[1.04] cursor-pointer`}
+              >
+                {stackPreview.map((r) => (
+                  <span
+                    key={r.emoji}
+                    data-emoji
+                    className="text-[11.5px] leading-none"
+                  >
+                    {r.emoji}
+                  </span>
+                ))}
+                <span
+                  className={`text-[10px] font-mono tabular-nums leading-none pl-0.5 ${
+                    reactedByMeAny ? "text-accent-text" : "text-white/75"
+                  }`}
+                >
+                  {totalReactionsCount}
+                </span>
+              </button>
+            ))}
         </div>
 
         {/* Hover quick-action cluster (Telegram-style: React / Reply / More) */}
@@ -680,5 +854,8 @@ export const ChatMessageList = memo(function ChatMessageList({
         )}
       </div>
     );
-  });
+  })}
+      {popoverPortal}
+    </>
+  );
 });

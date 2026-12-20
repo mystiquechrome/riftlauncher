@@ -521,7 +521,7 @@ pub fn pick_modpack_file() -> RiftResult<Option<String>> {
             .args([
                 "-e",
                 r#"try
-                    POSIX path of (choose file with prompt "Select Modrinth .mrpack file")
+                    POSIX path of (choose file with prompt "Select modpack archive (.mrpack or CurseForge .zip)")
                 on error number -128
                     ""
                 end try"#,
@@ -537,7 +537,7 @@ pub fn pick_modpack_file() -> RiftResult<Option<String>> {
     #[cfg(target_os = "windows")]
     {
         return run_windows_ps_dialog(
-            "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = 'Modrinth Modpack (*.mrpack)|*.mrpack|All Files (*.*)|*.*'; if ($d.ShowDialog() -eq 'OK') { $d.FileName }",
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = 'Modpack Archives (*.mrpack;*.zip)|*.mrpack;*.zip|Modrinth Modpack (*.mrpack)|*.mrpack|CurseForge Modpack (*.zip)|*.zip|All Files (*.*)|*.*'; if ($d.ShowDialog() -eq 'OK') { $d.FileName }",
         );
     }
 
@@ -546,9 +546,9 @@ pub fn pick_modpack_file() -> RiftResult<Option<String>> {
         if let Ok(output) = Command::new("zenity")
             .args([
                 "--file-selection",
-                "--file-filter=Modrinth Modpack (*.mrpack) | *.mrpack",
+                "--file-filter=Modpack Archives (*.mrpack, *.zip) | *.mrpack *.zip",
                 "--file-filter=All files | *",
-                "--title=Select Modrinth .mrpack file",
+                "--title=Select modpack archive (.mrpack or CurseForge .zip)",
             ])
             .output()
         {
@@ -562,7 +562,7 @@ pub fn pick_modpack_file() -> RiftResult<Option<String>> {
             .args([
                 "--getopenfilename",
                 ".",
-                "*.mrpack|Modrinth Modpack (*.mrpack)",
+                "*.mrpack *.zip|Modpack Archives (*.mrpack, *.zip)",
             ])
             .output()
         {
@@ -775,7 +775,7 @@ pub fn pick_save_mrpack_path(default_name: &str) -> RiftResult<Option<String>> {
             .args([
                 "--getsavefilename",
                 &suggested,
-                "*.mrpack|Modrinth Modpack (*.mrpack)",
+                "*.mrpack *.zip|Modpack Archives (*.mrpack, *.zip)",
             ])
             .output()
         {

@@ -171,6 +171,7 @@ async fn main() {
         )
         // Wall Posts & Comments
         .route("/api/v1/posts", post(routes::social::create_wall_post))
+        .route("/api/v1/posts/search", post(routes::social::search_wall_posts))
         .route(
             "/api/v1/posts/{id}",
             patch(routes::social::edit_wall_post).delete(routes::social::delete_wall_post),

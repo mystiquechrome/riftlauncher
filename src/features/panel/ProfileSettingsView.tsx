@@ -44,10 +44,15 @@ import {
   MIN_UI_SCALE,
 } from "@/shared/zoom";
 import { AccentColorPicker, RGB_ACCENTS } from "@/shared/ui/AccentColorPicker";
+import { CurseForgeMark } from "@/shared/ui/CurseForgeMark";
 import { RangeSlider } from "@/shared/ui/RangeSlider";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
 import { ConfirmMorphIconButton } from "@/shared/ui/ConfirmMorphButton";
+import {
+  CURSEFORGE_API_KEY_QUERY_KEY,
+  CURSEFORGE_CONSOLE_URL,
+} from "@/features/panel/CurseForgeApiKeySetup";
 
 const INTERFACE_ACCENTS = [DEFAULT_ACCENT_COLOR, RGB_ACCENTS[0], RGB_ACCENTS[2]];
 
@@ -105,6 +110,48 @@ export function ProfileSettingsView() {
     queryFn: riftApi.getDataDirInfo,
     staleTime: 30_000,
   });
+
+  const { data: cfKeyStatus } = useQuery({
+    queryKey: CURSEFORGE_API_KEY_QUERY_KEY,
+    queryFn: riftApi.getCurseForgeApiKeyStatus,
+    staleTime: 60_000,
+  });
+  const [cfKeyEditing, setCfKeyEditing] = useState(false);
+  const [cfKeyDraft, setCfKeyDraft] = useState("");
+  const [cfKeySaving, setCfKeySaving] = useState(false);
+
+  const handleSaveCfApiKey = async () => {
+    const trimmed = cfKeyDraft.trim();
+    if (!trimmed || cfKeySaving) return;
+    setCfKeySaving(true);
+    try {
+      const updated = await riftApi.saveCurseForgeApiKey(trimmed);
+      queryClient.setQueryData(CURSEFORGE_API_KEY_QUERY_KEY, updated);
+      setCfKeyDraft("");
+      setCfKeyEditing(false);
+      pushToast(t("cfApiKeySavedToast"));
+    } catch (err) {
+      pushToast(err, "error");
+    } finally {
+      setCfKeySaving(false);
+    }
+  };
+
+  const handleRemoveCfApiKey = async () => {
+    if (cfKeySaving) return;
+    setCfKeySaving(true);
+    try {
+      const updated = await riftApi.saveCurseForgeApiKey(null);
+      queryClient.setQueryData(CURSEFORGE_API_KEY_QUERY_KEY, updated);
+      setCfKeyDraft("");
+      setCfKeyEditing(false);
+      pushToast(t("cfApiKeyClearedToast"));
+    } catch (err) {
+      pushToast(err, "error");
+    } finally {
+      setCfKeySaving(false);
+    }
+  };
 
   const [installingJavaMajor, setInstallingJavaMajor] = useState<number | null>(
     null
@@ -967,6 +1014,94 @@ export function ProfileSettingsView() {
           </div>
 
           {/* Updates & version */}
+          {/* CurseForge API key */}
+          <div className="py-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <CurseForgeMark className="w-3.5 h-3.5 text-[#f16436] shrink-0" />
+                  <span className="text-[13px] font-medium text-(color:--text-primary)">
+                    {t("cfApiKeySettingsTitle")}
+                  </span>
+                  <span
+                    className={`text-[10.5px] px-1.5 py-0.5 rounded-md border leading-none ${
+                      cfKeyStatus?.configured
+                        ? "bg-[#f16436]/12 border-[#f16436]/25 text-[#f16436]"
+                        : "bg-white/[0.04] border-white/[0.07] text-(color:--text-muted)"
+                    }`}
+                  >
+                    {cfKeyStatus?.source === "saved"
+                      ? t("cfApiKeyConfiguredSaved")
+                      : cfKeyStatus?.source === "env"
+                        ? t("cfApiKeyConfiguredEnv")
+                        : cfKeyStatus?.source === "builtin"
+                          ? t("cfApiKeyConfiguredBuiltin")
+                          : t("cfApiKeyNotConfigured")}
+                  </span>
+                </div>
+                <p className="text-[11.5px] text-(color:--text-muted) mt-1 leading-relaxed">
+                  {t("cfApiKeySettingsDesc")}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void riftApi.openUrl(CURSEFORGE_CONSOLE_URL)}
+                  className={BTN_SECONDARY_SM}
+                >
+                  <span>{t("cfApiKeyGetKey")}</span>
+                  <ExternalLink className="w-3 h-3 opacity-65" />
+                </button>
+                {cfKeyStatus?.hasSavedKey && !cfKeyEditing && (
+                  <button
+                    type="button"
+                    disabled={cfKeySaving}
+                    onClick={() => void handleRemoveCfApiKey()}
+                    className="h-7 px-2.5 rounded-lg bg-red-500/10 hover:bg-red-500/18 border border-red-400/20 text-[11.5px] text-red-300 transition-colors cursor-pointer disabled:opacity-45"
+                  >
+                    {t("cfApiKeyRemove")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setCfKeyEditing((v) => !v)}
+                  className={BTN_SECONDARY_SM}
+                >
+                  {cfKeyEditing ? t("cancel") : t("cfApiKeyChange")}
+                </button>
+              </div>
+            </div>
+
+            {cfKeyEditing && (
+              <div className="flex items-center gap-2 pt-0.5">
+                <input
+                  type="password"
+                  value={cfKeyDraft}
+                  onChange={(e) => setCfKeyDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleSaveCfApiKey();
+                    }
+                  }}
+                  placeholder={t("cfApiKeyPlaceholder")}
+                  autoFocus
+                  className={`${INPUT_SM} flex-1 min-w-0 font-mono`}
+                />
+                <button
+                  type="button"
+                  disabled={!cfKeyDraft.trim() || cfKeySaving}
+                  onClick={() => void handleSaveCfApiKey()}
+                  className={`${BTN_PRIMARY_SM} shrink-0 disabled:opacity-45`}
+                >
+                  {cfKeySaving && <Loader2 className="w-3 h-3 animate-spin" />}
+                  <span>{t("save")}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
           <div className="py-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="text-[12px] text-(color:--text-muted) min-w-0">

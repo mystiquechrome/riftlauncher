@@ -45,6 +45,7 @@ import {
   type TranslationKey,
 } from "@/shared/i18n";
 import type {
+  CatalogSource,
   Instance,
   ModInstallProgress,
   ModrinthProjectDetails,
@@ -58,6 +59,8 @@ import {
   type ModrinthContentKind,
 } from "@/app/store";
 import { LoaderIcon } from "@/shared/ui/LoaderIcon";
+import { ModrinthMark } from "@/shared/ui/ModrinthMark";
+import { CurseForgeMark } from "@/shared/ui/CurseForgeMark";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import {
@@ -67,7 +70,13 @@ import {
   MENU_ITEM,
   MENU_ITEM_DANGER,
   POPOVER_SURFACE,
+  SEGMENT_TRACK,
+  segmentTabClass,
 } from "@/shared/ui/ui";
+import {
+  CURSEFORGE_API_KEY_QUERY_KEY,
+  CurseForgeApiKeySetup,
+} from "@/features/panel/CurseForgeApiKeySetup";
 import {
   CatalogCategoryFilter,
   CatalogFilterLayout,
@@ -132,6 +141,7 @@ const CATEGORIES_BY_KIND: Record<ModrinthContentKind, CatalogCategory[]> = {
 interface InstalledCatalogEntry {
   fileName: string;
   displayName: string;
+  source?: string | null;
   projectId: string | null;
   versionId: string | null;
   modId?: string | null;
@@ -334,14 +344,25 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
 }) {
   const { t, lang } = useT();
   const setPanelMode = useLauncherStore((s) => s.setPanelMode);
+  const catalogSource = useLauncherStore((s) => s.catalogSource);
+  const setCatalogSource = useLauncherStore((s) => s.setCatalogSource);
   const catalogTarget = useLauncherStore((s) => s.catalogTarget);
   const clearCatalogTarget = useLauncherStore((s) => s.clearCatalogTarget);
   const activeInstalls = useLauncherStore((s) => s.modInstalls[instance.id]);
   const pushToast = useLauncherStore((s) => s.pushToast);
   const queryClient = useQueryClient();
 
+  const isCurseForge = catalogSource === "curseforge";
   const isPackKind = catalogKind !== "mod";
   const activeCategories = CATEGORIES_BY_KIND[catalogKind];
+
+  const { data: cfKeyStatus } = useQuery({
+    queryKey: CURSEFORGE_API_KEY_QUERY_KEY,
+    queryFn: riftApi.getCurseForgeApiKeyStatus,
+    enabled: isCurseForge,
+    staleTime: 60_000,
+  });
+  const cfReady = !isCurseForge || Boolean(cfKeyStatus?.configured);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const sortMenuRef = useRef<HTMLDivElement>(null);
@@ -384,6 +405,21 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
     setFiltersOpen(false);
     filtersButtonRef.current?.focus();
   }, []);
+
+  const handleSourceChange = useCallback(
+    (next: CatalogSource) => {
+      if (next === catalogSource) return;
+      setCatalogSource(next);
+      setSelectedCategory(null);
+      setSelectedHit(null);
+      setExtraHits([]);
+      setDetailNoExactNotice(false);
+      setOpenedFromOverview(false);
+      setResolvingTarget(false);
+      setCatalogContextMenu(null);
+    },
+    [catalogSource, setCatalogSource]
+  );
 
   // Reset search state when switching instances or catalog content kind
   useEffect(() => {
@@ -640,10 +676,14 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
   const installedByProjectId = useMemo(() => {
     const map = new Map<string, InstalledCatalogEntry>();
     for (const m of installedItems) {
-      if (m.projectId) map.set(m.projectId, m);
+      if (!m.projectId) continue;
+      const itemSource = m.source === "curseforge" ? "curseforge" : "modrinth";
+      if (itemSource === catalogSource) {
+        map.set(m.projectId, m);
+      }
     }
     return map;
-  }, [installedItems]);
+  }, [installedItems, catalogSource]);
 
   const installedByModId = useMemo(() => {
     const map = new Map<string, InstalledCatalogEntry>();
@@ -666,6 +706,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
       : null;
   const mcVersionFilter = filterByMcVersion ? instance.mcVersion : null;
   const searchScope = JSON.stringify([
+    catalogSource,
     catalogKind,
     debouncedQuery,
     mcVersionFilter,
@@ -686,6 +727,15 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
         offset,
         limit: PAGE_SIZE,
       };
+      if (isCurseForge) {
+        if (catalogKind === "resourcepack") {
+          return riftApi.searchCurseForgeResourcepacks(params);
+        }
+        if (catalogKind === "shader") {
+          return riftApi.searchCurseForgeShaders(params);
+        }
+        return riftApi.searchCurseForgeMods(params);
+      }
       if (catalogKind === "resourcepack") {
         return riftApi.searchModrinthResourcepacks(params);
       }
@@ -695,6 +745,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
       return riftApi.searchModrinthMods(params);
     },
     [
+      isCurseForge,
       catalogKind,
       debouncedQuery,
       mcVersionFilter,
@@ -713,7 +764,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
     refetch: refetchSearch,
   } = useQuery({
     queryKey: [
-      "modrinth-search",
+      isCurseForge ? "curseforge-search" : "modrinth-search",
       catalogKind,
       debouncedQuery,
       mcVersionFilter,
@@ -722,6 +773,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
       sort,
     ],
     queryFn: () => executeCatalogSearch(0),
+    enabled: cfReady,
     staleTime: 1000 * 60 * 3,
     retry: 1,
   });
@@ -729,6 +781,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
   useEffect(() => {
     setExtraHits([]);
   }, [
+    catalogSource,
     catalogKind,
     debouncedQuery,
     mcVersionFilter,
@@ -748,7 +801,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
   const canLoadMore = allHits.length < totalHits;
 
   const handleLoadMore = async () => {
-    if (loadingMore || !canLoadMore) return;
+    if (loadingMore || !canLoadMore || !cfReady) return;
     const requestedScope = searchScopeRef.current;
     setLoadingMore(true);
     try {
@@ -766,9 +819,15 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
 
   // Detail queries
   const { data: projectDetails, isLoading: loadingDetails } = useQuery({
-    queryKey: ["modrinth-project", selectedHit?.projectId],
-    queryFn: () => riftApi.getModrinthProject(selectedHit!.projectId),
-    enabled: Boolean(selectedHit),
+    queryKey: [
+      isCurseForge ? "curseforge-project" : "modrinth-project",
+      selectedHit?.projectId,
+    ],
+    queryFn: () =>
+      isCurseForge
+        ? riftApi.getCurseForgeProject(selectedHit!.projectId)
+        : riftApi.getModrinthProject(selectedHit!.projectId),
+    enabled: Boolean(selectedHit) && cfReady,
     staleTime: 1000 * 60 * 10,
   });
 
@@ -778,14 +837,26 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
     isError: versionsError,
   } = useQuery({
     queryKey: [
-      "modrinth-versions",
+      isCurseForge ? "curseforge-versions" : "modrinth-versions",
       catalogKind,
       selectedHit?.projectId,
       detailFilterVersion ? instance.mcVersion : null,
       loaderFilter,
     ],
-    queryFn: () =>
-      catalogKind === "mod"
+    queryFn: () => {
+      if (isCurseForge) {
+        return catalogKind === "mod"
+          ? riftApi.getCurseForgeProjectVersions(
+              selectedHit!.projectId,
+              detailFilterVersion ? instance.mcVersion : null,
+              loaderFilter
+            )
+          : riftApi.getCurseForgeContentVersions(
+              selectedHit!.projectId,
+              detailFilterVersion ? instance.mcVersion : null
+            );
+      }
+      return catalogKind === "mod"
         ? riftApi.getModrinthProjectVersions(
             selectedHit!.projectId,
             detailFilterVersion ? instance.mcVersion : null,
@@ -794,8 +865,9 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
         : riftApi.getModrinthContentVersions(
             selectedHit!.projectId,
             detailFilterVersion ? instance.mcVersion : null
-          ),
-    enabled: Boolean(selectedHit),
+          );
+    },
+    enabled: Boolean(selectedHit) && cfReady,
     staleTime: 1000 * 60 * 5,
   });
 
@@ -938,7 +1010,10 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
 
     try {
       if (catalogKind === "mod") {
-        const res = await riftApi.installModrinthMod({
+        const installModFn = isCurseForge
+          ? riftApi.installCurseForgeMod
+          : riftApi.installModrinthMod;
+        const res = await installModFn({
           instanceId,
           projectId,
           versionId,
@@ -972,7 +1047,10 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
           pushToast(`${t("catalogInstalledToast")} ${hit.title}`);
         }
       } else {
-        await riftApi.installModrinthContentPack(
+        const installPackFn = isCurseForge
+          ? riftApi.installCurseForgeContentPack
+          : riftApi.installModrinthContentPack;
+        await installPackFn(
           {
             instanceId,
             kind: catalogKind,
@@ -1148,7 +1226,36 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
           }
         }}
         backTitle={t("back")}
-        title="Modrinth"
+        title={
+          selectedHit ? (
+            isCurseForge ? "CurseForge" : "Modrinth"
+          ) : (
+            <div className={SEGMENT_TRACK}>
+              <button
+                type="button"
+                aria-pressed={!isCurseForge}
+                onClick={() => handleSourceChange("modrinth")}
+                className={`${segmentTabClass(!isCurseForge, "sm")} gap-1.5 whitespace-nowrap`}
+              >
+                <ModrinthMark
+                  className={`w-3 h-3 shrink-0 ${!isCurseForge ? "text-[#1bd96a]" : "opacity-55"}`}
+                />
+                <span>Modrinth</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={isCurseForge}
+                onClick={() => handleSourceChange("curseforge")}
+                className={`${segmentTabClass(isCurseForge, "sm")} gap-1.5 whitespace-nowrap`}
+              >
+                <CurseForgeMark
+                  className={`w-3 h-3 shrink-0 ${isCurseForge ? "text-[#f16436]" : "opacity-55"}`}
+                />
+                <span>CurseForge</span>
+              </button>
+            </div>
+          )
+        }
         subtitle={
           selectedHit || instance.loader === "vanilla" ? (
             catalogKind === "resourcepack" ? (
@@ -1198,14 +1305,17 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
         </div>
       )}
 
-      {/* DETAIL SUB-VIEW */}
-      {resolvingTarget ? (
+      {/* CURSEFORGE API KEY SETUP OR DETAIL SUB-VIEW */}
+      {isCurseForge && cfKeyStatus && !cfKeyStatus.configured ? (
+        <CurseForgeApiKeySetup />
+      ) : resolvingTarget ? (
         <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 text-[12.5px] text-white/48 view-enter">
           <Loader2 className="w-5 h-5 animate-spin text-white/45" />
           <span>{t("catalogLoading")}</span>
         </div>
       ) : selectedHit ? (
         <ModrinthProjectDetail
+          source={catalogSource}
           projectType={catalogKind}
           hit={selectedHit}
           details={projectDetails}
@@ -1721,7 +1831,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
             <span className="font-mono tabular-nums truncate">
               {isFetchingSearch && !isSearching
                 ? t("catalogLoading")
-                : `${formatCompactNumber(totalHits)} ${resultsUnitLabel} · Modrinth`}
+                : `${formatCompactNumber(totalHits)} ${resultsUnitLabel} · ${isCurseForge ? "CurseForge" : "Modrinth"}`}
             </span>
             <span className="font-mono tabular-nums truncate">
               {installedItems.length} {t("catalogInstalled")}
@@ -1777,14 +1887,25 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                   type="button"
                   onClick={() => {
                     setCatalogContextMenu(null);
-                    void riftApi.openUrl(
-                      `https://modrinth.com/${catalogKind}/${hit.slug}`
-                    );
+                    const cfSection =
+                      catalogKind === "resourcepack"
+                        ? "texture-packs"
+                        : catalogKind === "shader"
+                          ? "shaders"
+                          : "mc-mods";
+                    const targetUrl = isCurseForge
+                      ? `https://www.curseforge.com/minecraft/${cfSection}/${hit.slug}`
+                      : `https://modrinth.com/${catalogKind}/${hit.slug}`;
+                    void riftApi.openUrl(targetUrl);
                   }}
                   className={MENU_ITEM}
                 >
                   <ExternalLink className="w-3.5 h-3.5 text-white/55" />
-                  <span>{t("catalogOpenModrinth")}</span>
+                  <span>
+                    {isCurseForge
+                      ? t("catalogOpenCurseforge")
+                      : t("catalogOpenModrinth")}
+                  </span>
                 </button>
 
                 {installed && (

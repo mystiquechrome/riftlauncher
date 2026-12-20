@@ -53,7 +53,7 @@ static MOD_INSTALL_LOCKS: OnceLock<
     std::sync::Mutex<HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>>,
 > = OnceLock::new();
 
-fn mod_install_lock(mods_dir: &Path) -> RiftResult<Arc<tokio::sync::Mutex<()>>> {
+pub(crate) fn mod_install_lock(mods_dir: &Path) -> RiftResult<Arc<tokio::sync::Mutex<()>>> {
     let locks = MOD_INSTALL_LOCKS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
     let mut locks = locks.lock().map_err(|_| RiftError::LockPoisoned)?;
     locks.retain(|_, lock| lock.strong_count() > 0);
@@ -159,6 +159,8 @@ pub struct ModrinthProjectDetails {
     pub issues_url: Option<String>,
     pub wiki_url: Option<String>,
     pub discord_url: Option<String>,
+    #[serde(default)]
+    pub website_url: Option<String>,
     pub client_side: String,
     pub server_side: String,
     pub license_id: Option<String>,
@@ -503,7 +505,7 @@ pub(crate) fn clean_opt_url(url: Option<String>) -> Option<String> {
     url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-fn sanitize_jar_filename(raw: &str) -> RiftResult<String> {
+pub(crate) fn sanitize_jar_filename(raw: &str) -> RiftResult<String> {
     if raw.contains('/') || raw.contains('\\') || raw.contains("..") {
         return Err(RiftError::Validation(format!(
             "invalid mod filename from Modrinth: '{raw}'"
@@ -518,7 +520,7 @@ fn sanitize_jar_filename(raw: &str) -> RiftResult<String> {
     Ok(base.to_string())
 }
 
-fn available_mod_filename(
+pub(crate) fn available_mod_filename(
     mods_dir: &Path,
     sources: &HashMap<String, ModSourceRecord>,
     requested: &str,
@@ -554,7 +556,7 @@ fn available_mod_filename(
     }
 }
 
-fn replace_file(staged_path: &Path, destination: &Path) -> RiftResult<()> {
+pub(crate) fn replace_file(staged_path: &Path, destination: &Path) -> RiftResult<()> {
     if !destination.exists() {
         std::fs::rename(staged_path, destination)?;
         return Ok(());
@@ -801,6 +803,7 @@ pub async fn get_project(project_id: &str) -> RiftResult<ModrinthProjectDetails>
         issues_url: clean_opt_url(raw.issues_url),
         wiki_url: clean_opt_url(raw.wiki_url),
         discord_url: clean_opt_url(raw.discord_url),
+        website_url: None,
         client_side: raw.client_side,
         server_side: raw.server_side,
         license_id,
@@ -1078,7 +1081,7 @@ async fn download_version_jar(
     Ok(filename)
 }
 
-fn is_project_already_installed(
+pub(crate) fn is_project_already_installed(
     mods_dir: &Path,
     sources: &HashMap<String, ModSourceRecord>,
     project_id: &str,
@@ -1274,6 +1277,8 @@ pub async fn install_mod(
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModUpdateInfo {
+    #[serde(default = "default_modrinth_source")]
+    pub source: String,
     pub file_name: String,
     pub display_name: String,
     pub project_id: String,
@@ -1289,11 +1294,17 @@ pub struct ModUpdateInfo {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModUpdateTarget {
+    #[serde(default = "default_modrinth_source")]
+    pub source: String,
     pub file_name: String,
     pub project_id: String,
     pub version_id: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
+}
+
+fn default_modrinth_source() -> String {
+    "modrinth".to_string()
 }
 
 fn default_true() -> bool {
@@ -1444,6 +1455,7 @@ pub async fn check_instance_mod_updates(
         }
         let file_size = pick_primary_file(latest).map(|f| f.size).unwrap_or(0);
         updates.push(ModUpdateInfo {
+            source: "modrinth".to_string(),
             file_name: m.file_name,
             display_name: m.display_name,
             project_id: latest.project_id.clone(),

@@ -7,6 +7,7 @@ import {
   type TranslationKey,
 } from "@/shared/i18n";
 import type {
+  CatalogSource,
   Language,
   ModInstallProgress,
   ModLoader,
@@ -73,6 +74,7 @@ export type CreateWizardStep =
   | "source"
   | "custom"
   | "modrinth"
+  | "curseforge"
   | "import_mrpack";
 
 export interface CreateInstanceDraft {
@@ -134,6 +136,7 @@ export function createInitialInstanceDraft(): CreateInstanceDraft {
 
 export interface CatalogTarget {
   instanceId: string;
+  source?: CatalogSource;
   projectId: string | null;
   modId: string | null;
   displayName: string;
@@ -260,6 +263,7 @@ interface LauncherUiState {
   panelMode: RightPanelMode;
   instanceOverviewTab: InstanceOverviewTab;
   catalogKind: CatalogContentKind;
+  catalogSource: CatalogSource;
   instanceSettingsTab: InstanceSettingsTab;
   previousModeBeforeConsole: RightPanelMode;
   previousModeBeforeProfile: RightPanelMode;
@@ -297,7 +301,8 @@ interface LauncherUiState {
   setScreenshotsFilter: (filter: string) => void;
   setPanelMode: (mode: RightPanelMode) => void;
   setInstanceOverviewTab: (tab: InstanceOverviewTab) => void;
-  openContentCatalog: (kind: CatalogContentKind) => void;
+  openContentCatalog: (kind: CatalogContentKind, source?: CatalogSource) => void;
+  setCatalogSource: (source: CatalogSource) => void;
   setInstanceSettingsTab: (tab: InstanceSettingsTab) => void;
   openInstanceSettings: (instanceId: string, tab?: InstanceSettingsTab) => void;
   openGameSettings: () => void;
@@ -353,6 +358,7 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
   panelMode: "overview",
   instanceOverviewTab: "mods",
   catalogKind: "mod",
+  catalogSource: "modrinth",
   instanceSettingsTab: "general",
   previousModeBeforeConsole: "overview",
   previousModeBeforeProfile: "overview",
@@ -472,13 +478,16 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
 
   setInstanceOverviewTab: (instanceOverviewTab) => set({ instanceOverviewTab }),
 
-  openContentCatalog: (catalogKind) =>
-    set({
+  openContentCatalog: (catalogKind, source) =>
+    set((state) => ({
       catalogKind,
+      catalogSource: source ?? state.catalogSource,
       catalogTarget: null,
       panelMode: "add_mods",
       ...(catalogKind === "world" ? { instanceOverviewTab: "worlds" } : {}),
-    }),
+    })),
+
+  setCatalogSource: (catalogSource) => set({ catalogSource }),
 
   setPanelMode: (panelMode) => {
     const state = get();
@@ -628,11 +637,12 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
     }),
 
   openProjectInCatalog: (catalogKind, target) => {
-    set({
+    set((state) => ({
       catalogKind,
+      catalogSource: target.source ?? state.catalogSource,
       catalogTarget: target,
       panelMode: "add_mods",
-    });
+    }));
   },
 
   clearCatalogTarget: () => {

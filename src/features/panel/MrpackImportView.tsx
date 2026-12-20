@@ -24,6 +24,10 @@ import { PanelHeader } from "@/shared/ui/PanelHeader";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
 import { BTN_PRIMARY, BTN_SECONDARY_SM, INPUT_BASE } from "@/shared/ui/ui";
+import {
+  CURSEFORGE_API_KEY_QUERY_KEY,
+  CurseForgeApiKeySetup,
+} from "@/features/panel/CurseForgeApiKeySetup";
 
 interface MrpackImportViewProps {
   initialFilePath?: string | null;
@@ -60,6 +64,20 @@ export function MrpackImportView({
   const [inspecting, setInspecting] = useState(false);
 
   const inspectInfo = draft.mrpackInspectInfo;
+  const isCurseForgeZip = inspectInfo?.format === "curseforge";
+
+  const { data: cfKeyStatus } = useQuery({
+    queryKey: CURSEFORGE_API_KEY_QUERY_KEY,
+    queryFn: riftApi.getCurseForgeApiKeyStatus,
+    enabled: Boolean(isCurseForgeZip),
+    staleTime: 60_000,
+  });
+  const needsCfKey = Boolean(
+    isCurseForgeZip &&
+      (inspectInfo?.fileCount ?? 0) > 0 &&
+      cfKeyStatus &&
+      !cfKeyStatus.configured
+  );
   const name = draft.mrpackName;
   const setName = (v: string) => updateDraft({ mrpackName: v });
   const description = draft.mrpackDescription;
@@ -73,7 +91,8 @@ export function MrpackImportView({
     async (filePath: string) => {
       const trimmed = filePath.trim();
       if (!trimmed) return;
-      if (!trimmed.toLowerCase().endsWith(".mrpack")) {
+      const lower = trimmed.toLowerCase();
+      if (!lower.endsWith(".mrpack") && !lower.endsWith(".zip")) {
         pushToast(t("mrpackInvalidExtension"), "error");
         return;
       }
@@ -146,6 +165,7 @@ export function MrpackImportView({
         : "once"
       : "off";
     startLocalMrpackImport(queryClient, {
+      format: inspectInfo.format,
       filePath: inspectInfo.filePath,
       title: name.trim() || inspectInfo.name,
       subtitle: `${inspectInfo.mcVersion} · ${inspectInfo.loader}${
@@ -186,7 +206,7 @@ export function MrpackImportView({
       <input
         ref={browserPackInputRef}
         type="file"
-        accept=".mrpack"
+        accept=".mrpack,.zip"
         onChange={handleBrowserPackInput}
         className="hidden"
       />
@@ -316,6 +336,15 @@ export function MrpackImportView({
                 <div className="flex items-center gap-2 min-w-0 text-[12px] text-white/55">
                   <FileArchive className="w-3.5 h-3.5 text-white/40 shrink-0" />
                   <span className="font-mono truncate">{fileBaseName}</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded border leading-none shrink-0 ${
+                      isCurseForgeZip
+                        ? "bg-[#f16436]/12 border-[#f16436]/25 text-[#f16436]"
+                        : "bg-[#1bd96a]/10 border-[#1bd96a]/22 text-[#1bd96a]"
+                    }`}
+                  >
+                    {isCurseForgeZip ? "CurseForge" : ".mrpack"}
+                  </span>
                 </div>
                 {inspectInfo.versionId && (
                   <span className="text-[11px] font-mono text-white/40 shrink-0">
@@ -421,14 +450,16 @@ export function MrpackImportView({
                 />
               </div>
             </div>
+            {needsCfKey && <CurseForgeApiKeySetup compact />}
           </ScrollArea>
 
           {/* Centered primary CTA */}
           <div className="shrink-0 flex items-center justify-center pt-1">
             <button
               type="button"
+              disabled={needsCfKey}
               onClick={() => void handleStartImport()}
-              className={`${BTN_PRIMARY} px-8 text-[13px]`}
+              className={`${BTN_PRIMARY} px-8 text-[13px] disabled:opacity-45 disabled:pointer-events-none`}
             >
               {t("mrpackImportBtn")}
             </button>

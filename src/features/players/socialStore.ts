@@ -5,6 +5,7 @@ import type { Account, Instance, Language } from "@/shared/types";
 import { renderSkinHeadDataUrl } from "@/shared/ui/AccountAvatar";
 import {
   getRiftWsUrl,
+  RiftApiError,
   riftBackendApi,
   type Accessory,
   type BootstrapResponse,
@@ -20,6 +21,7 @@ import type {
   PlayerProfile,
   PlayersSubView,
   SharedModpack,
+  WallCursor,
   WallPost,
   WallPostImage,
 } from "@/features/players/types";
@@ -45,24 +47,82 @@ const DEFAULT_MY_PROFILE: MyProfileSettings = {
   allowMessagesFrom: "friends",
 };
 
+const INITIAL_RETRY_DELAY_MS = 2_000;
+const MAX_RETRY_DELAY_MS = 15_000;
+const OFFLINE_FALLBACK_RETRY_MS = 15_000;
+const CONNECT_REQUEST_TIMEOUT_MS = 12_000;
+const PING_INTERVAL_MS = 25_000;
+const PONG_TIMEOUT_MS = 8_000;
+const BACKGROUND_SYNC_INTERVAL_MS = 20_000;
+const SOFT_REFRESH_THROTTLE_MS = 5_000;
+
 // Module-level socket & timers (kept outside Zustand state to avoid re-renders)
 let activeSocket: WebSocket | null = null;
 let reconnectTimer: number | null = null;
 let pingTimer: number | null = null;
+let pongTimeoutTimer: number | null = null;
 let backgroundSyncTimer: number | null = null;
 let lastBootstrapRefreshAt = 0;
 let lifecycleCleanup: (() => void) | null = null;
+let desiredAccount: Account | null = null;
+let connectGeneration = 0;
+let retryDelayMs = INITIAL_RETRY_DELAY_MS;
+let wsConsecutiveFailures = 0;
+let connectInFlight = false;
+let activeConnectAbort: AbortController | null = null;
 const typingClearTimers = new Map<string, number>();
 
-function closeActiveSocket() {
+function clearPongTimeout() {
+  if (pongTimeoutTimer !== null) {
+    window.clearTimeout(pongTimeoutTimer);
+    pongTimeoutTimer = null;
+  }
+}
+
+function clearReconnectTimer() {
   if (reconnectTimer !== null) {
     window.clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
+}
+
+function closeSocketOnly() {
   if (pingTimer !== null) {
     window.clearInterval(pingTimer);
     pingTimer = null;
   }
+  clearPongTimeout();
+  if (activeSocket) {
+    const ws = activeSocket;
+    activeSocket = null;
+    ws.onopen = null;
+    ws.onclose = null;
+    ws.onmessage = null;
+    ws.onerror = null;
+    try {
+      ws.close();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function abortInFlightConnect() {
+  if (activeConnectAbort) {
+    activeConnectAbort.abort();
+    activeConnectAbort = null;
+  }
+  connectInFlight = false;
+}
+
+function stopAllConnectionWork() {
+  connectGeneration += 1;
+  desiredAccount = null;
+  retryDelayMs = INITIAL_RETRY_DELAY_MS;
+  wsConsecutiveFailures = 0;
+  abortInFlightConnect();
+  clearReconnectTimer();
+  closeSocketOnly();
   if (backgroundSyncTimer !== null) {
     window.clearInterval(backgroundSyncTimer);
     backgroundSyncTimer = null;
@@ -71,18 +131,29 @@ function closeActiveSocket() {
     lifecycleCleanup();
     lifecycleCleanup = null;
   }
-  if (activeSocket) {
-    const ws = activeSocket;
-    activeSocket = null;
-    ws.onclose = null;
-    ws.onmessage = null;
-    ws.onerror = null;
-    ws.close();
+  for (const timer of typingClearTimers.values()) {
+    window.clearTimeout(timer);
   }
+  typingClearTimers.clear();
 }
 
 function normalizeOwner(id: string, myUserId: string | null): string {
   return myUserId && id === myUserId ? "me" : id;
+}
+
+function normalizeWallPost(post: WallPost, myId: string): WallPost {
+  return {
+    ...post,
+    authorId: normalizeOwner(post.authorId, myId),
+    wallOwnerId: normalizeOwner(post.wallOwnerId ?? post.authorId, myId),
+    videos: post.videos ?? [],
+    comments: post.comments.map((c) => ({
+      ...c,
+      authorId: normalizeOwner(c.authorId, myId),
+      likes: c.likes ?? 0,
+      likedByMe: c.likedByMe ?? false,
+    })),
+  };
 }
 
 function normalizeBootstrap(data: BootstrapResponse): {
@@ -91,11 +162,14 @@ function normalizeBootstrap(data: BootstrapResponse): {
   players: PlayerProfile[];
   packs: SharedModpack[];
   posts: WallPost[];
+  wallHistoryBefore: WallCursor | null;
   messages: DirectMessage[];
   pinnedMessageByPeer: Record<string, string>;
   equippedAccessories: EquippedAccessory[];
 } {
   const myId = data.me.id;
+  // A full bootstrap page may have older posts on the server.
+  const last = data.posts.length >= 250 ? data.posts.at(-1) : null;
   return {
     myUserId: myId,
     myProfile: data.myProfile,
@@ -104,18 +178,8 @@ function normalizeBootstrap(data: BootstrapResponse): {
       ...p,
       ownerId: normalizeOwner(p.ownerId, myId),
     })),
-    posts: data.posts.map((post) => ({
-      ...post,
-      authorId: normalizeOwner(post.authorId, myId),
-      wallOwnerId: normalizeOwner(post.wallOwnerId ?? post.authorId, myId),
-      videos: post.videos ?? [],
-      comments: post.comments.map((c) => ({
-        ...c,
-        authorId: normalizeOwner(c.authorId, myId),
-        likes: c.likes ?? 0,
-        likedByMe: c.likedByMe ?? false,
-      })),
-    })),
+    posts: data.posts.map((post) => normalizeWallPost(post, myId)),
+    wallHistoryBefore: last ? { id: last.id, createdAt: last.createdAt } : null,
     messages: data.messages.map((m) => ({
       ...m,
       senderId: normalizeOwner(m.senderId, myId),
@@ -202,6 +266,8 @@ interface SocialStoreState {
   // Backend connection state
   connectionStatus: ConnectionStatus;
   connectionError: string | null;
+  hasConnectedOnce: boolean;
+  isRetrying: boolean;
   connectedAccountId: string | null;
   authToken: string | null;
   myUserId: string | null;
@@ -211,6 +277,7 @@ interface SocialStoreState {
   players: PlayerProfile[];
   packs: SharedModpack[];
   posts: WallPost[];
+  wallHistoryBefore: WallCursor | null;
   messages: DirectMessage[];
   pinnedMessageByPeer: Record<string, string>;
   draftsByPeer: Record<string, string>;
@@ -228,6 +295,7 @@ interface SocialStoreState {
 
   // Lifecycle
   connect: (account: Account) => Promise<void>;
+  retryConnection: () => Promise<void>;
   syncSkinHead: (skinUrl: string | null) => Promise<void>;
   refreshBootstrap: () => Promise<void>;
   disconnect: () => void;
@@ -294,6 +362,14 @@ interface SocialStoreState {
   detachSyncedPack: (packId: string) => void;
 
   // Wall posts & comments
+  searchWallHistory: (
+    playerId: string,
+    query: string,
+    myUsername: string,
+    before: WallCursor,
+    signal: AbortSignal
+  ) => Promise<WallCursor | null>;
+  clearWallHistory: () => void;
   createWallPost: (input: {
     text: string;
     formattedHtml?: string | null;
@@ -352,53 +428,350 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
   const sendQueues = new Map<string, Promise<void>>();
   const activeSends = new Map<string, Promise<void>>();
 
-  const openSocket = (token: string, isReconnect = false) => {
-    closeActiveSocket();
-    const ws = new WebSocket(getRiftWsUrl(token));
-    activeSocket = ws;
-
-    const triggerSoftRefresh = () => {
-      const now = Date.now();
-      if (now - lastBootstrapRefreshAt < 5_000) return;
-      if (document.visibilityState === "hidden") return;
-      void get().refreshBootstrap();
-    };
-
-    const onWindowFocus = () => triggerSoftRefresh();
-    const onOnline = () => triggerSoftRefresh();
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") triggerSoftRefresh();
-    };
-    window.addEventListener("focus", onWindowFocus);
-    window.addEventListener("online", onOnline);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    lifecycleCleanup = () => {
-      window.removeEventListener("focus", onWindowFocus);
-      window.removeEventListener("online", onOnline);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-
-    // Safety-net periodic sync while visible so posts, comments, likes, and DMs
-    // stay fresh even across proxies or before a backend rollout.
-    backgroundSyncTimer = window.setInterval(() => {
-      if (document.visibilityState === "visible" && get().authToken === token) {
-        void get().refreshBootstrap();
+  const sendPing = (ws: WebSocket) => {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(JSON.stringify({ type: "ping", payload: {} }));
+    } catch {
+      try {
+        ws.close();
+      } catch {
+        // ignore
       }
-    }, 20_000);
+      return;
+    }
+    if (pongTimeoutTimer === null) {
+      pongTimeoutTimer = window.setTimeout(() => {
+        pongTimeoutTimer = null;
+        if (activeSocket === ws) {
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+        }
+      }, PONG_TIMEOUT_MS);
+    }
+  };
+
+  const scheduleRetry = (generation: number, delayOverride?: number) => {
+    if (generation !== connectGeneration || !desiredAccount) return;
+    if (delayOverride !== undefined) {
+      clearReconnectTimer();
+    } else if (reconnectTimer !== null) {
+      return;
+    }
+
+    const isOffline =
+      typeof navigator !== "undefined" && navigator.onLine === false;
+    const delay =
+      delayOverride ?? (isOffline ? OFFLINE_FALLBACK_RETRY_MS : retryDelayMs);
+    if (delayOverride === undefined && !isOffline) {
+      retryDelayMs = Math.min(
+        MAX_RETRY_DELAY_MS,
+        Math.round(retryDelayMs * 1.8)
+      );
+    }
+
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      if (generation !== connectGeneration || !desiredAccount) return;
+      if (connectInFlight) {
+        scheduleRetry(generation, INITIAL_RETRY_DELAY_MS);
+        return;
+      }
+      const state = get();
+      if (
+        state.authToken &&
+        state.myUserId &&
+        wsConsecutiveFailures < 2
+      ) {
+        openSocket(state.authToken, true, generation);
+      } else {
+        void performFullConnect(desiredAccount, {
+          silent: state.connectionStatus === "error",
+          generation,
+        });
+      }
+    }, delay);
+  };
+
+  const ensureLifecycleWatchers = () => {
+    if (!lifecycleCleanup) {
+      const triggerSoftRefresh = () => {
+        if (!desiredAccount) return;
+        const now = Date.now();
+        if (now - lastBootstrapRefreshAt < SOFT_REFRESH_THROTTLE_MS) return;
+        if (document.visibilityState === "hidden") return;
+        void get().refreshBootstrap();
+      };
+
+      const onOnline = () => {
+        if (!desiredAccount) return;
+        retryDelayMs = INITIAL_RETRY_DELAY_MS;
+        wsConsecutiveFailures = 0;
+        const state = get();
+        const socketOpen =
+          activeSocket !== null && activeSocket.readyState === WebSocket.OPEN;
+        if (state.connectionStatus !== "connected" || !socketOpen) {
+          clearReconnectTimer();
+          if (connectInFlight) return;
+          set({ connectionStatus: "connecting", connectionError: null });
+          if (state.authToken && state.myUserId) {
+            openSocket(state.authToken, true, connectGeneration);
+          } else {
+            void performFullConnect(desiredAccount, {
+              silent: false,
+              generation: connectGeneration,
+            });
+          }
+        } else {
+          triggerSoftRefresh();
+        }
+      };
+
+      const onOffline = () => {
+        if (!desiredAccount) return;
+        closeSocketOnly();
+        set({
+          connectionStatus: "error",
+          connectionError: "offline",
+          isRetrying: false,
+        });
+        scheduleRetry(connectGeneration, OFFLINE_FALLBACK_RETRY_MS);
+      };
+
+      const onForeground = () => {
+        if (!desiredAccount || document.visibilityState === "hidden") return;
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          return;
+        }
+        const state = get();
+        const socketOpen =
+          activeSocket !== null && activeSocket.readyState === WebSocket.OPEN;
+        if (state.connectionStatus === "error") {
+          retryDelayMs = INITIAL_RETRY_DELAY_MS;
+          if (!connectInFlight) {
+            clearReconnectTimer();
+            scheduleRetry(connectGeneration, 150);
+          }
+          return;
+        }
+        if (state.connectionStatus === "connected") {
+          if (socketOpen && activeSocket) {
+            sendPing(activeSocket);
+            triggerSoftRefresh();
+          } else {
+            wsConsecutiveFailures = 0;
+            retryDelayMs = INITIAL_RETRY_DELAY_MS;
+            clearReconnectTimer();
+            if (state.authToken && state.myUserId) {
+              openSocket(state.authToken, true, connectGeneration);
+            } else if (!connectInFlight) {
+              void performFullConnect(desiredAccount, {
+                silent: false,
+                generation: connectGeneration,
+              });
+            }
+          }
+        }
+      };
+
+      const onVisibilityChange = () => {
+        if (document.visibilityState === "visible") onForeground();
+      };
+
+      window.addEventListener("focus", onForeground);
+      window.addEventListener("online", onOnline);
+      window.addEventListener("offline", onOffline);
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      lifecycleCleanup = () => {
+        window.removeEventListener("focus", onForeground);
+        window.removeEventListener("online", onOnline);
+        window.removeEventListener("offline", onOffline);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      };
+    }
+
+    if (backgroundSyncTimer === null) {
+      // Safety-net periodic sync while visible so posts, comments, likes, and DMs
+      // stay fresh, and ensure disconnected sessions never stop retrying.
+      backgroundSyncTimer = window.setInterval(() => {
+        if (!desiredAccount) return;
+        const state = get();
+        if (state.connectionStatus === "connected" && state.authToken) {
+          if (document.visibilityState === "visible") {
+            void get().refreshBootstrap();
+          }
+        } else if (
+          state.connectionStatus === "error" &&
+          reconnectTimer === null &&
+          !connectInFlight
+        ) {
+          scheduleRetry(connectGeneration);
+        }
+      }, BACKGROUND_SYNC_INTERVAL_MS);
+    }
+  };
+
+  const performFullConnect = async (
+    account: Account,
+    opts: { silent: boolean; generation: number }
+  ) => {
+    const { silent, generation } = opts;
+    if (generation !== connectGeneration) return;
+
+    abortInFlightConnect();
+    clearReconnectTimer();
+    closeSocketOnly();
+
+    const controller = new AbortController();
+    activeConnectAbort = controller;
+    connectInFlight = true;
+    const timeoutId = window.setTimeout(
+      () => controller.abort(),
+      CONNECT_REQUEST_TIMEOUT_MS
+    );
+
+    if (silent) {
+      set({ isRetrying: true, connectedAccountId: account.id });
+    } else {
+      set({
+        connectionStatus: "connecting",
+        connectionError: null,
+        isRetrying: true,
+        connectedAccountId: account.id,
+      });
+    }
+
+    try {
+      const skinHeadData = account.skinUrl
+        ? await renderSkinHeadDataUrl(account.skinUrl)
+        : null;
+      if (generation !== connectGeneration) return;
+
+      // Use dev auth while Mojang App ID approval is pending (works seamlessly for both
+      // local test accounts and Microsoft accounts; once MS token bridge is added, switch to authMinecraft)
+      const auth = await riftBackendApi.authDev(
+        {
+          username: account.username,
+          uuid: account.uuid,
+          skinHeadData: skinHeadData ?? undefined,
+        },
+        controller.signal
+      );
+      if (generation !== connectGeneration) return;
+
+      const boot = await riftBackendApi.bootstrap(auth.token, controller.signal);
+      if (generation !== connectGeneration) return;
+      const hydrated = normalizeBootstrap(boot);
+      lastBootstrapRefreshAt = Date.now();
+
+      set((prev) => {
+        const firstFriend = hydrated.players.find(
+          (p) => p.relation === "friend"
+        );
+        const keepSelection =
+          prev.selectedPlayerId === "me" ||
+          hydrated.players.some((p) => p.id === prev.selectedPlayerId);
+        return {
+          authToken: auth.token,
+          ...hydrated,
+          connectionStatus: "connected",
+          connectionError: null,
+          hasConnectedOnce: true,
+          isRetrying: false,
+          selectedPlayerId: keepSelection
+            ? prev.selectedPlayerId
+            : firstFriend
+              ? firstFriend.id
+              : "me",
+          subView: keepSelection
+            ? prev.subView
+            : firstFriend
+              ? "chat"
+              : "profile",
+        };
+      });
+
+      retryDelayMs = INITIAL_RETRY_DELAY_MS;
+      wsConsecutiveFailures = 0;
+      openSocket(auth.token, false, generation);
+    } catch (err) {
+      if (generation !== connectGeneration) return;
+      const isOffline =
+        typeof navigator !== "undefined" && navigator.onLine === false;
+      const message = isOffline
+        ? "offline"
+        : err instanceof Error
+          ? err.message
+          : "Failed to connect to Rift server";
+      set({
+        connectionStatus: "error",
+        connectionError: message,
+        isRetrying: false,
+      });
+      scheduleRetry(generation);
+    } finally {
+      window.clearTimeout(timeoutId);
+      if (activeConnectAbort === controller) {
+        activeConnectAbort = null;
+      }
+      if (generation === connectGeneration) {
+        connectInFlight = false;
+      }
+    }
+  };
+
+  const openSocket = (
+    token: string,
+    isReconnect = false,
+    generation = connectGeneration
+  ) => {
+    if (generation !== connectGeneration || !desiredAccount) return;
+    closeSocketOnly();
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(getRiftWsUrl(token));
+    } catch {
+      wsConsecutiveFailures += 1;
+      set({
+        connectionStatus: "error",
+        connectionError: "Connection lost",
+        isRetrying: false,
+      });
+      scheduleRetry(generation);
+      return;
+    }
+    activeSocket = ws;
+    let didOpen = false;
 
     ws.onopen = () => {
-      set({ connectionStatus: "connected", connectionError: null });
+      if (activeSocket !== ws || generation !== connectGeneration) {
+        ws.close();
+        return;
+      }
+      didOpen = true;
+      wsConsecutiveFailures = 0;
+      retryDelayMs = INITIAL_RETRY_DELAY_MS;
+      set({
+        connectionStatus: "connected",
+        connectionError: null,
+        hasConnectedOnce: true,
+        isRetrying: false,
+      });
       if (isReconnect) {
         void get().refreshBootstrap();
       }
       pingTimer = window.setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "ping", payload: {} }));
+        if (activeSocket === ws) {
+          sendPing(ws);
         }
-      }, 25_000);
+      }, PING_INTERVAL_MS);
     };
 
     ws.onmessage = async (ev) => {
+      clearPongTimeout();
       try {
         const event = JSON.parse(String(ev.data)) as WsServerEvent;
         // The sender receives both a socket echo and the POST response. Only the
@@ -784,15 +1157,29 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         window.clearInterval(pingTimer);
         pingTimer = null;
       }
+      clearPongTimeout();
       if (activeSocket !== ws) return;
       activeSocket = null;
-      const currentToken = get().authToken;
-      if (!currentToken) return;
-      set({ connectionStatus: "connecting" });
-      reconnectTimer = window.setTimeout(() => {
-        const latestToken = get().authToken;
-        if (latestToken) openSocket(latestToken, true);
-      }, 3000);
+      if (generation !== connectGeneration || !desiredAccount) return;
+
+      const isOffline =
+        typeof navigator !== "undefined" && navigator.onLine === false;
+      if (!didOpen) {
+        wsConsecutiveFailures += 1;
+      } else {
+        wsConsecutiveFailures = isOffline ? 1 : 0;
+      }
+
+      if (isOffline || wsConsecutiveFailures >= 1) {
+        set({
+          connectionStatus: "error",
+          connectionError: isOffline ? "offline" : "Connection lost",
+          isRetrying: false,
+        });
+      } else {
+        set({ connectionStatus: "connecting", connectionError: null });
+      }
+      scheduleRetry(generation);
     };
 
     ws.onerror = () => {
@@ -803,6 +1190,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
   return {
     connectionStatus: "idle",
     connectionError: null,
+    hasConnectedOnce: false,
+    isRetrying: false,
     connectedAccountId: null,
     authToken: null,
     myUserId: null,
@@ -811,6 +1200,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     players: [],
     packs: [],
     posts: [],
+    wallHistoryBefore: null,
     messages: [],
     pinnedMessageByPeer: {},
     draftsByPeer: {},
@@ -827,73 +1217,50 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
 
     connect: async (account) => {
       const state = get();
-      if (
+      const isSameAccount =
         state.connectedAccountId === account.id &&
+        desiredAccount?.username === account.username &&
+        desiredAccount?.uuid === account.uuid;
+      if (
+        isSameAccount &&
         (state.connectionStatus === "connected" ||
           state.connectionStatus === "connecting")
       ) {
         return;
       }
 
-      closeActiveSocket();
-      activeSends.clear();
-      sendQueues.clear();
-      set({
-        connectionStatus: "connecting",
-        connectionError: null,
-        connectedAccountId: account.id,
-      });
+      const switchedAccount = state.connectedAccountId !== account.id;
+      desiredAccount = account;
+      connectGeneration += 1;
+      const generation = connectGeneration;
+      retryDelayMs = INITIAL_RETRY_DELAY_MS;
+      wsConsecutiveFailures = 0;
 
-      try {
-        const skinHeadData = account.skinUrl
-          ? await renderSkinHeadDataUrl(account.skinUrl)
-          : null;
-
-        // Use dev auth while Mojang App ID approval is pending (works seamlessly for both
-        // local test accounts and Microsoft accounts; once MS token bridge is added, switch to authMinecraft)
-        const auth = await riftBackendApi.authDev({
-          username: account.username,
-          uuid: account.uuid,
-          skinHeadData: skinHeadData ?? undefined,
-        });
-
-        const boot = await riftBackendApi.bootstrap(auth.token);
-        const hydrated = normalizeBootstrap(boot);
-
-        set((prev) => {
-          const firstFriend = hydrated.players.find(
-            (p) => p.relation === "friend"
-          );
-          const keepSelection =
-            prev.selectedPlayerId === "me" ||
-            hydrated.players.some((p) => p.id === prev.selectedPlayerId);
-          return {
-            authToken: auth.token,
-            ...hydrated,
-            connectionStatus: "connected",
-            connectionError: null,
-            selectedPlayerId: keepSelection
-              ? prev.selectedPlayerId
-              : firstFriend
-                ? firstFriend.id
-                : "me",
-            subView: keepSelection
-              ? prev.subView
-              : firstFriend
-                ? "chat"
-                : "profile",
-          };
-        });
-
-        openSocket(auth.token);
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : "Failed to connect to Rift server";
-        set({
-          connectionStatus: "error",
-          connectionError: message,
-        });
+      if (switchedAccount) {
+        activeSends.clear();
+        sendQueues.clear();
+        set({ hasConnectedOnce: false });
       }
+
+      ensureLifecycleWatchers();
+      await performFullConnect(account, { silent: false, generation });
+    },
+
+    retryConnection: async () => {
+      if (!desiredAccount) return;
+      const state = get();
+      const socketOpen =
+        activeSocket !== null && activeSocket.readyState === WebSocket.OPEN;
+      if (state.connectionStatus === "connected" && socketOpen) {
+        await get().refreshBootstrap();
+        return;
+      }
+      connectGeneration += 1;
+      const generation = connectGeneration;
+      retryDelayMs = INITIAL_RETRY_DELAY_MS;
+      wsConsecutiveFailures = 0;
+      ensureLifecycleWatchers();
+      await performFullConnect(desiredAccount, { silent: false, generation });
     },
 
     refreshBootstrap: async () => {
@@ -912,6 +1279,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         if (get().authToken !== token) return;
         set((state) => {
           const currentPosts = new Map(state.posts.map((post) => [post.id, post]));
+          const recentIds = new Set(hydrated.posts.map((post) => post.id));
+          const searchHits = state.posts.filter((post) => post.searchOnly && !recentIds.has(post.id));
           return {
             ...hydrated,
             posts: hydrated.posts.map((post) => {
@@ -920,7 +1289,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
                 return { ...post, formattedHtml: current.formattedHtml };
               }
               return post;
-            }),
+            }).concat(searchHits),
             messages: reconcileMessageHistory(before, state.messages, hydrated.messages),
           };
         });
@@ -945,8 +1314,30 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             }
           }
         }
-      } catch {
-        // ignore transient refresh failure
+      } catch (err) {
+        if (
+          err instanceof RiftApiError &&
+          (err.status === 401 || err.status === 403) &&
+          desiredAccount &&
+          !connectInFlight
+        ) {
+          connectGeneration += 1;
+          void performFullConnect(desiredAccount, {
+            silent: true,
+            generation: connectGeneration,
+          });
+          return;
+        }
+        const socketOpen =
+          activeSocket !== null && activeSocket.readyState === WebSocket.OPEN;
+        if (!socketOpen && desiredAccount && get().connectionStatus === "connected") {
+          set({
+            connectionStatus: "error",
+            connectionError:
+              err instanceof Error ? err.message : "Connection lost",
+          });
+          scheduleRetry(connectGeneration);
+        }
       }
     },
 
@@ -963,12 +1354,14 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     },
 
     disconnect: () => {
-      closeActiveSocket();
+      stopAllConnectionWork();
       activeSends.clear();
       sendQueues.clear();
       set({
         connectionStatus: "idle",
         connectionError: null,
+        hasConnectedOnce: false,
+        isRetrying: false,
         connectedAccountId: null,
         authToken: null,
         myUserId: null,
@@ -976,6 +1369,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         players: [],
         packs: [],
         posts: [],
+        wallHistoryBefore: null,
         messages: [],
         pinnedMessageByPeer: {},
         equippedAccessories: [],
@@ -1530,6 +1924,37 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
           p.id === packId ? { ...p, syncEnabled: false, pendingDiff: null } : p
         ),
       }));
+    },
+
+    searchWallHistory: async (playerId, query, myUsername, before, signal) => {
+      const { authToken, myUserId, players, packs } = get();
+      if (!authToken || !myUserId) return null;
+      const matches = (name: string) => name.toLowerCase().includes(query);
+      const authorIds = players.filter((p) => matches(p.username)).map((p) => p.id);
+      if (matches(myUsername)) authorIds.push(myUserId);
+      const result = await riftBackendApi.searchWallPosts(authToken, {
+        wallOwnerId: playerId === "me" ? myUserId : playerId,
+        query,
+        before,
+        authorIds,
+        packIds: packs.filter((p) => matches(p.name)).map((p) => p.id),
+      }, signal);
+      if (signal.aborted || get().authToken !== authToken) return null;
+      set((state) => {
+        const ids = new Set(state.posts.map((post) => post.id));
+        const hits = result.posts
+          .filter((post) => !ids.has(post.id))
+          .map((post) => ({ ...normalizeWallPost(post, myUserId), searchOnly: true }));
+        return { posts: state.posts.concat(hits) };
+      });
+      const last = result.posts.at(-1);
+      return result.hasMore && last ? { id: last.id, createdAt: last.createdAt } : null;
+    },
+
+    clearWallHistory: () => {
+      set((state) => state.posts.some((post) => post.searchOnly)
+        ? { posts: state.posts.filter((post) => !post.searchOnly) }
+        : state);
     },
 
     createWallPost: ({ text, formattedHtml, images, videos = [], attachedPackId, wallOwnerId }) => {

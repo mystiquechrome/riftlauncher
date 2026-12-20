@@ -1,5 +1,13 @@
 export type ModLoader = "vanilla" | "fabric" | "neoforge" | "forge" | "quilt";
 
+export type CatalogSource = "modrinth" | "curseforge";
+
+export interface CurseForgeApiKeyStatus {
+  configured: boolean;
+  source: "saved" | "env" | "builtin" | "none" | string;
+  hasSavedKey: boolean;
+}
+
 export type McOptionsMode = "sync" | "once" | "off";
 
 export type AccountKind = "offline" | "microsoft";
@@ -50,6 +58,7 @@ export interface Instance {
   companionEnabled: boolean;
   mcOptionsMode: McOptionsMode;
   mcOptionsApplied: boolean;
+  modpackSource: CatalogSource | string | null;
   modpackProjectId: string | null;
   modpackVersionId: string | null;
   modpackVersionName: string | null;
@@ -181,6 +190,7 @@ export interface ModrinthProjectDetails {
   issuesUrl: string | null;
   wikiUrl: string | null;
   discordUrl: string | null;
+  websiteUrl?: string | null;
   clientSide: string;
   serverSide: string;
   licenseId: string | null;
@@ -233,6 +243,7 @@ export interface ModInstallProgress {
 }
 
 export interface MrpackInspectInfo {
+  format?: "mrpack" | "curseforge" | string;
   filePath: string;
   name: string;
   versionId: string;
@@ -447,6 +458,7 @@ export interface ContentInstallResult {
 }
 
 export interface ModUpdateInfo {
+  source?: CatalogSource | string;
   fileName: string;
   displayName: string;
   projectId: string;
@@ -460,6 +472,7 @@ export interface ModUpdateInfo {
 }
 
 export interface ModUpdateTarget {
+  source?: CatalogSource | string;
   fileName: string;
   projectId: string;
   versionId: string;
@@ -473,6 +486,7 @@ export interface BatchModUpdateResult {
 }
 
 export interface ModpackUpdateInfo {
+  source?: CatalogSource | string;
   projectId: string;
   currentVersionId: string | null;
   currentVersionName: string | null;
@@ -481,6 +495,7 @@ export interface ModpackUpdateInfo {
   latestVersionName: string;
   datePublished: string;
   changelog: string | null;
+  websiteUrl?: string | null;
 }
 
 export interface ExportMrpackInput {

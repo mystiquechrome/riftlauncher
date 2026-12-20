@@ -31,6 +31,7 @@ import {
   type TranslationKey,
 } from "@/shared/i18n";
 import type {
+  CatalogSource,
   MinecraftVersionSummary,
   ModLoader,
   ModrinthProjectDetails,
@@ -39,8 +40,13 @@ import type {
   ModrinthVersion,
 } from "@/shared/types";
 import { useLauncherStore, useT } from "@/app/store";
-import { startModrinthModpackImport } from "@/app/modpackImport";
+import {
+  startCurseForgeModpackImport,
+  startModrinthModpackImport,
+} from "@/app/modpackImport";
 import { LoaderIcon } from "@/shared/ui/LoaderIcon";
+import { ModrinthMark } from "@/shared/ui/ModrinthMark";
+import { CurseForgeMark } from "@/shared/ui/CurseForgeMark";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import {
@@ -49,8 +55,14 @@ import {
   INPUT_SM,
   MENU_ITEM,
   POPOVER_SURFACE,
+  SEGMENT_TRACK,
   checkboxClass,
+  segmentTabClass,
 } from "@/shared/ui/ui";
+import {
+  CURSEFORGE_API_KEY_QUERY_KEY,
+  CurseForgeApiKeySetup,
+} from "@/features/panel/CurseForgeApiKeySetup";
 import {
   CatalogCategoryFilter,
   CatalogFilterLayout,
@@ -64,6 +76,8 @@ import {
 } from "@/features/panel/ModrinthProjectDetail";
 
 interface ModpackCatalogViewProps {
+  source?: CatalogSource;
+  onSourceChange?: (next: CatalogSource) => void;
   versions: MinecraftVersionSummary[];
   onBack: () => void;
   onOpenLocalImport: () => void;
@@ -384,6 +398,14 @@ function parseModrinthModpackUrl(raw: string): string | null {
   return match ? match[1] : null;
 }
 
+function parseCurseForgeModpackUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  const match = trimmed.match(
+    /^(?:https?:\/\/)?(?:www\.)?curseforge\.com\/minecraft\/modpacks\/([a-zA-Z0-9_-]+)(?:[/?#].*)?$/i
+  );
+  return match ? match[1] : null;
+}
+
 function hitFromProjectDetails(d: ModrinthProjectDetails): ModrinthSearchHit {
   return {
     projectId: d.id,
@@ -418,15 +440,26 @@ function pickLatestMcVersion(versions: string[]): string | null {
 }
 
 export function ModpackCatalogView({
+  source = "modrinth",
+  onSourceChange,
   versions,
   onBack,
   onOpenLocalImport,
 }: ModpackCatalogViewProps) {
   const { t, lang } = useT();
+  const isCurseForge = source === "curseforge";
   const pushToast = useLauncherStore((s) => s.pushToast);
   const draft = useLauncherStore((s) => s.createInstanceDraft);
   const updateDraft = useLauncherStore((s) => s.updateCreateInstanceDraft);
   const queryClient = useQueryClient();
+
+  const { data: cfKeyStatus } = useQuery({
+    queryKey: CURSEFORGE_API_KEY_QUERY_KEY,
+    queryFn: riftApi.getCurseForgeApiKeyStatus,
+    enabled: isCurseForge,
+    staleTime: 60_000,
+  });
+  const cfReady = !isCurseForge || Boolean(cfKeyStatus?.configured);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const sortMenuRef = useRef<HTMLDivElement>(null);
@@ -510,17 +543,24 @@ export function ModpackCatalogView({
     }
   }, [selectedHit, resolvingUrl]);
 
-  // Debounce search text & detect pasted Modrinth modpack URLs
+  // Debounce search text & detect pasted Modrinth/CurseForge modpack URLs
   useEffect(() => {
-    const pastedSlug = parseModrinthModpackUrl(rawQuery);
-    if (pastedSlug) {
+    const pastedModrinth = parseModrinthModpackUrl(rawQuery);
+    const pastedCurseForge = parseCurseForgeModpackUrl(rawQuery);
+    const pastedSlug = isCurseForge ? pastedCurseForge : pastedModrinth;
+    if (pastedSlug && cfReady) {
       let cancelled = false;
       setResolvingUrl(true);
-      void riftApi
-        .getModrinthProject(pastedSlug)
+      const fetchFn = isCurseForge
+        ? riftApi.getCurseForgeProject
+        : riftApi.getModrinthProject;
+      void fetchFn(pastedSlug)
         .then((details) => {
           if (cancelled) return;
-          queryClient.setQueryData(["modrinth-project", details.id], details);
+          queryClient.setQueryData(
+            [isCurseForge ? "curseforge-project" : "modrinth-project", details.id],
+            details
+          );
           updateDraft({
             modpackSelectedHit: hitFromProjectDetails(details),
             modpackDetailTab: "overview",
@@ -551,7 +591,17 @@ export function ModpackCatalogView({
       }
     }, 260);
     return () => window.clearTimeout(timer);
-  }, [rawQuery, sortTouched, sort, setSort, updateDraft, queryClient, pushToast]);
+  }, [
+    rawQuery,
+    sortTouched,
+    sort,
+    setSort,
+    updateDraft,
+    queryClient,
+    pushToast,
+    isCurseForge,
+    cfReady,
+  ]);
 
   // Close sort popover on outside click
   useEffect(() => {
@@ -635,15 +685,15 @@ export function ModpackCatalogView({
     refetch: refetchSearch,
   } = useQuery({
     queryKey: [
-      "modrinth-modpacks-search",
+      isCurseForge ? "curseforge-modpacks-search" : "modrinth-modpacks-search",
       debouncedQuery,
       selectedMcVersion,
       selectedLoader,
       selectedCategory,
       sort,
     ],
-    queryFn: () =>
-      riftApi.searchModrinthModpacks({
+    queryFn: () => {
+      const params = {
         query: debouncedQuery,
         mcVersion: selectedMcVersion,
         loader: selectedLoader,
@@ -651,7 +701,12 @@ export function ModpackCatalogView({
         sort,
         offset: 0,
         limit: PAGE_SIZE,
-      }),
+      };
+      return isCurseForge
+        ? riftApi.searchCurseForgeModpacks(params)
+        : riftApi.searchModrinthModpacks(params);
+    },
+    enabled: cfReady,
     staleTime: 1000 * 60 * 3,
     retry: 1,
   });
@@ -659,6 +714,7 @@ export function ModpackCatalogView({
   useEffect(() => {
     setExtraHits([]);
   }, [
+    source,
     debouncedQuery,
     selectedMcVersion,
     selectedLoader,
@@ -677,10 +733,10 @@ export function ModpackCatalogView({
   const canLoadMore = allHits.length < totalHits;
 
   const handleLoadMore = async () => {
-    if (loadingMore || !canLoadMore) return;
+    if (loadingMore || !canLoadMore || !cfReady) return;
     setLoadingMore(true);
     try {
-      const next = await riftApi.searchModrinthModpacks({
+      const params = {
         query: debouncedQuery,
         mcVersion: selectedMcVersion,
         loader: selectedLoader,
@@ -688,7 +744,10 @@ export function ModpackCatalogView({
         sort,
         offset: allHits.length,
         limit: PAGE_SIZE,
-      });
+      };
+      const next = isCurseForge
+        ? await riftApi.searchCurseForgeModpacks(params)
+        : await riftApi.searchModrinthModpacks(params);
       setExtraHits((prev) => [...prev, ...next.hits]);
     } catch (err) {
       pushToast(err, "error");
@@ -699,9 +758,15 @@ export function ModpackCatalogView({
 
   // Detail queries
   const { data: projectDetails, isLoading: loadingDetails } = useQuery({
-    queryKey: ["modrinth-project", selectedHit?.projectId],
-    queryFn: () => riftApi.getModrinthProject(selectedHit!.projectId),
-    enabled: Boolean(selectedHit),
+    queryKey: [
+      isCurseForge ? "curseforge-project" : "modrinth-project",
+      selectedHit?.projectId,
+    ],
+    queryFn: () =>
+      isCurseForge
+        ? riftApi.getCurseForgeProject(selectedHit!.projectId)
+        : riftApi.getModrinthProject(selectedHit!.projectId),
+    enabled: Boolean(selectedHit) && cfReady,
     staleTime: 1000 * 60 * 10,
   });
 
@@ -715,18 +780,26 @@ export function ModpackCatalogView({
     isError: versionsError,
   } = useQuery({
     queryKey: [
-      "modrinth-modpack-versions",
+      isCurseForge
+        ? "curseforge-modpack-versions"
+        : "modrinth-modpack-versions",
       selectedHit?.projectId,
       effectiveDetailMc,
       effectiveDetailLoader,
     ],
     queryFn: () =>
-      riftApi.getModrinthModpackVersions(
-        selectedHit!.projectId,
-        effectiveDetailMc,
-        effectiveDetailLoader
-      ),
-    enabled: Boolean(selectedHit),
+      isCurseForge
+        ? riftApi.getCurseForgeModpackVersions(
+            selectedHit!.projectId,
+            effectiveDetailMc,
+            effectiveDetailLoader
+          )
+        : riftApi.getModrinthModpackVersions(
+            selectedHit!.projectId,
+            effectiveDetailMc,
+            effectiveDetailLoader
+          ),
+    enabled: Boolean(selectedHit) && cfReady,
     staleTime: 1000 * 60 * 5,
   });
 
@@ -753,7 +826,11 @@ export function ModpackCatalogView({
     if (displayMc) subtitleParts.push(displayMc);
     if (displayLoader) subtitleParts.push(displayLoader);
 
-    startModrinthModpackImport(queryClient, {
+    const startFn = isCurseForge
+      ? startCurseForgeModpackImport
+      : startModrinthModpackImport;
+
+    startFn(queryClient, {
       projectId: hit.projectId,
       versionId: explicitVersion?.id ?? null,
       mcVersion: explicitVersion ? null : selectedMcVersion,
@@ -762,7 +839,7 @@ export function ModpackCatalogView({
       subtitle: subtitleParts.length > 0 ? subtitleParts.join(" · ") : null,
       description: hit.description || null,
       iconUrl: hit.iconUrl,
-      iconAccent: modrinthColorToHex(hit.color),
+      iconAccent: isCurseForge ? "#f16436" : modrinthColorToHex(hit.color),
       displayLoader,
     });
   };
@@ -807,7 +884,35 @@ export function ModpackCatalogView({
           }
         }}
         backTitle={t("back")}
-        title={t("srcModrinthTitle")}
+        title={isCurseForge ? t("srcCurseforgeTitle") : t("srcModrinthTitle")}
+        center={
+          !selectedHit && onSourceChange ? (
+            <div className={SEGMENT_TRACK}>
+              <button
+                type="button"
+                aria-pressed={!isCurseForge}
+                onClick={() => onSourceChange("modrinth")}
+                className={`${segmentTabClass(!isCurseForge, "sm")} gap-1.5 whitespace-nowrap`}
+              >
+                <ModrinthMark
+                  className={`w-3 h-3 shrink-0 ${!isCurseForge ? "text-[#1bd96a]" : "opacity-55"}`}
+                />
+                <span>Modrinth</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={isCurseForge}
+                onClick={() => onSourceChange("curseforge")}
+                className={`${segmentTabClass(isCurseForge, "sm")} gap-1.5 whitespace-nowrap`}
+              >
+                <CurseForgeMark
+                  className={`w-3 h-3 shrink-0 ${isCurseForge ? "text-[#f16436]" : "opacity-55"}`}
+                />
+                <span>CurseForge</span>
+              </button>
+            </div>
+          ) : undefined
+        }
         actions={
           <button
             type="button"
@@ -816,12 +921,14 @@ export function ModpackCatalogView({
             className={BTN_SECONDARY_SM}
           >
             <FileArchive className="w-3.5 h-3.5" />
-            <span className="hidden @[440px]:inline">.mrpack</span>
+            <span className="hidden @[440px]:inline">.mrpack / .zip</span>
           </button>
         }
       />
 
-      {resolvingUrl ? (
+      {isCurseForge && cfKeyStatus && !cfKeyStatus.configured ? (
+        <CurseForgeApiKeySetup />
+      ) : resolvingUrl ? (
         <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 text-[12.5px] text-white/48 view-enter">
           <Loader2 className="w-5 h-5 animate-spin text-white/45" />
           <span>{t("modpackLoading")}</span>
@@ -829,6 +936,7 @@ export function ModpackCatalogView({
       ) : selectedHit ? (
         /* DETAIL SUB-VIEW */
         <ModrinthProjectDetail
+          source={source}
           projectType="modpack"
           hit={selectedHit}
           details={projectDetails}
@@ -1041,7 +1149,11 @@ export function ModpackCatalogView({
                   type="text"
                   value={rawQuery}
                   onChange={(e) => setRawQuery(e.target.value)}
-                  placeholder={t("modpackSearchPlaceholder")}
+                  placeholder={
+                    isCurseForge
+                      ? t("modpackSearchPlaceholderCf")
+                      : t("modpackSearchPlaceholder")
+                  }
                   className="flex-1 min-w-0 h-full bg-transparent text-[12.5px] text-(color:--text-primary) placeholder:text-white/30 focus:outline-none focus-visible:outline-none"
                 />
                 {rawQuery && (

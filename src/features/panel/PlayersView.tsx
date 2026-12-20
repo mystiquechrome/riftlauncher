@@ -4,9 +4,11 @@ import {
   Bell,
   BellOff,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Gamepad2,
   Layers,
+  Loader2,
   MoreHorizontal,
   RotateCcw,
   Search,
@@ -16,7 +18,6 @@ import {
   X,
 } from "@/shared/ui/icons";
 import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
-import { PanelHeader } from "@/shared/ui/PanelHeader";
 import {
   BTN_ICON_SM,
   BTN_PRIMARY,
@@ -58,8 +59,10 @@ export function PlayersView({
   const typingPeerIds = useSocialStore((s) => s.typingPeerIds);
   const connectionStatus = useSocialStore((s) => s.connectionStatus);
   const connectionError = useSocialStore((s) => s.connectionError);
+  const myUserId = useSocialStore((s) => s.myUserId);
+  const isRetryingConnection = useSocialStore((s) => s.isRetrying);
 
-  const connect = useSocialStore((s) => s.connect);
+  const retryConnection = useSocialStore((s) => s.retryConnection);
   const openPlayerProfile = useSocialStore((s) => s.openPlayerProfile);
   const toggleFavoritePlayer = useSocialStore((s) => s.toggleFavoritePlayer);
   const toggleMutePlayer = useSocialStore((s) => s.toggleMutePlayer);
@@ -242,28 +245,36 @@ export function PlayersView({
     return count;
   }, [messages, packs, selectedRemotePlayer]);
 
-  if (connectionStatus === "error" && activeAccount) {
+  if (connectionStatus === "error" && !myUserId && activeAccount) {
     return (
       <div className="h-full flex flex-col items-center justify-center text-center px-6">
         <div className="w-11 h-11 rounded-2xl bg-red-500/12 border border-red-400/25 text-red-300 flex items-center justify-center mb-3.5">
-          <RotateCcw className="w-5 h-5" />
+          {isRetryingConnection ? (
+            <Loader2 className="w-5 h-5 animate-spin" />
+          ) : (
+            <RotateCcw className="w-5 h-5" />
+          )}
         </div>
         <h1 className="text-[16px] font-semibold text-(color:--text-primary)">
           {lang === "ru"
-            ? "не удалось подключиться к серверу Rift"
-            : "could not connect to Rift server"}
+            ? "нет соединения с сервером Rift"
+            : "no connection to Rift server"}
         </h1>
-        {connectionError && (
-          <p className="mt-1.5 text-[12px] text-(color:--text-muted) max-w-sm">
+        <p className="mt-1.5 text-[12px] text-(color:--text-muted) max-w-sm">
+          {t("connectionReconnectingHint")}
+        </p>
+        {connectionError && connectionError !== "offline" && (
+          <p className="mt-1 text-[11px] text-(color:--text-muted)/70 max-w-sm">
             {connectionError}
           </p>
         )}
         <button
           type="button"
-          onClick={() => void connect(activeAccount)}
-          className={`mt-4 ${BTN_PRIMARY}`}
+          disabled={isRetryingConnection}
+          onClick={() => void retryConnection()}
+          className={`mt-4 ${BTN_PRIMARY} disabled:opacity-50`}
         >
-          {lang === "ru" ? "повторить" : "retry"}
+          {t("connectionRetry")}
         </button>
       </div>
     );
@@ -320,51 +331,66 @@ export function PlayersView({
   }
 
   return (
-    <div className="h-full flex flex-col min-h-0">
-      {/* Telegram-style header: click contact bar inside chat to open profile */}
-      <PanelHeader
-        onIdentityClick={() => openPlayerProfile(selectedRemotePlayer.id)}
-        identityTitle={t("playersOpenProfile")}
-        leading={
-          <PlayerAvatar
-            username={selectedRemotePlayer.username}
-            skinHeadData={selectedRemotePlayer.skinHeadData}
-            customAvatarData={selectedRemotePlayer.customAvatarData}
-            size="md"
-            presence={selectedRemotePlayer.presence}
-            showPresenceDot
-          />
-        }
-        title={selectedRemotePlayer.username}
-        subtitle={
-          isTyping ? (
-            <span className="text-accent-text">{t("playersTyping")}</span>
-          ) : selectedRemotePlayer.presence === "in_game" &&
-            selectedRemotePlayer.playingLabel ? (
-            <>
-              <Gamepad2 className="w-3 h-3 text-accent-text shrink-0" />
-              <span className="text-accent-text/90 truncate">
-                {selectedRemotePlayer.playingLabel}
-              </span>
-            </>
-          ) : selectedRemotePlayer.presence === "online" ? (
-            <span className="text-emerald-300/85">
-              {t("playersStatusOnline")}
-            </span>
-          ) : selectedRemotePlayer.presence === "dnd" ? (
-            <span className="text-amber-300/90">
-              {t("playersStatusDnd")}
-            </span>
-          ) : (
-            <span className="truncate">
-              {t("playersLastSeen")}{" "}
-              {formatShortRelativeTime(selectedRemotePlayer.lastSeenAt, lang)}
-            </span>
-          )
-        }
-        actions={
-          isChat ? (
-            <>
+    <div className="relative -m-4 h-[calc(100%+2rem)] flex flex-col min-h-0">
+      {/* Floating transparent chat header: no divider or bar background */}
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 px-4 pt-4 pb-2">
+        <div className="flex items-center justify-between gap-3 min-h-[40px]">
+          <div className="min-w-0 flex-1 flex">
+            <button
+              type="button"
+              onClick={() => openPlayerProfile(selectedRemotePlayer.id)}
+              aria-label={t("playersOpenProfile")}
+              className="pointer-events-auto group flex items-center gap-3 min-w-0 max-w-full text-left transition-opacity active:opacity-75 cursor-pointer"
+            >
+              <div className="shrink-0">
+                <PlayerAvatar
+                  username={selectedRemotePlayer.username}
+                  skinHeadData={selectedRemotePlayer.skinHeadData}
+                  customAvatarData={selectedRemotePlayer.customAvatarData}
+                  size="md"
+                  presence={selectedRemotePlayer.presence}
+                  showPresenceDot
+                />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h1 className="text-[16px] font-semibold tracking-tight text-(color:--text-primary) truncate leading-tight">
+                    {selectedRemotePlayer.username}
+                  </h1>
+                  <ChevronRight className="w-3.5 h-3.5 text-(color:--text-muted) opacity-0 -translate-x-0.5 group-hover:opacity-75 group-hover:translate-x-0 transition-all duration-150 shrink-0" />
+                </div>
+                <div className="mt-0.5 text-[12px] text-(color:--text-muted) truncate leading-tight flex items-center gap-1.5">
+                  {isTyping ? (
+                    <span className="text-accent-text">{t("playersTyping")}</span>
+                  ) : selectedRemotePlayer.presence === "in_game" &&
+                    selectedRemotePlayer.playingLabel ? (
+                    <>
+                      <Gamepad2 className="w-3 h-3 text-accent-text shrink-0" />
+                      <span className="text-accent-text/90 truncate">
+                        {selectedRemotePlayer.playingLabel}
+                      </span>
+                    </>
+                  ) : selectedRemotePlayer.presence === "online" ? (
+                    <span className="text-emerald-300/85">
+                      {t("playersStatusOnline")}
+                    </span>
+                  ) : selectedRemotePlayer.presence === "dnd" ? (
+                    <span className="text-amber-300/90">
+                      {t("playersStatusDnd")}
+                    </span>
+                  ) : (
+                    <span className="truncate">
+                      {t("playersLastSeen")}{" "}
+                      {formatShortRelativeTime(selectedRemotePlayer.lastSeenAt, lang)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </button>
+          </div>
+
+          {isChat && (
+            <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
               <div
                 data-open={chatSearchOpen && !attachmentsOpen ? "true" : "false"}
                 className="chat-search-morph shrink-0"
@@ -593,15 +619,15 @@ export function PlayersView({
                   </div>,
                   document.body
                 )}
-            </>
-          ) : undefined
-        }
-      />
+            </div>
+          )}
+        </div>
+      </header>
 
       {/* Main chat area */}
       <div
         key={`${selectedRemotePlayer.id}-chat`}
-        className="mt-3 flex-1 min-h-0 view-enter"
+        className="flex-1 min-h-0 view-enter"
       >
         <PlayerChatPanel
           peerId={selectedRemotePlayer.id}

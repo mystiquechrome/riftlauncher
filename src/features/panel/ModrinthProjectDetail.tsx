@@ -33,6 +33,7 @@ import {
   formatRelativeDate,
 } from "@/shared/i18n";
 import type {
+  CatalogSource,
   ModLoader,
   ModrinthGalleryImage,
   ModrinthProjectDetails,
@@ -97,6 +98,7 @@ interface BannerCandidate {
 }
 
 interface ModrinthProjectDetailProps {
+  source?: CatalogSource;
   projectType: "mod" | "modpack" | "resourcepack" | "shader";
   hit: ModrinthSearchHit;
   details: ModrinthProjectDetails | undefined;
@@ -114,6 +116,7 @@ interface ModrinthProjectDetailProps {
 }
 
 export function ModrinthProjectDetail({
+  source = "modrinth",
   projectType,
   hit,
   details,
@@ -367,7 +370,25 @@ export function ModrinthProjectDetail({
     el.scrollBy({ left: dir * Math.max(260, el.clientWidth * 0.72), behavior: "smooth" });
   };
 
-  const modrinthPageUrl = `https://modrinth.com/${projectType}/${slug}`;
+  const externalPageUrl = useMemo(() => {
+    if (source === "curseforge") {
+      if (details?.websiteUrl) return details.websiteUrl;
+      const cfSection =
+        projectType === "modpack"
+          ? "modpacks"
+          : projectType === "resourcepack"
+            ? "texture-packs"
+            : projectType === "shader"
+              ? "shaders"
+              : "mc-mods";
+      return `https://www.curseforge.com/minecraft/${cfSection}/${slug}`;
+    }
+    return `https://modrinth.com/${projectType}/${slug}`;
+  }, [source, details?.websiteUrl, projectType, slug]);
+  const externalPageLabel =
+    source === "curseforge"
+      ? t("catalogOpenCurseforge")
+      : t("catalogOpenModrinth");
   const markdownContent = details?.body?.trim() || summary?.trim() || "";
 
   const tabs: Array<{
@@ -553,7 +574,7 @@ export function ModrinthProjectDetail({
                         {formatCompactNumber(downloads)}
                       </span>
                     )}
-                    {(details || followers > 0) && (
+                    {followers > 0 && (
                       <span className="inline-flex items-center gap-1 font-mono tabular-nums text-white/62">
                         <Heart className="w-3 h-3 text-white/40" />
                         {formatCompactNumber(followers)}
@@ -628,10 +649,10 @@ export function ModrinthProjectDetail({
               <div className="flex items-center flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onClick={() => void riftApi.openUrl(modrinthPageUrl)}
+                  onClick={() => void riftApi.openUrl(externalPageUrl)}
                   className="h-6 px-2 rounded-md bg-white/[0.045] hover:bg-white/[0.09] border border-white/[0.06] text-[11px] text-white/65 hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
                 >
-                  <span>{t("catalogOpenModrinth")}</span>
+                  <span>{externalPageLabel}</span>
                   <ExternalLink className="w-2.5 h-2.5 opacity-65" />
                 </button>
                 {details?.sourceUrl && (

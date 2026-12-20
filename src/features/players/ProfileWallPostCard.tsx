@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Forward,
   Heart,
   MessageSquare,
   Pencil,
@@ -150,7 +151,6 @@ export function ProfileWallPostCard({
   };
 
   const author = resolveUser(post.authorId);
-  const isGuestPost = (post.wallOwnerId ?? post.authorId) !== post.authorId;
   const canDelete = isOwnWall || post.authorId === "me";
 
   const { rootComments, repliesByRoot, commentById } = useMemo(() => {
@@ -354,7 +354,7 @@ export function ProfileWallPostCard({
             aria-label="Like comment"
             className={`mt-0.5 px-1.5 py-1 rounded-lg flex items-center gap-1 text-[11px] tabular-nums transition-colors cursor-pointer shrink-0 ${
               cmt.likedByMe
-                ? "text-accent-text bg-accent/12"
+                ? "text-[#ef6c6c] bg-[#ef6c6c]/12"
                 : "text-white/35 hover:text-white/80 hover:bg-white/[0.06]"
             }`}
           >
@@ -394,11 +394,6 @@ export function ProfileWallPostCard({
                 >
                   {author.username}
                 </button>
-                {isGuestPost && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-white/[0.06] text-[10.5px] text-(color:--text-muted) leading-none">
-                    {t("playersWallWroteOnWall")}
-                  </span>
-                )}
               </div>
               <div className="text-[11px] text-(color:--text-muted) mt-0.5 leading-tight flex items-center gap-1.5">
                 <span>{formatShortRelativeTime(post.createdAt, lang)}</span>
@@ -574,7 +569,7 @@ export function ProfileWallPostCard({
               onClick={() => onTogglePostLike(post.id)}
               className={`h-7.5 px-2.5 rounded-full text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer border ${
                 post.likedByMe
-                  ? "bg-accent/15 text-accent-text border-accent/30"
+                  ? "bg-[#ef6c6c]/15 text-[#ef6c6c] border-[#ef6c6c]/30"
                   : "bg-white/[0.04] hover:bg-white/[0.08] text-(color:--text-secondary) border-transparent"
               }`}
             >
@@ -612,12 +607,10 @@ export function ProfileWallPostCard({
             type="button"
             onClick={() => onSharePost(post)}
             title={t("playersPackShareInChat")}
-            className="h-7.5 px-2.5 rounded-full text-[11.5px] text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-white/[0.07] flex items-center gap-1.5 transition-colors cursor-pointer"
+            aria-label={t("playersPackShareInChat")}
+            className="w-7.5 h-7.5 rounded-full text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-white/[0.07] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
-            <Send className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden @[500px]:inline">
-              {t("playersPackShareInChat")}
-            </span>
+            <Forward className="w-4 h-4 shrink-0" />
           </button>
         </div>
       </div>
@@ -632,9 +625,9 @@ export function ProfileWallPostCard({
               {!commentsExpanded && (
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 overflow-hidden select-none"
+                  className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none"
                 >
-                  <div className="flex items-start gap-2.5 px-0.5 pt-1.5 opacity-40 blur-[1.4px]">
+                  <div className="flex items-start gap-2.5 px-0.5 pt-1.5 opacity-40 blur-[1.4px] transform-gpu will-change-[transform,filter]">
                     <PlayerAvatar {...previewAuthor} size="xs" />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[12px] font-semibold text-(color:--text-primary)">
@@ -665,7 +658,7 @@ export function ProfileWallPostCard({
                 title={commentsExpanded ? t("playersWallHideComments") : undefined}
                 className={`transition-colors cursor-pointer ${commentsExpanded
                   ? "grid h-6 w-6 place-items-center rounded-md text-(color:--text-muted) hover:bg-(--bg-elevated) hover:text-(color:--text-primary)"
-                  : "relative flex min-h-8 max-w-full items-center gap-2 rounded-full border border-accent/20 bg-(--bg-elevated) px-3 text-center text-[11.5px] font-medium text-accent-text shadow-sm hover:border-accent/40 hover:bg-(--bg-selected)"}`}
+                  : "relative z-10 flex min-h-8 max-w-full items-center gap-2 rounded-full border border-accent/20 bg-(--bg-elevated) px-3 text-center text-[11.5px] font-medium text-accent-text shadow-sm hover:border-accent/40 hover:bg-(--bg-selected) transform-gpu"}`}
               >
                 {commentsExpanded ? (
                   <ChevronUp aria-hidden="true" className="w-3.5 h-3.5" />

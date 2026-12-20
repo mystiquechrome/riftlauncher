@@ -42,6 +42,7 @@ jobs:
       - name: Build & sign macOS ARM64 bundle
         env:
           RIFT_MS_CLIENT_ID: ${{ secrets.RIFT_MS_CLIENT_ID }}
+          RIFT_CURSEFORGE_API_KEY: ${{ secrets.RIFT_CURSEFORGE_API_KEY }}
           RIFT_UPDATE_REPO: ${{ github.repository }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -76,6 +77,7 @@ jobs:
       - name: Build rift-launcher.exe (with embedded frontend)
         env:
           RIFT_MS_CLIENT_ID: ${{ secrets.RIFT_MS_CLIENT_ID }}
+          RIFT_CURSEFORGE_API_KEY: ${{ secrets.RIFT_CURSEFORGE_API_KEY }}
           RIFT_UPDATE_REPO: ${{ github.repository }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}

@@ -261,7 +261,7 @@ export function SharedPackDetail({
               onClick={() => togglePackLike(pack.id)}
               className={`h-8 px-2.5 rounded-xl border text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                 pack.likedByMe
-                  ? "bg-rose-500/15 border-rose-400/30 text-rose-300"
+                  ? "bg-[#ef6c6c]/15 border-[#ef6c6c]/30 text-[#ef6c6c]"
                   : "bg-(--bg-control) hover:bg-(--bg-selected) border-(--border-subtle) hover:border-(--border-default) text-(color:--text-secondary) hover:text-(color:--text-primary)"
               }`}
             >

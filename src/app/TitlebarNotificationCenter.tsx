@@ -85,6 +85,11 @@ export function TitlebarNotificationCenter({
 
   const players = useSocialStore((s) => s.players);
   const messages = useSocialStore((s) => s.messages);
+  const connectionStatus = useSocialStore((s) => s.connectionStatus);
+  const connectionError = useSocialStore((s) => s.connectionError);
+  const hasConnectedOnce = useSocialStore((s) => s.hasConnectedOnce);
+  const isRetryingConnection = useSocialStore((s) => s.isRetrying);
+  const retryConnection = useSocialStore((s) => s.retryConnection);
   const openPlayerChat = useSocialStore((s) => s.openPlayerChat);
   const openPlayerProfile = useSocialStore((s) => s.openPlayerProfile);
   const acceptFriendRequest = useSocialStore((s) => s.acceptFriendRequest);
@@ -96,6 +101,23 @@ export function TitlebarNotificationCenter({
 
   const triggerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+
+  // Avoid flashing "connecting..." during fast cold-start handshakes, while
+  // showing reconnect / slow-connect states smoothly like Telegram.
+  const [showConnectingBadge, setShowConnectingBadge] = useState(false);
+  useEffect(() => {
+    if (connectionStatus !== "connecting") {
+      setShowConnectingBadge(false);
+      return;
+    }
+    const delayMs = hasConnectedOnce ? 400 : 1200;
+    const timer = window.setTimeout(() => setShowConnectingBadge(true), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [connectionStatus, hasConnectedOnce]);
+
+  const showOfflineStatus = connectionStatus === "error";
+  const showConnectingStatus = !showOfflineStatus && showConnectingBadge;
+  const showConnectionStatus = showOfflineStatus || showConnectingStatus;
 
   // Smooth fade-out buffer for transient titlebar toasts
   const latestToast = !notificationCenterOpen
@@ -521,26 +543,60 @@ export function TitlebarNotificationCenter({
             onClick={toggleNotificationCenter}
             aria-expanded={notificationCenterOpen}
             aria-label={t("notificationsTitle")}
-            className={`h-7 px-3 rounded-full text-[13px] font-medium tracking-tight flex items-center gap-1.5 transition-colors cursor-pointer ${
+            title={
+              showOfflineStatus && connectionError && connectionError !== "offline"
+                ? `${t("connectionOffline")} — ${connectionError}`
+                : showOfflineStatus
+                  ? t("connectionOffline")
+                  : showConnectingStatus
+                    ? t("connectionConnecting")
+                    : t("notificationsTitle")
+            }
+            className={`h-7 px-3 rounded-full text-[13px] font-medium tracking-tight flex items-center gap-1.5 max-w-[min(460px,100%)] transition-colors cursor-pointer ${
               notificationCenterOpen
                 ? "bg-white/[0.07] text-(color:--text-primary)"
                 : "text-(color:--text-secondary) hover:text-(color:--text-primary) hover:bg-white/[0.055]"
             } ${isZoomHudShown ? "pointer-events-none" : "pointer-events-auto"}`}
           >
-            <span>rift</span>
+            <span className="shrink-0">rift</span>
+            {showOfflineStatus ? (
+              <>
+                <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+                <span className="text-[11.5px] font-medium text-red-300/90 leading-none truncate">
+                  {t("connectionOffline")}
+                </span>
+              </>
+            ) : showConnectingStatus ? (
+              <>
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                <span className="text-[11.5px] font-medium text-(color:--text-muted) leading-none truncate">
+                  {t("connectionConnecting")}
+                </span>
+              </>
+            ) : null}
             {totalUnreadCount > 0 && !notificationCenterOpen && (
               <>
+                {!showConnectionStatus && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      hasUnreadError ? "bg-red-400" : "bg-accent"
+                    }`}
+                  />
+                )}
                 <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    hasUnreadError ? "bg-red-400" : "bg-accent"
-                  }`}
-                />
-                <span
-                  className={`text-[11px] tabular-nums leading-none ${
-                    hasUnreadError
-                      ? "text-red-300"
-                      : "text-(color:--text-muted)"
-                  }`}
+                  className={
+                    showConnectionStatus
+                      ? `h-4 min-w-[16px] px-1 rounded-full text-[10px] font-semibold tabular-nums inline-flex items-center justify-center shrink-0 ${
+                          hasUnreadError
+                            ? "bg-red-400/20 text-red-200"
+                            : "bg-white/[0.09] text-(color:--text-secondary)"
+                        }`
+                      : `text-[11px] tabular-nums leading-none ${
+                          hasUnreadError
+                            ? "text-red-300"
+                            : "text-(color:--text-muted)"
+                        }`
+                  }
                 >
                   {totalUnreadCount > 99 ? "99+" : totalUnreadCount}
                 </span>
@@ -579,8 +635,61 @@ export function TitlebarNotificationCenter({
             </div>
 
             {/* Main list or empty state */}
-            {hasAnyCenterContent || outdatedCompanionCount > 0 ? (
+            {hasAnyCenterContent ||
+            outdatedCompanionCount > 0 ||
+            showConnectionStatus ? (
               <ScrollArea className="max-h-[320px]" contentClassName="space-y-2">
+                {/* Live Rift connection status */}
+                {showConnectionStatus && (
+                  <div
+                    className={`rounded-xl px-2.5 py-2 flex items-center justify-between gap-2.5 border ${
+                      showOfflineStatus
+                        ? "bg-red-500/[0.07] border-red-400/20"
+                        : "bg-amber-500/[0.07] border-amber-400/20"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          showOfflineStatus
+                            ? "bg-red-400"
+                            : "bg-amber-400 animate-pulse"
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[12px] font-semibold text-(color:--text-primary) truncate">
+                          {showOfflineStatus
+                            ? t("connectionOffline")
+                            : t("connectionConnecting")}
+                        </div>
+                        <div
+                          title={
+                            connectionError && connectionError !== "offline"
+                              ? connectionError
+                              : undefined
+                          }
+                          className="text-[11px] text-(color:--text-secondary) truncate"
+                        >
+                          {t("connectionReconnectingHint")}
+                        </div>
+                      </div>
+                    </div>
+                    {showOfflineStatus && (
+                      <button
+                        type="button"
+                        disabled={isRetryingConnection}
+                        onClick={() => void retryConnection()}
+                        className="h-6.5 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-(color:--text-primary) text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                      >
+                        {isRetryingConnection && (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        )}
+                        <span>{t("connectionRetry")}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* Built-in Rift Companion mod updates */}
                 {outdatedCompanionCount > 0 && (
                   <div className="rounded-xl bg-accent/[0.09] border border-accent-text/22 px-2.5 py-2 flex items-center justify-between gap-2.5">

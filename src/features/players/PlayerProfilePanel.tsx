@@ -7,7 +7,6 @@ import {
   Camera,
   Check,
   ChevronDown,
-  Clock,
   Copy,
   EyeOff,
   Gamepad2,
@@ -16,14 +15,15 @@ import {
   ImagePlus,
   Layers,
   Loader2,
-  Maximize2,
   MessageCircle,
+  MoreHorizontal,
   Package,
   Paperclip,
   Pencil,
   Pipette,
   Plus,
   RefreshCw,
+  Search,
   Send,
   Star,
   Upload,
@@ -44,7 +44,6 @@ import { ImageLightbox, type LightboxImageItem } from "@/shared/ui/ImageLightbox
 import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import {
-  BTN_ICON_SM,
   BTN_PRIMARY_SM,
   BTN_SECONDARY_SM,
   MENU_DIVIDER,
@@ -59,7 +58,6 @@ import {
 } from "@/shared/ui/ui";
 import {
   MAX_MEDIA_UPLOAD_BYTES,
-  resolveRiftMediaUrl,
   riftBackendApi,
 } from "@/features/players/backendApi";
 import {
@@ -85,6 +83,7 @@ import type {
   PlayerPresence,
   PlayerProfile,
   SharedModpack,
+  WallCursor,
   WallPostImage,
 } from "@/features/players/types";
 
@@ -94,7 +93,7 @@ interface PlayerProfilePanelProps {
   localInstances: Instance[];
 }
 
-type ProfileTab = "wall" | "media" | "packs" | "friends_posts";
+type ProfileSection = "wall" | "packs" | "friends";
 
 function extractServerFromPlayingLabel(label?: string | null): string | null {
   if (!label) return null;
@@ -131,6 +130,7 @@ export function PlayerProfilePanel({
   const players = useSocialStore((s) => s.players);
   const packs = useSocialStore((s) => s.packs);
   const posts = useSocialStore((s) => s.posts);
+  const historyBefore = useSocialStore((s) => s.wallHistoryBefore);
 
   const openPlayerChat = useSocialStore((s) => s.openPlayerChat);
   const openPlayerProfile = useSocialStore((s) => s.openPlayerProfile);
@@ -160,21 +160,13 @@ export function PlayerProfilePanel({
     : players.find((p) => p.id === playerId) ?? null;
 
   const myUsername = activeAccount?.username ?? "player";
-  const totalMyPlaytimeHours = useMemo(() => {
-    const secs = localInstances.reduce((acc, i) => acc + i.playtimeSeconds, 0);
-    return Math.max(0, Math.round(secs / 3600));
-  }, [localInstances]);
-  const myFriendsCount = useMemo(
-    () => players.filter((p) => p.relation === "friend").length,
-    [players]
-  );
 
   const friends = useMemo(
     () => players.filter((p) => p.relation === "friend"),
     [players]
   );
 
-  const railFriends = useMemo(() => {
+  const profileFriends = useMemo(() => {
     if (isMe) return friends;
     const mutualIds = remotePlayer?.mutualFriendIds;
     if (!mutualIds || mutualIds.length === 0) return [];
@@ -212,45 +204,44 @@ export function PlayerProfilePanel({
     [posts, playerId]
   );
 
-  const guestWallPosts = useMemo(
-    () => wallPosts.filter((p) => p.authorId !== playerId),
-    [wallPosts, playerId]
-  );
+  const [section, setSection] = useState<ProfileSection>("wall");
+  // A null query keeps the search field collapsed.
+  const [wallQuery, setWallQuery] = useState<string | null>(null);
+  const searchButtonRef = useRef<HTMLButtonElement>(null);
+  const packsById = useMemo(() => new Map(packs.map((p) => [p.id, p])), [packs]);
+  const searchTerm = wallQuery?.trim().toLowerCase();
+  const visiblePosts = useMemo(() => {
+    if (!searchTerm) return wallPosts.filter((post) => !post.searchOnly);
+    const authors = new Map(players.map((p) => [p.id, p.username]));
+    authors.set("me", myUsername);
+    return wallPosts.filter((post) => {
+      const author = authors.get(post.authorId) ?? post.authorId;
+      const pack = post.attachedPackId ? packsById.get(post.attachedPackId) : null;
+      return (
+        post.text.toLowerCase().includes(searchTerm) ||
+        author.toLowerCase().includes(searchTerm) ||
+        pack?.name.toLowerCase().includes(searchTerm)
+      );
+    });
+  }, [wallPosts, searchTerm, players, myUsername, packsById]);
 
-  const profileMediaItems = useMemo(() => {
-    const items: Array<
-      | { kind: "image"; postId: string; url: string; title?: string; createdAt: string }
-      | { kind: "video"; postId: string; video: MediaVideo; createdAt: string }
-    > = [];
-    for (const p of wallPosts) {
-      for (const v of p.videos ?? []) {
-        items.push({ kind: "video", postId: p.id, video: v, createdAt: p.createdAt });
-      }
-      for (const img of p.images) {
-        items.push({
-          kind: "image",
-          postId: p.id,
-          url: img.url,
-          title: img.title,
-          createdAt: p.createdAt,
-        });
-      }
-    }
-    return items;
-  }, [wallPosts]);
+  const searchHistory = authToken && searchTerm ? historyBefore : null;
 
-  // Active social profile tab (Variant 2)
-  const [activeTab, setActiveTab] = useState<ProfileTab>("wall");
+  function closeSearch() {
+    setWallQuery(null);
+    requestAnimationFrame(() => searchButtonRef.current?.focus());
+  }
 
   // Menus & Modals
-  const [friendMenuOpen, setFriendMenuOpen] = useState(false);
-  const [friendMenuPos, setFriendMenuPos] = useState<{
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [profileMenuPos, setProfileMenuPos] = useState<{
     top: number;
     left: number;
   } | null>(null);
-  const friendBtnRef = useRef<HTMLButtonElement>(null);
-  const friendMenuPortalRef = useRef<HTMLDivElement>(null);
+  const profileMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const profileMenuPortalRef = useRef<HTMLDivElement>(null);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [composerOpen, setComposerOpen] = useState(false);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
   const [publishVisibility, setPublishVisibility] =
     useState<PackVisibility>("friends");
@@ -264,8 +255,6 @@ export function PlayerProfilePanel({
     images: LightboxImageItem[];
     index: number;
   } | null>(null);
-  const [videoModal, setVideoModal] = useState<MediaVideo | null>(null);
-  const [friendsExpanded, setFriendsExpanded] = useState(false);
   const [composerDragOver, setComposerDragOver] = useState(false);
 
   // Wall composer state (own profile OR friend's wall)
@@ -310,10 +299,11 @@ export function PlayerProfilePanel({
   const bannerUploadRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setActiveTab("wall");
-    setFriendMenuOpen(false);
+    setSection("wall");
+    setWallQuery(null);
+    setProfileMenuOpen(false);
+    setComposerOpen(false);
     setPostAttachmentPicker(null);
-    setFriendsExpanded(false);
     setPostDraft({ text: "" });
     setPostImages([]);
     setPostVideos([]);
@@ -344,15 +334,15 @@ export function PlayerProfilePanel({
   }, [postAttachmentPicker]);
 
   useLayoutEffect(() => {
-    if (!friendMenuOpen || !friendBtnRef.current) return;
+    if (!profileMenuOpen || !profileMenuButtonRef.current) return;
 
     const updatePos = () => {
-      const el = friendBtnRef.current;
+      const el = profileMenuButtonRef.current;
       if (!el) return;
       const rect = getFixedAnchorRect(el);
       const vp = getFixedViewportSize();
       const menuWidth = 192;
-      const menuHeight = 132;
+      const menuHeight = profileMenuPortalRef.current?.offsetHeight ?? 180;
       const margin = 10;
 
       const left = Math.min(
@@ -364,7 +354,7 @@ export function PlayerProfilePanel({
         ? Math.max(margin, rect.top - menuHeight - 6)
         : rect.bottom + 6;
 
-      setFriendMenuPos({ top, left });
+      setProfileMenuPos({ top, left });
     };
 
     updatePos();
@@ -374,23 +364,24 @@ export function PlayerProfilePanel({
       window.removeEventListener("resize", updatePos);
       window.removeEventListener("scroll", updatePos, true);
     };
-  }, [friendMenuOpen]);
+  }, [profileMenuOpen, remotePlayer?.relation]);
 
   useEffect(() => {
-    if (!friendMenuOpen) return;
+    if (!profileMenuOpen) return;
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (
-        !friendBtnRef.current?.contains(target) &&
-        !friendMenuPortalRef.current?.contains(target)
+        !profileMenuButtonRef.current?.contains(target) &&
+        !profileMenuPortalRef.current?.contains(target)
       ) {
-        setFriendMenuOpen(false);
+        setProfileMenuOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        setFriendMenuOpen(false);
+        setProfileMenuOpen(false);
+        profileMenuButtonRef.current?.focus();
       }
     };
     window.addEventListener("pointerdown", onDown);
@@ -399,19 +390,20 @@ export function PlayerProfilePanel({
       window.removeEventListener("pointerdown", onDown);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [friendMenuOpen]);
+  }, [profileMenuOpen]);
 
   useEffect(() => {
-    if (!editorOpen && !publishModalOpen) return;
+    if (!editorOpen && !publishModalOpen && !composerOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
+      if (composerOpen && !postAttachmentPicker) setComposerOpen(false);
       if (editorOpen) setEditorOpen(false);
       if (publishModalOpen) setPublishModalOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editorOpen, publishModalOpen]);
+  }, [editorOpen, publishModalOpen, composerOpen, postAttachmentPicker]);
 
   const resolvedDraftAvatar = useMemo(() => {
     if (draftAvatarKind === "skin") return null;
@@ -606,6 +598,8 @@ export function PlayerProfilePanel({
     setPostVideos([]);
     setPostPackId(null);
     setPostAttachmentPicker(null);
+    setComposerOpen(false);
+    setWallQuery(null);
   };
 
   const handlePublishLocalInstance = async (inst: Instance) => {
@@ -709,13 +703,17 @@ export function PlayerProfilePanel({
     );
   };
 
-  const canPostOnWall = isMe || remotePlayer?.relation === "friend";
-  const displayedFriendsCount = isMe
-    ? myFriendsCount
-    : remotePlayer!.friendsCount;
-  const displayedPlaytime = isMe
-    ? totalMyPlaytimeHours
-    : Math.round(remotePlayer!.playtimeHours);
+  const isFriend = remotePlayer?.relation === "friend";
+  const canPostOnWall = isMe || isFriend;
+  const friendsLabel = t(isMe ? "playersFriends" : "playersMutualFriends");
+  const menuLabel = t(isFriend ? "playersInFriends" : "playersProfileMenu");
+
+  function showSection(next: ProfileSection) {
+    setSection(next);
+    setWallQuery(null);
+    setProfileMenuOpen(false);
+    if (profileMenuOpen) profileMenuButtonRef.current?.focus();
+  }
 
   const renderComposer = () => {
     if (!canPostOnWall) return null;
@@ -765,6 +763,7 @@ export function PlayerProfilePanel({
             onChange={setPostDraft}
             onPaste={handleComposerPaste}
             onSubmit={handlePublishPost}
+            autoFocus={composerOpen}
             placeholder={
               isMe
                 ? t("playersWallPlaceholder")
@@ -888,7 +887,7 @@ export function PlayerProfilePanel({
             );
           })()}
 
-        <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
           <div ref={postAttachmentRef} className="relative shrink-0">
             <input
               ref={postImageInputRef}
@@ -1003,39 +1002,15 @@ export function PlayerProfilePanel({
   };
 
   return (
-    <div className="h-full flex flex-col min-h-0">
-      {/* Clean top back navigation strip outside the banner (never overlaps avatar) */}
-      {!isMe && (
-        <div className="pb-2.5 flex items-center justify-between gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() =>
-              remotePlayer!.relation === "friend"
-                ? openPlayerChat(remotePlayer!.id)
-                : openDiscover()
-            }
-            className="h-7.5 pl-2 pr-2.5 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-[12px] leading-none font-medium text-(color:--text-secondary) hover:text-(color:--text-primary) inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>
-              {remotePlayer!.relation === "friend"
-                ? t("playersChatBackToMessages")
-                : t("playersFindPlayer")}
-            </span>
-          </button>
-        </div>
-      )}
-
+    <div className="relative -m-4 h-[calc(100%+2rem)] shrink-0 flex flex-col min-h-0">
       <ScrollArea
         className="flex-1 min-h-0"
-        viewportClassName="pr-1"
-        contentClassName="gap-4 pb-5 mx-auto w-full max-w-[1080px]"
-        fadeEdges
+        contentClassName="@container pb-4"
       >
-        {/* Variant 2: Wide Cinematic Cover Banner */}
-        <div className="rounded-2xl border border-(--border-subtle) overflow-hidden bg-white/[0.018]">
+        {/* Full-bleed wide cinematic cover banner (seamless fade into panel background) */}
+        <div className="w-full">
           <div
-            className="relative h-[152px] w-full overflow-hidden bg-(--bg-recessed)"
+            className="group/banner relative h-[188px] @[520px]:h-[204px] w-full overflow-hidden bg-(--bg-recessed)"
             style={
               displayBannerData
                 ? undefined
@@ -1055,32 +1030,56 @@ export function PlayerProfilePanel({
               className="pointer-events-none absolute inset-0"
               style={{
                 background:
-                  "linear-gradient(to bottom, rgba(20,20,20,0.14) 0%, rgba(33,33,33,0.96) 100%)",
+                  "linear-gradient(to bottom, rgba(20,20,20,0) 0%, rgba(20,20,20,0.08) 42%, var(--bg-panel) 100%)",
               }}
             />
+
+            {!isMe && (
+              <button
+                type="button"
+                onClick={() =>
+                  remotePlayer!.relation === "friend"
+                    ? openPlayerChat(remotePlayer!.id)
+                    : openDiscover()
+                }
+                title={
+                  remotePlayer!.relation === "friend"
+                    ? t("playersChatBackToMessages")
+                    : t("playersFindPlayer")
+                }
+                aria-label={
+                  remotePlayer!.relation === "friend"
+                    ? t("playersChatBackToMessages")
+                    : t("playersFindPlayer")
+                }
+                className="absolute top-3.5 left-3.5 z-10 w-8 h-8 rounded-xl bg-black/45 hover:bg-black/62 backdrop-blur-md border border-white/[0.14] hover:border-white/[0.24] text-white/90 hover:text-white inline-flex items-center justify-center shadow-sm opacity-0 group-hover/banner:opacity-100 focus-visible:opacity-100 transition-[opacity,background-color,border-color,color] duration-150 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
           {/* Overlapping Identity Hero */}
-          <div className="px-5 pb-4 -mt-11 relative space-y-3.5">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div className="flex items-end gap-3.5 min-w-0">
+          <div className="relative mx-auto -mt-5 w-full max-w-[1080px] px-3 @[520px]:px-4">
+            <div className="flex items-center gap-2 @[520px]:gap-3">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5 @[520px]:gap-3.5">
                 {isMe ? (
                   <button
                     type="button"
                     onClick={openEditor}
                     title={t("playersEditProfile")}
-                    className="group inline-flex shrink-0 rounded-2xl cursor-pointer focus-visible:outline-offset-4"
+                    className="group -mt-5 inline-flex shrink-0 rounded-2xl cursor-pointer focus-visible:outline-offset-4"
                   >
                     <PlayerAvatar
                       username={displayName}
                       account={activeAccount}
                       skinHeadData={DEMO_HEADS.selfFallback}
                       customAvatarData={myProfile.customAvatarData}
-                      size="xl"
+                      size="lg"
                       presence={displayPresence}
                       showPresenceDot
                       ringClass="ring-(color:--bg-panel)"
-                      className="ring-4 ring-(color:--bg-panel)"
+                      className="size-[52px]! @[520px]:size-[72px]! ring-4 ring-(color:--bg-panel)"
                       overlay={
                         <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition-opacity">
                           <Camera className="w-5 h-5" />
@@ -1091,18 +1090,19 @@ export function PlayerProfilePanel({
                 ) : (
                   <PlayerAvatar
                     username={displayName}
+                    wrapperClassName="-mt-5"
                     account={null}
                     skinHeadData={remotePlayer!.skinHeadData}
                     customAvatarData={remotePlayer!.customAvatarData}
-                    size="xl"
+                    size="lg"
                     presence={displayPresence}
                     showPresenceDot
                     ringClass="ring-(color:--bg-panel)"
-                    className="ring-4 ring-(color:--bg-panel)"
+                    className="size-[52px]! @[520px]:size-[72px]! ring-4 ring-(color:--bg-panel)"
                   />
                 )}
 
-                <div className="min-w-0 pb-0.5">
+                <div className="min-w-0">
                   <div className="flex items-center">
                     <button
                       type="button"
@@ -1110,8 +1110,8 @@ export function PlayerProfilePanel({
                         void navigator.clipboard?.writeText(displayName);
                         pushToast(t("copied"));
                       }}
-                      title={t("playersCopyTag")}
-                      className="text-[20px] font-bold text-(color:--text-primary) hover:text-accent-text transition-colors leading-tight truncate cursor-pointer text-left"
+                      title={`${displayName} · ${t("playersCopyTag")}`}
+                      className="text-[17px] @[520px]:text-[20px] font-bold text-(color:--text-primary) hover:text-accent-text transition-colors leading-tight truncate cursor-pointer text-left"
                     >
                       {displayName}
                     </button>
@@ -1130,7 +1130,7 @@ export function PlayerProfilePanel({
 
                   {/* Bio / Status Quote directly under name */}
                   {displayBio && (
-                    <p className="mt-1 text-[12.5px] text-(color:--text-secondary) leading-snug max-w-[540px]">
+                    <p title={displayBio} className="mt-0.5 truncate text-[12.5px] text-(color:--text-secondary) leading-snug max-w-[540px]">
                       {displayBio}
                     </p>
                   )}
@@ -1141,7 +1141,7 @@ export function PlayerProfilePanel({
                     remotePlayer!.playingLabel && (() => {
                       const serverIp = extractServerFromPlayingLabel(remotePlayer!.playingLabel);
                       return (
-                        <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                        <div className="mt-1 flex min-w-0 items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => {
@@ -1163,11 +1163,11 @@ export function PlayerProfilePanel({
                                 void navigator.clipboard?.writeText(serverIp);
                                 pushToast(`${t("copied")}: ${serverIp}`);
                               }}
-                              title={t("copy")}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11px] font-mono text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
+                              title={`${t("copy")} · ${serverIp}`}
+                              className="inline-flex shrink-0 items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11px] font-mono text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
                             >
                               <Copy className="w-2.5 h-2.5 opacity-70" />
-                              <span>{serverIp}</span>
+                              <span className="hidden max-w-32 truncate @[780px]:block">{serverIp}</span>
                             </button>
                           )}
                         </div>
@@ -1176,455 +1176,317 @@ export function PlayerProfilePanel({
                 </div>
               </div>
 
-              {/* Action buttons */}
-              <div className="flex items-center gap-1.5 shrink-0 pb-0.5 flex-wrap">
+              {section !== "wall" ? (
+                <button type="button" onClick={() => showSection("wall")} className={BTN_SECONDARY_SM}>
+                  <ArrowLeft className="size-3.5" />
+                  {t("playersWallSection")}
+                </button>
+              ) : wallQuery !== null ? (
+                <div role="search" className="relative w-[56%] max-w-[300px] shrink-0 @[680px]:w-[34%] view-enter">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-(color:--text-muted)" />
+                  <input
+                    autoFocus
+                    type="text"
+                    inputMode="search"
+                    autoComplete="off"
+                    aria-label={t("playersWallSearch")}
+                    placeholder={t("playersWallSearch")}
+                    value={wallQuery}
+                    onChange={(e) => setWallQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        closeSearch();
+                      }
+                    }}
+                    className="h-8.5 w-full rounded-xl border border-(--border-default) bg-(--bg-recessed) px-8.5 text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted) outline-none transition-colors focus:border-accent/50"
+                  />
+                  <button
+                    type="button"
+                    title={t("close")}
+                    aria-label={t("close")}
+                    onClick={closeSearch}
+                    className="absolute right-1 top-1/2 grid size-6.5 -translate-y-1/2 place-items-center rounded-lg text-(color:--text-muted) hover:bg-(--bg-control) hover:text-(color:--text-primary) cursor-pointer"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  ref={searchButtonRef}
+                  type="button"
+                  onClick={() => setWallQuery("")}
+                  title={t("playersWallSearch")}
+                  aria-label={t("playersWallSearch")}
+                  className="grid size-8.5 shrink-0 place-items-center rounded-xl text-(color:--text-secondary) hover:bg-white/[0.06] hover:text-(color:--text-primary) transition-colors cursor-pointer"
+                >
+                  <Search className="size-[18px]" />
+                </button>
+              )}
+
+              <div className={`shrink-0 items-center gap-1.5 ${wallQuery !== null ? "hidden @[680px]:flex" : "flex"}`}>
+                {section === "wall" && canPostOnWall && (
+                  <button
+                    type="button"
+                    onClick={() => setComposerOpen(true)}
+                    title={t("playersWallWrite")}
+                    aria-label={t("playersWallWrite")}
+                    className="h-8.5 px-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-[12px] font-medium text-(color:--text-primary) inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Pencil className="size-4 text-accent-text" />
+                    {wallQuery === null && <span className="hidden @[650px]:inline">{t("playersWallWrite")}</span>}
+                  </button>
+                )}
+                {section === "wall" && canPostOnWall && (
+                  <span aria-hidden="true" className="mx-1 hidden h-4.5 w-px bg-white/[0.12] @[650px]:block" />
+                )}
                 {isMe ? (
                   <button
                     type="button"
                     onClick={openEditor}
+                    className={`${BTN_PRIMARY_SM} h-8.5!`}
                     title={t("playersEditProfile")}
                     aria-label={t("playersEditProfile")}
-                    className={BTN_ICON_SM}
                   >
-                    <Pencil className="w-3.5 h-3.5" />
+                    <Camera className="size-4" />
+                    <span className="hidden @[520px]:inline">{t("playersEditProfile")}</span>
                   </button>
-                ) : (
-                  <>
-                    {remotePlayer!.relation === "friend" ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => openPlayerChat(remotePlayer!.id)}
-                          className="h-8.5 px-3.5 rounded-xl bg-accent hover:bg-accent-hover text-on-accent btn-bevel text-[12px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          <span>{t("playersMessage")}</span>
-                        </button>
-                        <button
-                          ref={friendBtnRef}
-                          type="button"
-                          onClick={() => setFriendMenuOpen((v) => !v)}
-                          aria-expanded={friendMenuOpen}
-                          className={`h-8.5 px-2.5 rounded-xl border text-[12px] flex items-center gap-1 transition-colors cursor-pointer ${
-                            friendMenuOpen
-                              ? "bg-white/[0.11] border-white/[0.16] text-(color:--text-primary)"
-                              : "bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.08] text-(color:--text-secondary) hover:text-(color:--text-primary)"
-                          }`}
-                        >
-                          <UserCheck className="w-3.5 h-3.5 text-accent-text" />
-                          <ChevronDown
-                            className={`w-3 h-3 opacity-60 transition-transform duration-150 ${
-                              friendMenuOpen ? "rotate-180" : ""
-                            }`}
-                          />
-                        </button>
-
-                        {friendMenuOpen &&
-                          friendMenuPos &&
-                          createPortal(
-                            <div
-                              ref={friendMenuPortalRef}
-                              role="menu"
-                              style={{
-                                top: friendMenuPos.top,
-                                left: friendMenuPos.left,
-                              }}
-                              className={`fixed z-50 w-[192px] ${POPOVER_SURFACE}`}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  toggleFavoritePlayer(remotePlayer!.id);
-                                  setFriendMenuOpen(false);
-                                }}
-                                className={MENU_ITEM}
-                              >
-                                <Star
-                                  className={`w-3.5 h-3.5 shrink-0 ${
-                                    remotePlayer!.isFavorite
-                                      ? "text-amber-400 fill-amber-400"
-                                      : "text-(color:--text-muted)"
-                                  }`}
-                                />
-                                <span className="truncate">
-                                  {remotePlayer!.isFavorite
-                                    ? t("removeFav")
-                                    : t("addFav")}
-                                </span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  toggleMutePlayer(remotePlayer!.id);
-                                  setFriendMenuOpen(false);
-                                }}
-                                className={MENU_ITEM}
-                              >
-                                {remotePlayer!.isMuted ? (
-                                  <Bell className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
-                                ) : (
-                                  <BellOff className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
-                                )}
-                                <span className="truncate">
-                                  {remotePlayer!.isMuted
-                                    ? t("playersUnmute")
-                                    : t("playersMute")}
-                                </span>
-                              </button>
-                              <div className={MENU_DIVIDER} />
-                              <ConfirmMorphMenuItem
-                                onConfirm={() => {
-                                  setFriendMenuOpen(false);
-                                  removeFriend(remotePlayer!.id);
-                                  pushToast(
-                                    `${t("playersFriendRemovedToast")} ${remotePlayer!.username}`
-                                  );
-                                }}
-                                label={t("playersRemoveFriend")}
-                                confirmLabel={lang === "ru" ? "точно удалить?" : "confirm remove?"}
-                                icon={<UserMinus className="w-3.5 h-3.5 shrink-0" />}
-                                className={MENU_ITEM_DANGER}
-                              />
-                            </div>,
-                            document.body
-                          )}
-                      </>
-                    ) : remotePlayer!.relation === "incoming" ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            acceptFriendRequest(remotePlayer!.id);
-                            pushToast(
-                              `${t("playersFriendAddedToast")} ${remotePlayer!.username}`
-                            );
-                          }}
-                          className="h-8.5 px-3.5 rounded-xl bg-accent hover:bg-accent-hover text-on-accent btn-bevel text-[12px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>{t("playersAcceptRequest")}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => declineFriendRequest(remotePlayer!.id)}
-                          className="h-8.5 px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[12px] text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
-                        >
-                          {t("playersDeclineRequest")}
-                        </button>
-                      </>
-                    ) : remotePlayer!.relation === "outgoing" ? (
-                      <button
-                        type="button"
-                        onClick={() => cancelFriendRequest(remotePlayer!.id)}
-                        className="h-8.5 px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[12px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5 opacity-70" />
-                        <span>{t("playersCancelRequest")}</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          sendFriendRequest(remotePlayer!.id);
-                          pushToast(
-                            `${t("playersRequestSentToast")} ${remotePlayer!.username}`
-                          );
-                        }}
-                        className="h-8.5 px-3.5 rounded-xl bg-accent hover:bg-accent-hover text-on-accent btn-bevel text-[12px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                      >
-                        <UserPlus className="w-3.5 h-3.5" />
-                        <span>{t("playersAddFriend")}</span>
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Variant 2 Social Navigation Tabs */}
-            <div className="pt-1 flex items-center gap-3.5 @[520px]:gap-5 border-b border-white/[0.08] overflow-x-auto rift-scroll-viewport">
-              {(
-                [
-                  ["wall", t("playersWallTabAll"), wallPosts.length],
-                  ["media", t("playersWallTabMedia"), profileMediaItems.length],
-                  ["packs", t("playersWallTabPacks"), profilePacks.length],
-                  [
-                    "friends_posts",
-                    t("playersWallTabFriends"),
-                    guestWallPosts.length,
-                  ],
-                ] as const
-              ).map(([tabId, label, count]) => {
-                const active = activeTab === tabId;
-                return (
+                ) : isFriend ? (
                   <button
-                    key={tabId}
                     type="button"
-                    onClick={() => {
-                      setPostAttachmentPicker(null);
-                      setActiveTab(tabId);
-                    }}
-                    className={`pb-2.5 border-b-2 text-[12.5px] transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                      active
-                        ? "border-accent text-(color:--text-primary) font-semibold"
-                        : "border-transparent text-(color:--text-muted) hover:text-(color:--text-primary)"
-                    }`}
+                    onClick={() => openPlayerChat(playerId)}
+                    title={t("playersMessage")}
+                    aria-label={t("playersMessage")}
+                    className="h-8.5 px-2.5 @[520px]:px-3.5 rounded-xl bg-accent hover:bg-accent-hover text-on-accent btn-bevel text-[12px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <span>{label}</span>
-                    <span className="text-[11px] font-mono tabular-nums opacity-60">
-                      {count}
-                    </span>
+                    <MessageCircle className="size-4" />
+                    <span className="hidden @[520px]:inline">{t("playersMessage")}</span>
                   </button>
-                );
-              })}
+                ) : remotePlayer?.relation === "incoming" ? (
+                  <>
+                    <button
+                      type="button"
+                      aria-label={t("playersAcceptRequest")}
+                      title={t("playersAcceptRequest")}
+                      onClick={() => {
+                        acceptFriendRequest(remotePlayer.id);
+                        pushToast(
+                          `${t("playersFriendAddedToast")} ${remotePlayer.username}`
+                        );
+                      }}
+                      className="h-8.5 px-2.5 @[520px]:px-3.5 rounded-xl bg-accent hover:bg-accent-hover text-on-accent btn-bevel text-[12px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span className="hidden @[520px]:inline">{t("playersAcceptRequest")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("playersDeclineRequest")}
+                      title={t("playersDeclineRequest")}
+                      onClick={() => declineFriendRequest(remotePlayer.id)}
+                      className="h-8.5 px-2.5 @[520px]:px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[12px] text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
+                    >
+                      <X className="size-3.5 @[520px]:hidden" />
+                      <span className="hidden @[520px]:inline">{t("playersDeclineRequest")}</span>
+                    </button>
+                  </>
+                ) : remotePlayer?.relation === "outgoing" ? (
+                  <button
+                    type="button"
+                    aria-label={t("playersCancelRequest")}
+                    title={t("playersCancelRequest")}
+                    onClick={() => cancelFriendRequest(remotePlayer.id)}
+                    className="h-8.5 px-2.5 @[520px]:px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[12px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5 opacity-70" />
+                    <span className="hidden @[520px]:inline">{t("playersCancelRequest")}</span>
+                  </button>
+                ) : remotePlayer ? (
+                  <button
+                    type="button"
+                    aria-label={t("playersAddFriend")}
+                    title={t("playersAddFriend")}
+                    onClick={() => {
+                      sendFriendRequest(remotePlayer.id);
+                      pushToast(
+                        `${t("playersRequestSentToast")} ${remotePlayer.username}`
+                      );
+                    }}
+                    className="h-8.5 px-2.5 @[520px]:px-3.5 rounded-xl bg-accent hover:bg-accent-hover text-on-accent btn-bevel text-[12px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span className="hidden @[520px]:inline">{t("playersAddFriend")}</span>
+                  </button>
+                ) : null}
+                <button
+                  ref={profileMenuButtonRef}
+                  type="button"
+                  onClick={() => setProfileMenuOpen((v) => !v)}
+                  aria-expanded={profileMenuOpen}
+                  aria-label={menuLabel}
+                  title={menuLabel}
+                  className={`h-8.5 px-2.5 rounded-xl border flex items-center gap-1 transition-colors cursor-pointer ${
+                    profileMenuOpen
+                      ? "bg-white/[0.11] border-white/[0.16] text-(color:--text-primary)"
+                      : "bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.08] text-(color:--text-secondary)"
+                  }`}
+                >
+                  {isFriend ? (
+                    <>
+                      <UserCheck className="size-4 text-accent-text" />
+                      <ChevronDown className={`hidden @[520px]:block size-3 opacity-60 transition-transform ${profileMenuOpen ? "rotate-180" : ""}`} />
+                    </>
+                  ) : (
+                    <MoreHorizontal className="size-4" />
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Variant 2 Tab Content — adaptive 2-column layout */}
-        {activeTab === "wall" && (
-          <div className="grid grid-cols-1 @[480px]:grid-cols-[176px_minmax(0,1fr)] @[540px]:grid-cols-[210px_minmax(0,1fr)] @[660px]:grid-cols-[232px_minmax(0,1fr)] gap-3 @[600px]:gap-4 items-start">
-            {/* Left Mini-Rail: Profile Info + Friends / Mutual Friends */}
-            <aside className="space-y-3 min-w-0">
-              {/* 1. Compact Profile Info Card */}
-              <div className="rounded-2xl bg-(--bg-recessed) border border-white/[0.07] p-3.5 space-y-2 text-[11.5px] text-(color:--text-muted)">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-white/35" />
-                    <span>{t("playersStatHours")}</span>
-                  </span>
-                  <span className="font-mono tabular-nums text-(color:--text-primary)">
-                    {displayedPlaytime}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-white/35" />
-                    <span>{t("playersStatPacks")}</span>
-                  </span>
-                  <span className="font-mono tabular-nums text-(color:--text-primary)">
-                    {profilePacks.length}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 text-white/35" />
-                    <span>{t("playersStatFriends")}</span>
-                  </span>
-                  <span className="font-mono tabular-nums text-(color:--text-primary)">
-                    {displayedFriendsCount}
-                  </span>
-                </div>
-              </div>
-
-              {/* 2. Friends / Mutual Friends Block */}
-              <div className="rounded-2xl bg-(--bg-recessed) border border-white/[0.07] p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 text-[12px]">
-                  <span className="font-semibold text-(color:--text-primary)">
-                    {isMe
-                      ? t("playersStatFriends")
-                      : lang === "ru"
-                        ? "общие друзья"
-                        : "mutual friends"}
-                  </span>
-                  <span className="font-mono text-[11px] text-(color:--text-muted) tabular-nums">
-                    {railFriends.length}
-                  </span>
-                </div>
-
-                {railFriends.length === 0 ? (
-                  <p className="text-[11.5px] text-(color:--text-muted)">
-                    {isMe
-                      ? t("playersNoFriendsTitle")
-                      : lang === "ru"
-                        ? "общих друзей пока нет"
-                        : "no mutual friends yet"}
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="grid grid-cols-3 gap-2">
-                      {(friendsExpanded ? railFriends : railFriends.slice(0, 6)).map((f) => (
-                        <button
-                          key={f.id}
-                          type="button"
-                          onClick={() => openPlayerProfile(f.id)}
-                          className="group flex flex-col items-center gap-1 min-w-0 cursor-pointer"
-                        >
-                          <PlayerAvatar
-                            username={f.username}
-                            skinHeadData={f.skinHeadData}
-                            customAvatarData={f.customAvatarData}
-                            size="md"
-                            presence={f.presence}
-                            showPresenceDot
-                            ringClass="ring-(color:--bg-recessed)"
-                            className="group-hover:border-white/30 transition-colors"
-                          />
-                          <span className="text-[10.5px] text-(color:--text-secondary) group-hover:text-(color:--text-primary) truncate max-w-full leading-tight">
-                            {f.username}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                    {railFriends.length > 6 && (
-                      <button
-                        type="button"
-                        onClick={() => setFriendsExpanded((v) => !v)}
-                        className="w-full h-7 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-[11px] font-medium text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
-                      >
-                        {friendsExpanded
-                          ? lang === "ru"
-                            ? "свернуть"
-                            : "show less"
-                          : lang === "ru"
-                            ? `показать всех (${railFriends.length})`
-                            : `show all (${railFriends.length})`}
-                      </button>
+        {profileMenuOpen && profileMenuPos &&
+          createPortal(
+            <div
+              ref={profileMenuPortalRef}
+              style={profileMenuPos}
+              className={`fixed z-50 w-[192px] ${POPOVER_SURFACE}`}
+            >
+              <button autoFocus type="button" onClick={() => showSection("friends")} className={MENU_ITEM}>
+                <Users className="size-3.5 text-(color:--text-muted)" />
+                {friendsLabel}
+              </button>
+              <button type="button" onClick={() => showSection("packs")} className={MENU_ITEM}>
+                <Package className="size-3.5 text-(color:--text-muted)" />
+                {t("playersPacksSection")}
+              </button>
+              {isFriend && (
+                <>
+                  <div className={MENU_DIVIDER} />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleFavoritePlayer(remotePlayer.id);
+                      setProfileMenuOpen(false);
+                    }}
+                    className={MENU_ITEM}
+                  >
+                    <Star
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        remotePlayer.isFavorite
+                          ? "text-amber-400 fill-amber-400"
+                          : "text-(color:--text-muted)"
+                      }`}
+                    />
+                    <span className="truncate">
+                      {remotePlayer.isFavorite
+                        ? t("removeFav")
+                        : t("addFav")}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleMutePlayer(remotePlayer.id);
+                      setProfileMenuOpen(false);
+                    }}
+                    className={MENU_ITEM}
+                  >
+                    {remotePlayer.isMuted ? (
+                      <Bell className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
+                    ) : (
+                      <BellOff className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
                     )}
-                  </div>
-                )}
-              </div>
-            </aside>
-
-            {/* Main Feed Column */}
-            <div className="space-y-3 min-w-0">
-              {renderComposer()}
-
-              {wallPosts.length === 0 ? (
-                <div className="rounded-2xl bg-white/[0.02] border border-white/[0.06] py-10 text-center text-[12.5px] text-(color:--text-muted)">
-                  {t("playersWallEmpty")}
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {wallPosts.map((post) => {
-                    const attachedPack = post.attachedPackId
-                      ? packs.find((p) => p.id === post.attachedPackId) ?? null
-                      : null;
-                    return (
-                      <ProfileWallPostCard
-                        key={post.id}
-                        post={post}
-                        isOwnWall={isMe}
-                        myUsername={myUsername}
-                        activeAccount={activeAccount}
-                        myProfile={myProfile}
-                        players={players}
-                        attachedPack={attachedPack}
-                        renderPackStatusChip={renderPackStatusChip}
-                        onOpenProfile={openPlayerProfile}
-                        onOpenPack={openPackDetail}
-                        onEditPost={editWallPost}
-                        onDeletePost={deleteWallPost}
-                        onTogglePostLike={togglePostLike}
-                        onAddComment={addPostComment}
-                        onDeleteComment={deletePostComment}
-                        onToggleCommentLike={toggleCommentLike}
-                        onSharePost={(p) =>
-                          setShareTarget({
-                            postId: p.id,
-                            title: p.text.slice(0, 64) || t("playersWallSharedPost"),
-                          })
-                        }
-                        onOpenLightbox={(images, index) =>
-                          setLightbox({ images, index })
-                        }
-                      />
-                    );
-                  })}
-                </div>
+                    <span className="truncate">
+                      {remotePlayer.isMuted
+                        ? t("playersUnmute")
+                        : t("playersMute")}
+                    </span>
+                  </button>
+                  <div className={MENU_DIVIDER} />
+                  <ConfirmMorphMenuItem
+                    onConfirm={() => {
+                      setProfileMenuOpen(false);
+                      removeFriend(remotePlayer.id);
+                      pushToast(
+                        `${t("playersFriendRemovedToast")} ${remotePlayer.username}`
+                      );
+                    }}
+                    label={t("playersRemoveFriend")}
+                    confirmLabel={lang === "ru" ? "точно удалить?" : "confirm remove?"}
+                    icon={<UserMinus className="w-3.5 h-3.5 shrink-0" />}
+                    className={MENU_ITEM_DANGER}
+                  />
+                </>
               )}
-            </div>
-          </div>
-        )}
+            </div>,
+            document.body
+          )}
 
-        {/* Tab 2: Media & Video Gallery */}
-        {activeTab === "media" && (
-          <section className="space-y-3">
-            {profileMediaItems.length === 0 ? (
-              <div className="rounded-2xl bg-white/[0.02] border border-white/[0.06] py-12 text-center text-[12.5px] text-(color:--text-muted)">
-                {t("playersWallMediaEmpty")}
+        <div className="mx-auto w-full max-w-[1080px] px-3 pt-3.5 @[520px]:px-4">
+        {section === "wall" && (
+          <section className="w-full space-y-3 min-w-0">
+            {visiblePosts.length === 0 && !searchHistory ? (
+              <div role="status" className="rounded-2xl bg-white/[0.02] border border-white/[0.06] py-10 text-center text-[12.5px] text-(color:--text-muted)">
+                {searchTerm ? t("nothingFound") : t("playersWallEmpty")}
               </div>
             ) : (
-              <div className="grid grid-cols-2 @[660px]:grid-cols-3 @[960px]:grid-cols-4 gap-2.5">
-                {profileMediaItems.map((item, idx) =>
-                  item.kind === "video" ? (
-                    <div
-                      key={`media-vid-${item.postId}-${idx}`}
-                      className="group relative rounded-xl overflow-hidden border border-white/[0.09] bg-black flex flex-col"
-                    >
-                      <video
-                        src={resolveRiftMediaUrl(item.video.url)}
-                        controls
-                        playsInline
-                        preload="metadata"
-                        className="w-full aspect-[16/10] object-cover bg-black"
-                      />
-                      <div className="px-2.5 py-1.5 bg-(--bg-recessed) border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px] text-(color:--text-muted)">
-                        <span className="inline-flex items-center gap-1 min-w-0 truncate">
-                          <Video className="w-3 h-3 text-accent-text shrink-0" />
-                          <span className="truncate">
-                            {item.video.fileName || t("playersChatVideoLabel")}
-                          </span>
-                        </span>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {item.video.sizeBytes > 0 && (
-                            <span className="font-mono text-white/45">
-                              {formatFileSizeMb(item.video.sizeBytes)}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setVideoModal(item.video)}
-                            title={t("open")}
-                            className="w-5 h-5 rounded-md hover:bg-white/[0.1] text-white/55 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                          >
-                            <Maximize2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      key={`media-img-${item.postId}-${idx}`}
-                      type="button"
-                      onClick={() => {
-                        const allImages = profileMediaItems
-                          .filter(
-                            (m): m is Extract<typeof m, { kind: "image" }> =>
-                              m.kind === "image"
-                          )
-                          .map((m) => ({
-                            url: resolveRiftMediaUrl(m.url),
-                            title: m.title,
-                          }));
-                        const imgIdx = allImages.findIndex(
-                          (m) => m.url === resolveRiftMediaUrl(item.url)
-                        );
-                        setLightbox({
-                          images: allImages,
-                          index: Math.max(0, imgIdx),
-                        });
-                      }}
-                      className="group relative aspect-[16/10] rounded-xl overflow-hidden border border-white/[0.09] bg-(--bg-recessed) cursor-pointer"
-                    >
-                      <img
-                        src={resolveRiftMediaUrl(item.url)}
-                        alt={item.title ?? ""}
-                        className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
-                      />
-                    </button>
-                  )
-                )}
+              <div className="space-y-3">
+                {visiblePosts.map((post) => {
+                  const attachedPack = post.attachedPackId
+                    ? packsById.get(post.attachedPackId) ?? null
+                    : null;
+                  return (
+                    <ProfileWallPostCard
+                      key={post.id}
+                      post={post}
+                      isOwnWall={isMe}
+                      myUsername={myUsername}
+                      activeAccount={activeAccount}
+                      myProfile={myProfile}
+                      players={players}
+                      attachedPack={attachedPack}
+                      renderPackStatusChip={renderPackStatusChip}
+                      onOpenProfile={openPlayerProfile}
+                      onOpenPack={openPackDetail}
+                      onEditPost={editWallPost}
+                      onDeletePost={deleteWallPost}
+                      onTogglePostLike={togglePostLike}
+                      onAddComment={addPostComment}
+                      onDeleteComment={deletePostComment}
+                      onToggleCommentLike={toggleCommentLike}
+                      onSharePost={(p) =>
+                        setShareTarget({
+                          postId: p.id,
+                          title: p.text.slice(0, 64) || t("playersWallSharedPost"),
+                        })
+                      }
+                      onOpenLightbox={(images, index) =>
+                        setLightbox({ images, index })
+                      }
+                    />
+                  );
+                })}
               </div>
+            )}
+            {searchHistory && searchTerm && (
+              <WallHistorySearch
+                key={JSON.stringify([playerId, searchTerm, searchHistory.id])}
+                playerId={playerId}
+                myUsername={myUsername}
+                query={searchTerm}
+                before={searchHistory}
+                empty={visiblePosts.length === 0}
+              />
             )}
           </section>
         )}
 
-        {/* Tab 3: Modpacks Showcase */}
-        {activeTab === "packs" && (
+        {section === "packs" && (
           <section className="space-y-3">
-            {isMe && (
-              <div className="flex justify-end">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[14px] font-semibold text-(color:--text-primary)">{t("playersPacksSection")}</h2>
+              {isMe && profilePacks.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setPublishModalOpen(true)}
@@ -1633,8 +1495,8 @@ export function PlayerProfilePanel({
                   <Plus className="w-3.5 h-3.5 text-accent-text" />
                   <span>{t("playersOpenPackBtn")}</span>
                 </button>
-              </div>
-            )}
+              )}
+            </div>
 
             {profilePacks.length === 0 ? (
               <div className="rounded-2xl bg-white/[0.02] border border-white/[0.055] px-4 py-6 flex items-center justify-between gap-3">
@@ -1714,7 +1576,7 @@ export function PlayerProfilePanel({
                           }}
                           className={`h-6.5 px-2 rounded-lg text-[11px] flex items-center gap-1 transition-colors cursor-pointer ${
                             pack.likedByMe
-                              ? "bg-rose-500/15 text-rose-300"
+                              ? "bg-[#ef6c6c]/15 text-[#ef6c6c]"
                               : "text-white/45 hover:bg-white/[0.07] hover:text-white/85"
                           }`}
                         >
@@ -1747,55 +1609,82 @@ export function PlayerProfilePanel({
           </section>
         )}
 
-        {/* Tab 4: Guestbook (Posts written by friends on this wall) */}
-        {activeTab === "friends_posts" && (
-          <section className="space-y-3">
-            {!isMe && renderComposer()}
-            {guestWallPosts.length === 0 ? (
+        {section === "friends" && (
+          <section className="w-full space-y-3 min-w-0">
+            <h2 className="text-[14px] font-semibold text-(color:--text-primary)">{friendsLabel}</h2>
+            {profileFriends.length === 0 ? (
               <div className="rounded-2xl bg-white/[0.02] border border-white/[0.06] py-10 text-center text-[12.5px] text-(color:--text-muted)">
-                {t("playersWallGuestEmpty")}
+                {isMe
+                  ? t("playersNoFriendsTitle")
+                  : lang === "ru"
+                    ? "общих друзей пока нет"
+                    : "no mutual friends yet"}
               </div>
             ) : (
-              <div className="space-y-3">
-                {guestWallPosts.map((post) => {
-                  const attachedPack = post.attachedPackId
-                    ? packs.find((p) => p.id === post.attachedPackId) ?? null
-                    : null;
-                  return (
-                    <ProfileWallPostCard
-                      key={post.id}
-                      post={post}
-                      isOwnWall={isMe}
-                      myUsername={myUsername}
-                      activeAccount={activeAccount}
-                      myProfile={myProfile}
-                      players={players}
-                      attachedPack={attachedPack}
-                      renderPackStatusChip={renderPackStatusChip}
-                      onOpenProfile={openPlayerProfile}
-                      onOpenPack={openPackDetail}
-                      onEditPost={editWallPost}
-                      onDeletePost={deleteWallPost}
-                      onTogglePostLike={togglePostLike}
-                      onAddComment={addPostComment}
-                      onDeleteComment={deletePostComment}
-                      onToggleCommentLike={toggleCommentLike}
-                      onSharePost={(p) =>
-                        setShareTarget({
-                          postId: p.id,
-                          title: p.text.slice(0, 64) || t("playersWallSharedPost"),
-                        })
-                      }
-                      onOpenLightbox={(images, index) =>
-                        setLightbox({ images, index })
-                      }
-                    />
-                  );
-                })}
+              <div className="grid grid-cols-1 @[480px]:grid-cols-2 @[720px]:grid-cols-3 gap-2.5">
+                {profileFriends.map((f) => (
+                  <div
+                    key={f.id}
+                    className="group rounded-2xl bg-white/[0.025] hover:bg-white/[0.05] border border-white/[0.06] hover:border-white/[0.12] px-3 py-2.5 flex items-center justify-between gap-2.5 transition-colors"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openPlayerProfile(f.id)}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <PlayerAvatar
+                        username={f.username}
+                        skinHeadData={f.skinHeadData}
+                        customAvatarData={f.customAvatarData}
+                        size="md"
+                        presence={f.presence}
+                        showPresenceDot
+                        ringClass="ring-(color:--bg-panel)"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-semibold text-(color:--text-primary) group-hover:underline truncate leading-tight">
+                          {f.username}
+                        </div>
+                        <div className="text-[11px] truncate mt-0.5 leading-tight text-(color:--text-muted)">
+                          {f.presence === "in_game" ? (
+                            <span className="text-accent-text/90">
+                              {f.playingLabel || t("playersStatusInGame")}
+                            </span>
+                          ) : f.presence === "online" ? (
+                            <span className="text-emerald-300/85">
+                              {t("playersStatusOnline")}
+                            </span>
+                          ) : f.presence === "dnd" ? (
+                            <span className="text-amber-300/90">
+                              {t("playersStatusDnd")}
+                            </span>
+                          ) : (
+                            <span>
+                              {t("playersLastSeen")}{" "}
+                              {formatShortRelativeTime(f.lastSeenAt, lang)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                    {f.relation === "friend" && (
+                      <button
+                        type="button"
+                        onClick={() => openPlayerChat(f.id)}
+                        title={t("playersMessage")}
+                        aria-label={`${t("playersMessage")} · ${f.username}`}
+                        className="w-7.5 h-7.5 rounded-lg text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-white/[0.08] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </section>
         )}
+        </div>
       </ScrollArea>
 
       {/* Profile Editor Modal (own profile) */}
@@ -1914,7 +1803,7 @@ export function PlayerProfilePanel({
                       />
                     </button>
 
-                    <div className="min-w-0 pb-0.5">
+                    <div className="min-w-0">
                       <div className="text-[13.5px] font-semibold text-(color:--text-primary) truncate leading-tight">
                         {myUsername}
                       </div>
@@ -2402,6 +2291,49 @@ export function PlayerProfilePanel({
           document.body
         )}
 
+      {/* Wall post composer modal */}
+      {composerOpen &&
+        canPostOnWall &&
+        createPortal(
+          <div
+            onClick={() => {
+              setPostAttachmentPicker(null);
+              setComposerOpen(false);
+            }}
+            className={MODAL_BACKDROP}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`${MODAL_CARD} w-full max-w-[620px] p-4 space-y-3 popover-enter`}
+            >
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="text-[13px] font-semibold text-(color:--text-primary) truncate">
+                  {isMe
+                    ? lang === "ru"
+                      ? "новая запись"
+                      : "new post"
+                    : lang === "ru"
+                      ? `написать на стене · ${displayName}`
+                      : `write on ${displayName}'s wall`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPostAttachmentPicker(null);
+                    setComposerOpen(false);
+                  }}
+                  aria-label={t("close")}
+                  className="w-7 h-7 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {renderComposer()}
+            </div>
+          </div>,
+          document.body
+        )}
+
       {/* Share modal */}
       {shareTarget && (
         <ShareToFriendModal
@@ -2423,41 +2355,64 @@ export function PlayerProfilePanel({
           onClose={() => setLightbox(null)}
         />
       )}
+    </div>
+  );
+}
 
-      {/* Full-size video viewer modal */}
-      {videoModal &&
-        createPortal(
-          <div
-            onClick={() => setVideoModal(null)}
-            className={MODAL_BACKDROP}
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className={`${MODAL_CARD} w-full max-w-[780px] p-3 space-y-2 popover-enter`}
-            >
-              <div className="flex items-center justify-between gap-2 px-1">
-                <span className="text-[12.5px] font-medium text-(color:--text-primary) truncate">
-                  {videoModal.fileName || t("playersChatVideoLabel")}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setVideoModal(null)}
-                  className="w-7 h-7 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <video
-                src={resolveRiftMediaUrl(videoModal.url)}
-                controls
-                autoPlay
-                playsInline
-                className="w-full max-h-[75vh] rounded-xl bg-black"
-              />
-            </div>
-          </div>,
-          document.body
-        )}
+function WallHistorySearch({ playerId, myUsername, query, before, empty }: {
+  playerId: string;
+  myUsername: string;
+  query: string;
+  before: WallCursor;
+  empty: boolean;
+}) {
+  const { t } = useT();
+  const search = useSocialStore((s) => s.searchWallHistory);
+  const clear = useSocialStore((s) => s.clearWallHistory);
+  const [cursor, setCursor] = useState(before);
+  const [next, setNext] = useState<WallCursor | null>(null);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+
+  // Each query owns its older results until the field closes or its key changes.
+  useEffect(() => clear, [clear]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const more = await search(playerId, query, myUsername, cursor, controller.signal);
+        if (controller.signal.aborted) return;
+        setNext(more);
+        setStatus("ready");
+      } catch {
+        if (!controller.signal.aborted) setStatus("error");
+      }
+    }, cursor.id === before.id ? 250 : 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [playerId, query, myUsername, cursor, before.id, search]);
+
+  if (status === "ready" && !next && !empty) return null;
+  return (
+    <div role="status" className="flex items-center justify-center gap-2 py-4 text-[12.5px] text-(color:--text-muted)">
+      {status === "loading" ? (
+        <><Loader2 className="size-3.5 animate-spin" />{t("playersDirectorySearching")}</>
+      ) : status === "error" ? (
+        <>
+          {t("playersWallHistoryError")}
+          <button type="button" className={BTN_SECONDARY_SM} onClick={() => {
+            setStatus("loading");
+            setCursor({ ...cursor });
+          }}>{t("catalogRetry")}</button>
+        </>
+      ) : next ? (
+        <button type="button" className={BTN_SECONDARY_SM} onClick={() => {
+          setStatus("loading");
+          setCursor(next);
+        }}>{t("showMore")}</button>
+      ) : t("nothingFound")}
     </div>
   );
 }
