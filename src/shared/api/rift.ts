@@ -1,6 +1,12 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { DEFAULT_ACCENT_COLOR, normalizeHexColor } from "@/shared/color";
 import {
+  DEFAULT_THEME,
+  normalizeAppTheme,
+  readInitialTheme,
+  writeStoredTheme,
+} from "@/shared/theme";
+import {
   clampUiScale,
   DEFAULT_UI_SCALE,
   readInitialUiScale,
@@ -157,6 +163,7 @@ let mockSettings: AppSettings = {
   language: "en",
   uiScale: DEFAULT_UI_SCALE,
   accentColor: DEFAULT_ACCENT_COLOR,
+  theme: DEFAULT_THEME,
   dataDir: "~/Library/Application Support/app.rift.launcher",
 };
 const PREVIEW_ACCENT_STORAGE_KEY = "rift_accent_color";
@@ -333,9 +340,14 @@ export const riftApi = {
         preLaunchHook: null,
         postExitHook: null,
         envVars: null,
+        quickPlayServer: null,
+        closeOnLaunch: null,
         iconAccent: input.iconAccent ?? "#4ade80",
         iconData: input.iconData ?? null,
+        bannerPreset: null,
+        bannerData: null,
         description: input.description ?? null,
+        descriptionHtml: null,
         isFavorite: false,
         companionEnabled: Boolean(input.companionEnabled),
         mcOptionsMode: resolvedMode,
@@ -395,9 +407,29 @@ export const riftApi = {
                   : inst.postExitHook,
               envVars:
                 input.envVars !== undefined ? input.envVars : inst.envVars,
+              quickPlayServer:
+                input.quickPlayServer !== undefined
+                  ? input.quickPlayServer
+                  : inst.quickPlayServer,
+              closeOnLaunch:
+                input.closeOnLaunch !== undefined
+                  ? input.closeOnLaunch
+                  : inst.closeOnLaunch,
               iconAccent: input.iconAccent,
               iconData: input.iconData,
+              bannerPreset:
+                input.bannerPreset !== undefined
+                  ? input.bannerPreset
+                  : inst.bannerPreset,
+              bannerData:
+                input.bannerData !== undefined
+                  ? input.bannerData
+                  : inst.bannerData,
               description: input.description,
+              descriptionHtml:
+                input.descriptionHtml !== undefined
+                  ? input.descriptionHtml
+                  : inst.descriptionHtml,
               updatedAt: new Date().toISOString(),
             }
           : inst
@@ -1323,6 +1355,7 @@ export const riftApi = {
       try {
         const saved = window.localStorage.getItem(PREVIEW_ACCENT_STORAGE_KEY);
         mockSettings.accentColor = normalizeHexColor(saved ?? "") ?? mockSettings.accentColor;
+        mockSettings.theme = readInitialTheme();
         mockSettings.uiScale = readInitialUiScale();
       } catch {
         // The preview falls back to in-memory settings when storage is unavailable.
@@ -1334,8 +1367,13 @@ export const riftApi = {
 
   async updateSettings(input: UpdateSettingsInput): Promise<AppSettings> {
     if (!isTauriRuntime()) {
-      const { accentColor, ...settings } = input;
+      const { accentColor, theme, ...settings } = input;
       mockSettings = { ...mockSettings, ...settings };
+      const normalizedTheme = normalizeAppTheme(theme);
+      if (normalizedTheme) {
+        mockSettings.theme = normalizedTheme;
+        writeStoredTheme(normalizedTheme);
+      }
       const normalized = normalizeHexColor(accentColor ?? "");
       if (normalized) {
         mockSettings.accentColor = normalized;
@@ -3330,5 +3368,16 @@ export const riftApi = {
       return this.getInstanceCompanionStatus(instanceId);
     }
     return invoke<CompanionInstanceStatus>("remove_companion", { instanceId });
+  },
+
+  async readClipboardImages(): Promise<
+    Array<{ dataUrl: string; fileName: string; mimeType: string }>
+  > {
+    if (!isTauriRuntime()) {
+      return [];
+    }
+    return invoke<
+      Array<{ dataUrl: string; fileName: string; mimeType: string }>
+    >("read_clipboard_images");
   },
 };

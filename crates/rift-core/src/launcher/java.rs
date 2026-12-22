@@ -1,9 +1,8 @@
 use std::fs::File;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -236,8 +235,8 @@ pub async fn install_managed_java(
 
     let client = reqwest::Client::builder()
         .user_agent(concat!("RiftLauncher/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(300))
+        .connect_timeout(crate::http_retry::DOWNLOAD_CONNECT_TIMEOUT)
+        .read_timeout(crate::http_retry::DOWNLOAD_IDLE_TIMEOUT)
         .build()?;
 
     let cancel = Arc::new(AtomicBool::new(false));
@@ -455,51 +454,46 @@ async fn download_adoptium_jre(
         None,
     );
 
-    let mut resp = client.get(&url).send().await?;
-    if !resp.status().is_success() {
-        return Err(RiftError::Launch(format!(
-            "Adoptium API returned HTTP {} for Java {major} ({os}/{arch})",
-            resp.status()
-        )));
-    }
-
-    let total_bytes = resp.content_length().unwrap_or(0);
-    let mut file = File::create(&tmp_archive.0)?;
-    let mut downloaded: u64 = 0;
     let started = Instant::now();
-    let mut last_emit = Instant::now();
-
-    while let Some(chunk) = resp.chunk().await? {
-        if cancel.load(Ordering::Relaxed) {
-            drop(file);
-            return Err(RiftError::Cancelled);
+    let last_emit = std::sync::Mutex::new(Instant::now());
+    let on_progress = |p: crate::http_retry::DownloadProgress| {
+        if let Ok(mut guard) = last_emit.lock() {
+            if p.reset || guard.elapsed().as_millis() >= 120 {
+                let secs = started.elapsed().as_secs_f64().max(0.05);
+                let speed = (p.downloaded_bytes as f64 / secs) as u64;
+                let pct = match p.total_bytes {
+                    Some(total) if total > 0 => {
+                        10.0 + (p.downloaded_bytes as f32 / total as f32) * 14.0
+                    }
+                    _ => 15.0,
+                };
+                emit_progress(
+                    sink,
+                    instance_id,
+                    format!("downloading Java {major}..."),
+                    pct,
+                    Some(archive_name.clone()),
+                    None,
+                    None,
+                    Some(speed),
+                );
+                *guard = Instant::now();
+            }
         }
-        file.write_all(&chunk)?;
-        downloaded += chunk.len() as u64;
+    };
 
-        if last_emit.elapsed().as_millis() >= 120 {
-            let secs = started.elapsed().as_secs_f64().max(0.05);
-            let speed = (downloaded as f64 / secs) as u64;
-            let pct = if total_bytes > 0 {
-                10.0 + (downloaded as f32 / total_bytes as f32) * 14.0
-            } else {
-                15.0
-            };
-            emit_progress(
-                sink,
-                instance_id,
-                format!("downloading Java {major}..."),
-                pct,
-                Some(archive_name.clone()),
-                None,
-                None,
-                Some(speed),
-            );
-            last_emit = Instant::now();
-        }
-    }
-    file.flush()?;
-    drop(file);
+    crate::http_retry::download_to_file_resumable(
+        client,
+        &url,
+        &tmp_archive.0,
+        None,
+        None,
+        Some(cancel),
+        &archive_name,
+        false,
+        Some(&on_progress),
+    )
+    .await?;
 
     emit_progress(
         sink,

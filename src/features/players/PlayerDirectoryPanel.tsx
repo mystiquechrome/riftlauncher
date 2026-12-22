@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useLauncherStore, useT } from "@/app/store";
-import { resolveBannerColor } from "@/features/players/demoArt";
+import {
+  isAutoBannerPreset,
+  resolveBannerBackground,
+} from "@/features/players/demoArt";
+import { extractSkinAccentColor } from "@/shared/color";
 import { PlayerAvatar } from "@/features/players/PlayerAvatar";
 import { useSocialStore } from "@/features/players/socialStore";
 import type { PlayerProfile } from "@/features/players/types";
@@ -21,7 +25,7 @@ import {
   BTN_PRIMARY,
   BTN_SECONDARY,
   BTN_SECONDARY_SM,
-  INPUT_BASE,
+  SEARCH_INPUT_BASE,
 } from "@/shared/ui/ui";
 
 const FRIEND_FILTERS = {
@@ -47,6 +51,42 @@ const FRIEND_FILTERS = {
 >;
 
 type FriendFilter = keyof typeof FRIEND_FILTERS;
+
+function DirectoryCardBanner({ player }: { player: PlayerProfile }) {
+  const auto = !player.bannerData && isAutoBannerPreset(player.bannerPreset);
+  const [skinAccent, setSkinAccent] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!auto || !player.skinHeadData) {
+      setSkinAccent(null);
+      return;
+    }
+    let cancelled = false;
+    void extractSkinAccentColor(player.skinHeadData).then((hex) => {
+      if (!cancelled) setSkinAccent(hex);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [auto, player.skinHeadData]);
+
+  return (
+    <div
+      aria-hidden="true"
+      className="relative h-20 overflow-hidden"
+      style={
+        player.bannerData
+          ? undefined
+          : { background: resolveBannerBackground(player.bannerPreset, skinAccent) }
+      }
+    >
+      {player.bannerData && (
+        <img src={player.bannerData} alt="" className="size-full object-cover" />
+      )}
+      <div className="absolute inset-0 bg-linear-to-b from-transparent from-35% to-(--bg-control)" />
+    </div>
+  );
+}
 
 export function PlayerDirectoryPanel({ adding = false }: { adding?: boolean }) {
   const { t, lang } = useT();
@@ -197,7 +237,7 @@ export function PlayerDirectoryPanel({ adding = false }: { adding?: boolean }) {
             placeholder={searchLabel}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            className={`${INPUT_BASE} w-full pl-9 pr-9`}
+            className={`${SEARCH_INPUT_BASE} w-full pl-9 pr-9`}
           />
           {query && (
             <button
@@ -208,7 +248,7 @@ export function PlayerDirectoryPanel({ adding = false }: { adding?: boolean }) {
               }}
               aria-label={t("clear")}
               title={t("clear")}
-              className="absolute top-1/2 right-1.5 grid size-6 -translate-y-1/2 place-items-center rounded-lg text-(color:--text-muted) hover:bg-(--bg-control) hover:text-(color:--text-primary) cursor-pointer"
+              className="absolute top-1/2 right-[5px] grid size-6 -translate-y-1/2 place-items-center rounded-md text-(color:--text-muted) hover:bg-(--bg-control) hover:text-(color:--text-primary) cursor-pointer"
             >
               <X aria-hidden="true" className="size-3.5" />
             </button>
@@ -257,22 +297,13 @@ export function PlayerDirectoryPanel({ adding = false }: { adding?: boolean }) {
                 key={player.id}
                 className="overflow-hidden rounded-2xl border border-(--border-subtle) bg-(--bg-control) transition-colors hover:border-(--border-default)"
               >
-                <div
-                  aria-hidden="true"
-                  className="relative h-20 overflow-hidden"
-                  style={{ backgroundColor: resolveBannerColor(player.bannerPreset) }}
-                >
-                  {player.bannerData && (
-                    <img src={player.bannerData} alt="" className="size-full object-cover" />
-                  )}
-                  <div className="absolute inset-0 bg-linear-to-b from-transparent from-35% to-(--bg-control)" />
-                </div>
+                <DirectoryCardBanner player={player} />
                 <div className="relative -mt-5 flex flex-wrap items-end justify-between gap-x-2 gap-y-2 px-3.5 pb-3.5">
                   <button
                     type="button"
                     onClick={() => openPlayerProfile(player.id)}
                     aria-label={`${t("playersOpenProfile")} · ${player.username}`}
-                    className="group flex min-w-0 max-w-full flex-col items-start gap-1.5 rounded-lg text-left cursor-pointer"
+                    className="group flex min-w-0 max-w-full flex-col items-start gap-1.5 rounded-xl text-left cursor-pointer"
                   >
                     <PlayerAvatar
                       username={player.username}

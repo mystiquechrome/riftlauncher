@@ -14,6 +14,12 @@ import {
 import { BTN_SECONDARY_SM, MODAL_BACKDROP, MODAL_CARD } from "@/shared/ui/ui";
 import { isTauriRuntime, riftApi } from "@/shared/api/rift";
 import { applyAccentColor } from "@/shared/color";
+import {
+  applyThemeToDocument,
+  normalizeAppTheme,
+  resolveTheme,
+  subscribeSystemTheme,
+} from "@/shared/theme";
 import type { Instance, ModpackImportProgressEvent } from "@/shared/types";
 import {
   applyUiScaleToRuntime,
@@ -26,6 +32,9 @@ import { launchInstanceSession, type LaunchEventPayload } from "@/app/launch";
 import { cancelActiveModpackImport } from "@/app/modpackImport";
 import { useLauncherStore, useT } from "@/app/store";
 import { NavRail, isInstancesSectionMode } from "@/app/NavRail";
+import { TitlebarDownloads } from "./TitlebarDownloads";
+import { TitlebarHistory } from "./TitlebarHistory";
+import { TitlebarSearch } from "./TitlebarSearch";
 import { TitlebarNotificationCenter } from "@/app/TitlebarNotificationCenter";
 import {
   VersionSidebar,
@@ -49,7 +58,10 @@ import { PlayersSidebar } from "@/features/players/PlayersSidebar";
 import { useCompanionBridge } from "@/features/players/companionBridge";
 import { useCompanionUpdateNotifier } from "@/features/panel/useCompanionStatus";
 import { useSocialStore } from "@/features/players/socialStore";
-import { useUpdaterStore } from "@/shared/updater/updaterStore";
+import {
+  startAutoUpdateLoop,
+  useUpdaterStore,
+} from "@/shared/updater/updaterStore";
 
 const EMPTY_INSTANCES: Instance[] = [];
 
@@ -69,6 +81,10 @@ export function App() {
   const closeGameSettings = useLauncherStore((s) => s.closeGameSettings);
   const closeConsole = useLauncherStore((s) => s.closeConsole);
   const setLanguage = useLauncherStore((s) => s.setLanguage);
+  const theme = useLauncherStore((s) => s.theme);
+  const resolvedTheme = useLauncherStore((s) => s.resolvedTheme);
+  const setTheme = useLauncherStore((s) => s.setTheme);
+  const setResolvedTheme = useLauncherStore((s) => s.setResolvedTheme);
   const accentColor = useLauncherStore((s) => s.accentColor);
   const setAccentColor = useLauncherStore((s) => s.setAccentColor);
   const uiScale = useLauncherStore((s) => s.uiScale);
@@ -88,7 +104,6 @@ export function App() {
   );
 
   const updateStatus = useUpdaterStore((s) => s.status);
-  const checkForUpdate = useUpdaterStore((s) => s.checkForUpdate);
   const applyReadyUpdate = useUpdaterStore((s) => s.applyReadyUpdate);
 
   const queryClient = useQueryClient();
@@ -111,6 +126,7 @@ export function App() {
 
   const hydratedScaleRef = useRef(false);
   const hydratedAccentRef = useRef(false);
+  const hydratedThemeRef = useRef(false);
 
   useLayoutEffect(() => {
     if (!hydratedAccentRef.current && typeof settings?.accentColor === "string") {
@@ -120,22 +136,38 @@ export function App() {
   }, [settings, setAccentColor]);
 
   useLayoutEffect(() => {
-    applyAccentColor(accentColor);
-  }, [accentColor]);
+    if (!hydratedThemeRef.current && settings?.theme) {
+      const normalized = normalizeAppTheme(settings.theme);
+      if (normalized) {
+        hydratedThemeRef.current = true;
+        setTheme(normalized);
+      }
+    }
+  }, [settings?.theme, setTheme]);
+
+  useEffect(() => {
+    if (theme !== "system") return;
+    setResolvedTheme(resolveTheme("system"));
+    return subscribeSystemTheme((next) => {
+      setResolvedTheme(next);
+    });
+  }, [theme, setResolvedTheme]);
+
+  useLayoutEffect(() => {
+    applyThemeToDocument(resolvedTheme);
+    applyAccentColor(accentColor, resolvedTheme);
+  }, [accentColor, resolvedTheme]);
 
   // Ensure initial UI scale is applied on mount (e.g. browser preview or fresh reload)
   useEffect(() => {
     void applyUiScaleToRuntime(useLauncherStore.getState().uiScale);
   }, []);
 
-  // Silent automatic check & background download for Rift Launcher updates shortly after startup
+  // Silent automatic check & background download for Rift Launcher updates
+  // (at startup, every 5 minutes, on reconnect, and with backoff retries on failure)
   useEffect(() => {
-    if (!isTauriRuntime()) return;
-    const timer = window.setTimeout(() => {
-      void checkForUpdate({ silent: true, autoDownload: true });
-    }, 2500);
-    return () => window.clearTimeout(timer);
-  }, [checkForUpdate]);
+    return startAutoUpdateLoop();
+  }, []);
 
   // If an update finished downloading while Minecraft or an import was running,
   // automatically apply and relaunch as soon as all active sessions finish.
@@ -438,9 +470,7 @@ export function App() {
   const showInstancesSidebar =
     hasAccounts &&
     isInstancesSectionMode(effectiveMode) &&
-    (hasInstances ||
-      activeModpackImports.length > 0 ||
-      effectiveMode === "game_settings");
+    (hasInstances || activeModpackImports.length > 0);
   const showSkinsSidebar = hasAccounts && effectiveMode === "skins";
   const showScreenshotsSidebar = hasAccounts && effectiveMode === "screenshots";
   const showPlayersSidebar = hasAccounts && effectiveMode === "players";
@@ -459,7 +489,48 @@ export function App() {
     detail?: string;
   } | null>(null);
 
-  const isToastVisible = toasts.length > 0 && !notificationCenterOpen;
+  const [tool, setTool] = useState<"search" | "downloads" | null>(null);
+  const searchOpen = tool === "search";
+  const isToastVisible = toasts.length > 0 && !notificationCenterOpen && !searchOpen;
+
+  const openSearch = useCallback(() => {
+    setAccountMenuOpen(false);
+    setNotificationCenterOpen(false);
+    setTool("search");
+  }, [setNotificationCenterOpen]);
+
+  useEffect(() => {
+    setTool(null);
+  }, [activeAccount?.id, zoomHudTick]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.code === "KeyK" && hasAccounts &&
+          !document.querySelector('[aria-modal="true"]')) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        openSearch();
+      } else if (event.key === "Escape" && (tool || notificationCenterOpen)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setTool(null);
+        setNotificationCenterOpen(false);
+      }
+    };
+    const closeOutside = (event: Event) => {
+      const target = (event.target as Element).closest?.("[data-titlebar-tool]");
+      if (target?.getAttribute("data-titlebar-tool") === "search") return;
+      if (tool && target?.getAttribute("data-titlebar-tool") !== tool) setTool(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    document.addEventListener("pointerdown", closeOutside, true);
+    document.addEventListener("focusin", closeOutside, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("pointerdown", closeOutside, true);
+      document.removeEventListener("focusin", closeOutside, true);
+    };
+  }, [hasAccounts, tool, notificationCenterOpen, setNotificationCenterOpen, openSearch]);
 
   const [zoomHudVisible, setZoomHudVisible] = useState(false);
   const [zoomHudRendered, setZoomHudRendered] = useState(false);
@@ -507,12 +578,12 @@ export function App() {
     };
   }, []);
 
-  const isZoomHudShown = zoomHudVisible && !isToastVisible;
+  const isZoomHudShown = zoomHudVisible && !isToastVisible && !searchOpen;
 
   // Global keyboard shortcuts: Esc, ⌘N, ⌘,, ⌘↵, ⌘1..9
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isLoadingAccounts || requiresAuth) return;
+      if (isLoadingAccounts || requiresAuth || e.defaultPrevented) return;
 
       const meta = e.metaKey || e.ctrlKey;
       const target = e.target as HTMLElement | null;
@@ -522,10 +593,6 @@ export function App() {
         target?.isContentEditable;
 
       if (e.key === "Escape") {
-        if (notificationCenterOpen) {
-          setNotificationCenterOpen(false);
-          return;
-        }
         if (accountMenuOpen) {
           setAccountMenuOpen(false);
           return;
@@ -534,7 +601,6 @@ export function App() {
           setDetailError(null);
           return;
         }
-        if (e.defaultPrevented) return;
         if (effectiveMode === "console") {
           closeConsole();
         } else if (effectiveMode === "players") {
@@ -612,8 +678,6 @@ export function App() {
   }, [
     isLoadingAccounts,
     requiresAuth,
-    notificationCenterOpen,
-    setNotificationCenterOpen,
     accountMenuOpen,
     detailError,
     effectiveMode,
@@ -702,25 +766,46 @@ export function App() {
 
   return (
     <div className="h-full w-full bg-(--bg-canvas) flex flex-col overflow-hidden">
-      {/* Headerless drag strip: macOS traffic lights on left, centered "rift" / toast / zoom HUD, Windows & Linux custom controls on right */}
+      {/* Tauri handles drag and double-click maximize on the exposed surface. */}
       <div
         data-tauri-drag-region
-        onDoubleClick={(e) => {
-          if (!showCustomWindowControls) return;
-          const target = e.target as HTMLElement;
-          if (target.closest("button")) return;
-          handleToggleMaximizeWindow();
-        }}
-        style={{ height: "max(2.25rem, calc(44px / var(--app-zoom, 1)))" }}
-        className="relative shrink-0 px-3.5 flex items-center justify-end"
+        data-mac={platform?.os === "macos" || !platform}
+        className="rift-titlebar"
       >
-        <TitlebarNotificationCenter
-          isZoomHudShown={isZoomHudShown || zoomHudRendered}
-          onInspectError={(item) => setDetailError(item)}
-          onCopyText={(text) => void handleCopyText(text)}
-        />
+        {activeAccount && loadedInstances && (
+          <TitlebarHistory key={"history-" + activeAccount.id} mode={effectiveMode}
+            instanceId={selectedInstance?.id ?? null} instances={sortedInstances} />
+        )}
+        {activeAccount && (
+          <TitlebarSearch
+            key={activeAccount.id}
+            mac={platform?.os === "macos"}
+            open={searchOpen}
+            hidden={!searchOpen && (zoomHudRendered || isToastVisible)}
+            onOpen={openSearch}
+            onClose={() => setTool(null)}
+            instances={sortedInstances}
+            selected={selectedInstance}
+            account={activeAccount}
+          />
+        )}
+        <div className="titlebar-actions">
+          {activeAccount && (
+            <TitlebarDownloads instances={sortedInstances} open={tool === "downloads"}
+              onToggle={() => {
+                setNotificationCenterOpen(false);
+                setTool(tool === "downloads" ? null : "downloads");
+              }} />
+          )}
+          <TitlebarNotificationCenter
+            searchOpen={searchOpen}
+            isZoomHudShown={isZoomHudShown || zoomHudRendered}
+            onInspectError={(item) => setDetailError(item)}
+            onCopyText={(text) => void handleCopyText(text)}
+          />
+        </div>
 
-        {zoomHudRendered && !isToastVisible && (
+        {zoomHudRendered && !isToastVisible && !searchOpen && (
           <div
             className={`pointer-events-none absolute inset-0 z-40 flex items-center justify-center transition-opacity duration-150 ${
               isZoomHudShown ? "opacity-100" : "opacity-0"
@@ -738,7 +823,7 @@ export function App() {
                 zoomHudHoveredRef.current = false;
                 scheduleZoomHudHide();
               }}
-              className={`toast-enter h-7 px-1.5 rounded-full text-(color:--text-primary) text-[12px] font-medium flex items-center gap-0.5 hover:bg-white/[0.04] transition-colors ${
+              className={`toast-enter h-7 px-1.5 rounded-full text-(color:--text-primary) text-[12px] font-medium flex items-center gap-0.5 hover:bg-ink/[0.05] transition-colors ${
                 isZoomHudShown ? "pointer-events-auto" : "pointer-events-none"
               }`}
             >
@@ -748,7 +833,7 @@ export function App() {
                 disabled={uiScale <= MIN_UI_SCALE}
                 title={`${t("zoomOut")} (${modKeyPrefix}−)`}
                 aria-label={t("zoomOut")}
-                className="w-5 h-5 rounded-md flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-white/[0.08] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                className="w-5 h-5 rounded-full flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.08] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
               >
                 <Minus className="w-3 h-3" />
               </button>
@@ -762,10 +847,10 @@ export function App() {
                     : `${t("zoomReset")} (${modKeyPrefix}0)`
                 }
                 aria-label={t("zoomReset")}
-                className={`h-5 px-1.5 rounded-md tabular-nums text-[12px] leading-none transition-colors ${
+                className={`h-5 px-1.5 rounded-full tabular-nums text-[12px] leading-none transition-colors ${
                   uiScale === DEFAULT_UI_SCALE
                     ? "text-(color:--text-secondary) cursor-default"
-                    : "text-(color:--text-primary) hover:bg-white/[0.08] cursor-pointer"
+                    : "text-(color:--text-primary) hover:bg-ink/[0.08] cursor-pointer"
                 }`}
               >
                 {formatUiScalePercent(uiScale)}
@@ -776,7 +861,7 @@ export function App() {
                 disabled={uiScale >= MAX_UI_SCALE}
                 title={`${t("zoomIn")} (${modKeyPrefix}+)`}
                 aria-label={t("zoomIn")}
-                className="w-5 h-5 rounded-md flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-white/[0.08] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                className="w-5 h-5 rounded-full flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.08] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
               >
                 <Plus className="w-3 h-3" />
               </button>
@@ -785,13 +870,13 @@ export function App() {
         )}
 
         {showCustomWindowControls && (
-          <div className="relative z-50 flex items-center gap-1 -mr-1">
+          <div className="titlebar-controls flex items-center gap-1">
             <button
               type="button"
               onClick={handleMinimizeWindow}
               title={t("windowMinimize")}
               aria-label={t("windowMinimize")}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-white/[0.08] transition-colors cursor-pointer"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.08] transition-colors cursor-pointer"
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
@@ -800,7 +885,7 @@ export function App() {
               onClick={handleToggleMaximizeWindow}
               title={isWindowMaximized ? t("windowRestore") : t("windowMaximize")}
               aria-label={isWindowMaximized ? t("windowRestore") : t("windowMaximize")}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-white/[0.08] transition-colors cursor-pointer"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.08] transition-colors cursor-pointer"
             >
               <WindowMaximize className="w-3 h-3" />
             </button>
@@ -843,10 +928,10 @@ export function App() {
         <div
           aria-hidden={!showSidebar}
           inert={!showSidebar}
-          className={`h-full shrink-0 overflow-hidden transition-[width,margin,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          className={`h-full shrink-0 transition-[width,margin,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             showSidebar
               ? "w-[212px] mr-2.5 opacity-100"
-              : "w-0 mr-0 opacity-0 pointer-events-none"
+              : "w-0 mr-0 overflow-hidden opacity-0 pointer-events-none"
           }`}
         >
           {showSkinsSidebar ? (
@@ -866,25 +951,25 @@ export function App() {
         </div>
 
         {/* Right panel */}
-        <section className="@container flex-1 min-w-0 h-full rounded-2xl bg-(--bg-panel) overflow-hidden p-4">
+        <section className="@container flex-1 min-w-0 h-full rounded-2xl bg-(--bg-panel) panel-surface overflow-hidden p-4">
           <div key={viewKey} className="h-full view-enter">
             {isLoadingAccounts ? (
               <div className="h-full flex flex-col gap-3 animate-pulse">
                 <div className="pb-3.5 border-b border-(--border-subtle) flex items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-xl bg-white/[0.04]" />
+                    <div className="w-11 h-11 rounded-xl bg-ink/[0.05]" />
                     <div className="space-y-2">
-                      <div className="h-4 w-36 rounded-md bg-white/[0.05]" />
-                      <div className="h-3 w-44 rounded-md bg-white/[0.03]" />
+                      <div className="h-4 w-36 rounded-md bg-ink/[0.06]" />
+                      <div className="h-3 w-44 rounded-md bg-ink/[0.04]" />
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <div className="h-9 w-20 rounded-xl bg-white/[0.05]" />
-                    <div className="w-9 h-9 rounded-xl bg-white/[0.03]" />
-                    <div className="w-9 h-9 rounded-xl bg-white/[0.03]" />
+                    <div className="h-9 w-20 rounded-xl bg-ink/[0.06]" />
+                    <div className="w-9 h-9 rounded-xl bg-ink/[0.04]" />
+                    <div className="w-9 h-9 rounded-xl bg-ink/[0.04]" />
                   </div>
                 </div>
-                <div className="flex-1 rounded-xl bg-white/[0.02]" />
+                <div className="flex-1 rounded-xl bg-ink/[0.025]" />
               </div>
             ) : requiresAuth ? (
               <AuthView
@@ -967,21 +1052,21 @@ export function App() {
       {/* Error detail modal */}
       {detailError &&
         createPortal(
-          <div className={MODAL_BACKDROP}>
+          <div className={MODAL_BACKDROP} style={{ zIndex: 85 }}>
             <div
               role="dialog"
               aria-modal="true"
               className={`${MODAL_CARD} w-full max-w-[440px] border-red-400/25 p-4 space-y-3 popover-enter`}
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-red-300 text-[13.5px] font-semibold">
-                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                <div className="flex items-center gap-2 text-tone-danger text-[13.5px] font-semibold">
+                  <AlertCircle className="w-4 h-4 text-tone-danger-icon shrink-0" />
                   <span>{detailError.message}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setDetailError(null)}
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-white/[0.08] cursor-pointer"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.08] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>

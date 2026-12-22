@@ -14,6 +14,9 @@ export type AccountKind = "offline" | "microsoft";
 
 export type Language = "en" | "ru";
 
+export type AppTheme = "dark" | "light" | "system";
+export type ResolvedTheme = "dark" | "light";
+
 export interface PlatformInfo {
   os: string;
   arch: string;
@@ -51,9 +54,14 @@ export interface Instance {
   preLaunchHook: string | null;
   postExitHook: string | null;
   envVars: string | null;
+  quickPlayServer: string | null;
+  closeOnLaunch: boolean | null;
   iconAccent: string;
   iconData: string | null;
+  bannerPreset: string | null;
+  bannerData: string | null;
   description: string | null;
+  descriptionHtml: string | null;
   isFavorite: boolean;
   companionEnabled: boolean;
   mcOptionsMode: McOptionsMode;
@@ -97,9 +105,14 @@ export interface UpdateInstanceInput {
   preLaunchHook?: string | null;
   postExitHook?: string | null;
   envVars?: string | null;
+  quickPlayServer?: string | null;
+  closeOnLaunch?: boolean | null;
   iconAccent: string;
   iconData: string | null;
+  bannerPreset?: string | null;
+  bannerData?: string | null;
   description: string | null;
+  descriptionHtml?: string | null;
 }
 
 export interface InstalledMod {
@@ -330,6 +343,7 @@ export interface AppSettings {
   language: Language;
   uiScale: number;
   accentColor: string;
+  theme: AppTheme;
   dataDir: string;
 }
 
@@ -341,6 +355,7 @@ export interface UpdateSettingsInput {
   language?: Language;
   uiScale?: number;
   accentColor?: string;
+  theme?: AppTheme;
 }
 
 export interface JavaInstallation {

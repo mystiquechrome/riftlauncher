@@ -1,20 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import * as MenuIcon from "@/shared/ui/menuIcons";
 import {
   Check,
   Download,
-  Layers,
   Loader2,
   Minus,
   MoreHorizontal,
-  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
   Shield,
   Star,
-  Trash2,
   Upload,
 } from "@/shared/ui/icons";
 import { isTauriRuntime, riftApi } from "@/shared/api/rift";
@@ -34,13 +32,11 @@ import {
   BTN_ICON_SM,
   BTN_PRIMARY,
   BTN_SECONDARY,
-  INPUT_SM,
-  MENU_DIVIDER,
   MENU_ITEM,
   MENU_ITEM_DANGER,
+  MENU_SURFACE,
   POPOVER_SURFACE,
   SEGMENT_TRACK,
-  SEGMENT_TRACK_SURFACE,
   segmentTabClass,
 } from "@/shared/ui/ui";
 
@@ -91,7 +87,7 @@ function CapeThumbnail({ cape }: { cape: MinecraftCape }) {
 
   if (!thumb) {
     return (
-      <div className="w-5 h-8 rounded-[3px] bg-white/[0.06] border border-white/[0.08] shrink-0" />
+      <div className="w-5 h-8 rounded-[3px] bg-ink/[0.06] border border-(--border-subtle) shrink-0" />
     );
   }
   return (
@@ -99,7 +95,7 @@ function CapeThumbnail({ cape }: { cape: MinecraftCape }) {
       src={thumb}
       alt={cape.alias}
       style={{ imageRendering: "pixelated" }}
-      className="w-5 h-8 rounded-[3px] object-cover border border-white/[0.10] shrink-0"
+      className="w-5 h-8 rounded-[3px] object-cover border border-(--border-default) shrink-0"
     />
   );
 }
@@ -556,7 +552,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
             </button>
 
             {openPopover === "cape" && (
-              <div className={`absolute top-10.5 right-0 z-30 w-[248px] max-w-[calc(100cqw-16px)] p-1.5 ${POPOVER_SURFACE}`}>
+              <div className={`absolute top-10.5 right-0 z-30 w-[248px] max-w-[calc(100cqw-16px)] ${POPOVER_SURFACE}`}>
                 <div className="px-2 pt-1 pb-1.5 text-[11px] text-(color:--text-muted)">
                   {t("skinsCapeShort")}
                 </div>
@@ -568,13 +564,13 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                       if (activeCape) capeMutation.mutate(null);
                       else setOpenPopover(null);
                     }}
-                    className={`rounded-lg py-2 px-1 flex flex-col items-center gap-1.5 text-[11px] border transition-colors cursor-pointer ${
+                    className={`rounded-[7px] py-2 px-1 flex flex-col items-center gap-1.5 text-[11px] border transition-colors cursor-pointer ${
                       !activeCape
-                        ? "border-accent/45 bg-white/[0.05] text-(color:--text-primary)"
-                        : "border-transparent text-(color:--text-secondary) hover:bg-white/[0.05]"
+                        ? "border-accent/45 bg-ink/[0.05] text-(color:--text-primary)"
+                        : "border-transparent text-(color:--text-secondary) hover:bg-ink/[0.05]"
                     }`}
                   >
-                    <span className="w-5 h-8 rounded-[3px] border border-dashed border-white/20 shrink-0" />
+                    <span className="w-5 h-8 rounded-[3px] border border-dashed border-(--border-strong) shrink-0" />
                     <span className="truncate max-w-full">
                       {t("skinsCapeNoneShort")}
                     </span>
@@ -590,10 +586,10 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                         else setOpenPopover(null);
                       }}
                       title={cape.alias}
-                      className={`rounded-lg py-2 px-1 flex flex-col items-center gap-1.5 text-[11px] border transition-colors cursor-pointer ${
+                      className={`rounded-[7px] py-2 px-1 flex flex-col items-center gap-1.5 text-[11px] border transition-colors cursor-pointer ${
                         cape.isActive
-                          ? "border-accent/45 bg-white/[0.05] text-(color:--text-primary)"
-                          : "border-transparent text-(color:--text-secondary) hover:bg-white/[0.05]"
+                          ? "border-accent/45 bg-ink/[0.05] text-(color:--text-primary)"
+                          : "border-transparent text-(color:--text-secondary) hover:bg-ink/[0.05]"
                       }`}
                     >
                       <CapeThumbnail cape={cape} />
@@ -636,12 +632,12 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
           </button>
 
           {openPopover === "more" && (
-            <div className={`absolute top-10.5 right-0 z-30 w-[232px] max-h-[calc(100cqh-4rem)] overflow-y-auto rift-scroll-viewport ${POPOVER_SURFACE}`}>
+            <div className={`absolute top-10.5 right-0 z-30 max-w-[calc(100cqw-16px)] max-h-[calc(100cqh-4rem)] overflow-y-auto rift-scroll-viewport ${MENU_SURFACE}`}>
               {selectedSkin && (
                 <>
                   {renaming ? (
                     <form
-                      className="flex items-center gap-1 p-1"
+                      className="flex items-center gap-1"
                       onSubmit={(event) => {
                         event.preventDefault();
                         handleCommitName();
@@ -655,14 +651,14 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                         maxLength={48}
                         spellCheck={false}
                         onChange={(event) => setDraftName(event.target.value)}
-                        className={`${INPUT_SM} flex-1 min-w-0`}
+                        className="flex-1 min-w-0 h-8 px-2.5 rounded-[7px] bg-(--bg-recessed) border border-(--border-subtle) hover:border-(--border-default) focus:border-(--border-strong) text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors"
                       />
                       <button
                         type="submit"
                         disabled={!draftName.trim()}
                         aria-label={t("save")}
                         title={t("save")}
-                        className={BTN_ICON}
+                        className="w-8 h-8 rounded-[7px] bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45 disabled:pointer-events-none"
                       >
                         <Check className="w-4 h-4" />
                       </button>
@@ -681,7 +677,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                       }}
                       className={MENU_ITEM}
                     >
-                      <Pencil className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
+                      <MenuIcon.Pencil className="text-(color:--text-muted) shrink-0" />
                       <span>{t("skinsRename")}</span>
                     </button>
                   )}
@@ -697,13 +693,13 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                     className={MENU_ITEM}
                   >
                     <Star
-                      className={`w-3.5 h-3.5 shrink-0 ${
+                      className={`shrink-0 ${
                         selectedSkin.isFavorite
-                          ? "text-amber-300 fill-amber-300"
+                          ? "text-tone-warn fill-current"
                           : "text-(color:--text-muted)"
                       }`}
                     />
-                    <span className="truncate">
+                    <span>
                       {selectedSkin.isFavorite
                         ? t("skinsUnfavorite")
                         : t("skinsFavorite")}
@@ -714,10 +710,10 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                     type="button"
                     disabled={!selectedSkin.textureData}
                     onClick={handleDownloadPng}
-                    className={`${MENU_ITEM} disabled:opacity-40`}
+                    className={MENU_ITEM}
                   >
-                    <Download className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
-                    <span className="truncate">{t("skinsDownloadPng")}</span>
+                    <Download className="text-(color:--text-muted) shrink-0" />
+                    <span>{t("skinsDownloadPng")}</span>
                   </button>
 
                   <ConfirmMorphMenuItem
@@ -725,11 +721,10 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                     disabled={deleteMutation.isPending}
                     label={t("skinsDelete")}
                     confirmLabel={t("skinsDeleteConfirm")}
-                    icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
+                    icon={<MenuIcon.Trash2 />}
                     className={MENU_ITEM_DANGER}
                   />
 
-                  <div className={MENU_DIVIDER} />
                 </>
               )}
 
@@ -738,8 +733,8 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                 {t("skinsViewSection")}
               </div>
 
-              <div className="px-1.5 pb-1.5">
-                <div className={`w-full grid grid-cols-3 items-center ${SEGMENT_TRACK_SURFACE}`}>
+              <div className="pb-1">
+                <div className="w-full grid grid-cols-3 items-center p-0.5 rounded-[7px] bg-(--bg-recessed) border border-(--border-subtle)">
                   {(
                     [
                       { id: "idle", label: t("skinsPoseIdle") },
@@ -751,7 +746,11 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                       key={item.id}
                       type="button"
                       onClick={() => setPose(item.id)}
-                      className={segmentTabClass(pose === item.id, "sm")}
+                      className={`h-6.5 px-2 text-[11.5px] leading-none rounded-[4px] font-medium inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer select-none ${
+                        pose === item.id
+                          ? "bg-(--bg-selected) text-(color:--text-primary) shadow-[inset_0_1px_0_var(--bevel-subtle)]"
+                          : "text-(color:--text-muted) hover:text-(color:--text-secondary)"
+                      }`}
                     >
                       {item.label}
                     </button>
@@ -764,8 +763,8 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                 onClick={() => setShowOuterLayer((v) => !v)}
                 className={MENU_ITEM}
               >
-                <Layers className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
-                <span className="truncate">{t("skinsOuterLayer")}</span>
+                <MenuIcon.Layers className="text-(color:--text-muted) shrink-0" />
+                <span>{t("skinsOuterLayer")}</span>
                 <span className="ml-auto text-[11.5px] text-(color:--text-muted)/70">
                   {showOuterLayer ? t("skinsOn") : t("skinsOff")}
                 </span>
@@ -773,7 +772,6 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
 
               {(isMicrosoft || activeAccount?.skinUrl) && (
                 <>
-                  <div className={MENU_DIVIDER} />
 
                   {isMicrosoft && (
                     <button
@@ -783,14 +781,14 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                         setOpenPopover(null);
                         syncMutation.mutate();
                       }}
-                      className={`${MENU_ITEM} disabled:opacity-45`}
+                      className={MENU_ITEM}
                     >
                       <RefreshCw
-                        className={`w-3.5 h-3.5 text-(color:--text-muted) shrink-0 ${
+                        className={`text-(color:--text-muted) shrink-0 ${
                           isSyncing ? "animate-spin" : ""
                         }`}
                       />
-                      <span className="truncate">{t("skinsSyncMojang")}</span>
+                      <span>{t("skinsSyncMojang")}</span>
                     </button>
                   )}
 
@@ -800,7 +798,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                       disabled={resetMutation.isPending}
                       label={t("skinsReset")}
                       confirmLabel={t("skinsResetConfirm")}
-                      icon={<RotateCcw className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />}
+                      icon={<RotateCcw className="text-(color:--text-muted) shrink-0" />}
                       className={MENU_ITEM}
                     />
                   )}
@@ -841,7 +839,15 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
         className="pointer-events-none absolute inset-0"
         style={{
           backgroundImage:
-            "radial-gradient(ellipse 56% 52% at 50% 50%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 72%), radial-gradient(ellipse 54% 26% at 50% 96%, rgba(0, 0, 0, 0.36), transparent 78%)",
+            "radial-gradient(ellipse 56% 52% at 50% 50%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 72%)",
+        }}
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 light:opacity-25"
+        style={{
+          backgroundImage:
+            "radial-gradient(ellipse 54% 26% at 50% 96%, rgba(0, 0, 0, 0.36), transparent 78%)",
         }}
       />
 

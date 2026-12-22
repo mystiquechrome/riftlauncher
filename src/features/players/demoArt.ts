@@ -4,6 +4,8 @@
  * crisp pixelated aesthetics and zero broken image links.
  */
 
+import { buildBannerGradient } from "@/shared/color";
+
 function toSvgDataUrl(svg: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.trim())}`;
 }
@@ -411,9 +413,11 @@ export interface BannerPresetOption {
   color: string;
 }
 
+export const DEFAULT_BANNER_PRESET = "auto";
+
 export const BANNER_PRESETS: BannerPresetOption[] = [
   {
-    id: "pine",
+    id: "forest",
     labelEn: "pine",
     labelRu: "хвоя",
     color: "#3d6b4f",
@@ -454,20 +458,42 @@ const LEGACY_BANNER_COLORS: Record<string, string> = {
   lantern: "#a87934",
 };
 
-export function resolveBannerColor(bannerPreset: string | undefined): string {
-  if (!bannerPreset) return BANNER_PRESETS[0].color;
-  const trimmed = bannerPreset.trim();
+/**
+ * Returns true when the banner should derive its gradient from the player's skin accent.
+ * Legacy untouched DB default ("pine") is also treated as auto skin accent.
+ */
+export function isAutoBannerPreset(bannerPreset: string | undefined): boolean {
+  if (!bannerPreset) return true;
+  const trimmed = bannerPreset.trim().toLowerCase();
+  return trimmed === "" || trimmed === "auto" || trimmed === "skin" || trimmed === "pine";
+}
+
+export function resolveBannerColor(
+  bannerPreset: string | undefined,
+  skinAccentColor?: string | null
+): string {
+  if (isAutoBannerPreset(bannerPreset)) {
+    return skinAccentColor || BANNER_PRESETS[0].color;
+  }
+  const trimmed = bannerPreset!.trim();
   if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
     return trimmed.toLowerCase();
   }
   const preset = BANNER_PRESETS.find((b) => b.id === trimmed);
   if (preset) return preset.color;
   if (LEGACY_BANNER_COLORS[trimmed]) return LEGACY_BANNER_COLORS[trimmed];
-  return BANNER_PRESETS[0].color;
+  return skinAccentColor || BANNER_PRESETS[0].color;
+}
+
+export function resolveBannerBackground(
+  bannerPreset: string | undefined,
+  skinAccentColor?: string | null
+): string {
+  return buildBannerGradient(resolveBannerColor(bannerPreset, skinAccentColor));
 }
 
 export function isCustomBannerColor(bannerPreset: string | undefined): boolean {
-  if (!bannerPreset) return false;
+  if (!bannerPreset || isAutoBannerPreset(bannerPreset)) return false;
   const trimmed = bannerPreset.trim();
   return (
     /^#[0-9a-fA-F]{6}$/.test(trimmed) &&

@@ -22,8 +22,8 @@ export function ConfirmMorphIconButton({
   title,
   confirmTitle,
   icon,
-  className = "text-white/35 hover:text-red-300 hover:bg-red-500/12",
-  confirmClassName = "bg-red-500/22 border border-red-400/45 text-red-200 hover:bg-red-500/32 scale-[1.04]",
+  className = "text-(color:--text-muted)/75 hover:text-tone-danger hover:bg-red-500/12",
+  confirmClassName = "bg-red-500/20 border border-red-500/45 text-tone-danger-strong hover:bg-red-500/30 scale-[1.04]",
   sizeClass = "w-7 h-7 rounded-lg",
   timeoutMs = 2800,
   disabled = false,
@@ -103,8 +103,8 @@ export function ConfirmMorphButton({
   label,
   confirmLabel,
   icon,
-  className = "h-7 px-2.5 rounded-lg bg-red-500/14 hover:bg-red-500/24 text-[11.5px] font-medium text-red-300",
-  confirmClassName = "h-7 px-2.5 rounded-lg bg-red-500/28 border border-red-400/50 text-[11.5px] font-medium text-red-100 hover:bg-red-500/38",
+  className = "h-7 px-2.5 rounded-lg bg-red-500/14 hover:bg-red-500/22 text-[11.5px] font-medium text-tone-danger",
+  confirmClassName = "h-7 px-2.5 rounded-lg bg-red-500/24 border border-red-500/50 text-[11.5px] font-medium text-tone-danger-strong hover:bg-red-500/32",
   timeoutMs = 3000,
   disabled = false,
   title,
@@ -164,6 +164,7 @@ export function ConfirmMorphButton({
 
 interface ConfirmMorphMenuItemProps {
   onConfirm: () => void;
+  role?: "menuitem";
   label: string;
   confirmLabel: string;
   icon: React.ReactNode;
@@ -177,6 +178,7 @@ interface ConfirmMorphMenuItemProps {
  */
 export function ConfirmMorphMenuItem({
   onConfirm,
+  role,
   label,
   confirmLabel,
   icon,
@@ -213,6 +215,7 @@ export function ConfirmMorphMenuItem({
   return (
     <button
       ref={btnRef}
+      role={role}
       type="button"
       disabled={disabled}
       data-armed={armed ? "true" : undefined}
@@ -226,11 +229,11 @@ export function ConfirmMorphMenuItem({
         onConfirm();
       }}
       className={`${className} transition-colors duration-150 ${
-        armed ? "!bg-red-500/22 !text-red-200 font-medium" : ""
+        armed ? "!bg-red-500/20 !text-tone-danger-strong font-medium" : ""
       }`}
     >
       {armed ? <Check className="w-3.5 h-3.5 shrink-0" /> : icon}
-      <span className="truncate">{armed ? confirmLabel : label}</span>
+      <span className={role ? undefined : "truncate"}>{armed ? confirmLabel : label}</span>
     </button>
   );
 }

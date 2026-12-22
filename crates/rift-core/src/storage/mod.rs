@@ -284,9 +284,14 @@ impl Database {
                     pre_launch_hook TEXT,
                     post_exit_hook TEXT,
                     env_vars TEXT,
+                    quick_play_server TEXT,
+                    close_on_launch INTEGER,
                     icon_accent TEXT NOT NULL DEFAULT '#4ade80',
                     icon_data TEXT,
+                    banner_preset TEXT,
+                    banner_data TEXT,
                     description TEXT,
+                    description_html TEXT,
                     is_favorite INTEGER NOT NULL DEFAULT 0,
                     companion_enabled INTEGER NOT NULL DEFAULT 0,
                     mc_options_mode TEXT NOT NULL DEFAULT 'off',
@@ -372,6 +377,11 @@ impl Database {
                 ("modpack_project_id", "ALTER TABLE instances ADD COLUMN modpack_project_id TEXT"),
                 ("modpack_version_id", "ALTER TABLE instances ADD COLUMN modpack_version_id TEXT"),
                 ("modpack_version_name", "ALTER TABLE instances ADD COLUMN modpack_version_name TEXT"),
+                ("banner_preset", "ALTER TABLE instances ADD COLUMN banner_preset TEXT"),
+                ("banner_data", "ALTER TABLE instances ADD COLUMN banner_data TEXT"),
+                ("description_html", "ALTER TABLE instances ADD COLUMN description_html TEXT"),
+                ("quick_play_server", "ALTER TABLE instances ADD COLUMN quick_play_server TEXT"),
+                ("close_on_launch", "ALTER TABLE instances ADD COLUMN close_on_launch INTEGER"),
             ] {
                 if !existing_cols.iter().any(|c| c == col) {
                     conn.execute(ddl, [])?;

@@ -151,9 +151,9 @@ export function ScreenshotsSidebar({ instances }: ScreenshotsSidebarProps) {
             <Star
               className={`w-3.5 h-3.5 shrink-0 ${
                 effectiveFilter === "favorites"
-                  ? "text-amber-300 fill-amber-300"
+                  ? "text-tone-warn fill-current"
                   : favoritesCount > 0
-                    ? "text-amber-300/75"
+                    ? "text-tone-warn/75"
                     : "text-(color:--text-muted)"
               }`}
             />

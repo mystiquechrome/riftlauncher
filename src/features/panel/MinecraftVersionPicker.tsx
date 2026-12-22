@@ -39,7 +39,7 @@ export function MinecraftVersionPicker(props: PickerProps) {
           <>
             <span className="block truncate font-medium">{selected?.id ?? t(isLoading ? "loaderLoading" : "chooseVersion")}</span>
             {versionType && (
-              <span className="block text-[11px] text-(--text-muted)">
+              <span className="block text-[11px] text-(color:--text-muted)">
                 {t(selected?.isLatestRelease ? "latestRelease" : versionType.label)}
               </span>
             )}
@@ -132,8 +132,8 @@ function VersionDialog({
       }
       controls={
         <>
-          <div className="flex h-9 items-center gap-2 rounded-xl border border-(--border-subtle) focus-within:border-(--border-strong) bg-(--bg-recessed) px-2.5 transition-colors">
-            <Search className="size-3.5 shrink-0 text-(--text-muted)" />
+          <div className="flex h-9 items-center gap-2 rounded-xl border border-(--border-subtle) bg-(--bg-recessed) px-2.5 transition-colors">
+            <Search className="size-3.5 shrink-0 text-(color:--text-muted)" />
             <input
               ref={searchRef}
               data-picker-focus
@@ -155,7 +155,7 @@ function VersionDialog({
               }}
               aria-label={t("searchVersion")}
               placeholder={t("searchVersion")}
-              className="min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-white/45 focus-visible:outline-none"
+              className="min-w-0 flex-1 bg-transparent text-[13px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus-visible:outline-none"
             />
             {search && (
               <button
@@ -165,7 +165,7 @@ function VersionDialog({
                   setSearch("");
                   searchRef.current?.focus();
                 }}
-                className="cursor-pointer rounded text-(--text-muted) hover:text-white"
+                className="cursor-pointer rounded text-(color:--text-muted) hover:text-(color:--text-primary)"
               >
                 <X className="size-3.5" />
               </button>
@@ -181,10 +181,10 @@ function VersionDialog({
                   type="button"
                   aria-pressed={enabled}
                   onClick={() => toggleType(type.id)}
-                  className={`inline-flex h-7 min-w-0 px-1 cursor-pointer items-center justify-center gap-1 rounded-md border text-[11.5px] font-medium transition-colors ${
+                  className={`inline-flex h-7 min-w-0 px-1 cursor-pointer items-center justify-center gap-1 rounded-lg border text-[11.5px] font-medium transition-colors ${
                     enabled
-                      ? "border-white/15 bg-(--bg-selected) text-white"
-                      : "border-(--border-subtle) text-(--text-muted) hover:bg-white/[0.05]"
+                      ? "border-(--border-default) bg-(--bg-selected) text-(color:--text-primary)"
+                      : "border-(--border-subtle) text-(color:--text-muted) hover:bg-ink/[0.05]"
                   }`}
                 >
                   {enabled && <Check className="size-3 shrink-0" />}
@@ -193,7 +193,7 @@ function VersionDialog({
               );
             })}
           </div>
-          {refresh.isError && <p role="alert" className="mt-2 text-xs text-(--text-secondary)">{t("versionsUnavailable")}</p>}
+          {refresh.isError && <p role="alert" className="mt-2 text-xs text-(color:--text-secondary)">{t("versionsUnavailable")}</p>}
         </>
       }
     >
@@ -215,16 +215,16 @@ function VersionDialog({
                   tabIndex={version.id === tabId ? 0 : -1}
                   onFocus={() => setFocusedId(version.id)}
                   onClick={() => choose(version.id)}
-                  className={`flex h-9 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 text-left text-[13px] focus-visible:-outline-offset-1 ${active ? "bg-(--bg-selected) text-white" : "text-(--text-secondary) hover:bg-white/[0.055]"}`}
+                  className={`flex h-9 w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 text-left text-[13px] focus-visible:-outline-offset-1 ${active ? "bg-(--bg-selected) text-(color:--text-primary)" : "text-(color:--text-secondary) hover:bg-ink/[0.055]"}`}
                 >
                   <span className="flex w-3.5 shrink-0 items-center">{active && <Check className="size-3.5" />}</span>
                   <span className="truncate font-medium tabular-nums">{version.id}</span>
                   {typeLabel && (
-                    <span className="shrink-0 text-[11px] text-(--text-muted)">
+                    <span className="shrink-0 text-[11px] text-(color:--text-muted)">
                       {t(typeLabel)}
                     </span>
                   )}
-                  <time dateTime={version.releaseTime} className="ml-auto shrink-0 text-[11.5px] tabular-nums text-(--text-muted)">
+                  <time dateTime={version.releaseTime} className="ml-auto shrink-0 text-[11.5px] tabular-nums text-(color:--text-muted)">
                     {Number.isNaN(date.getTime()) ? "—" : dateFormat.format(date)}
                   </time>
                 </button>
@@ -232,7 +232,7 @@ function VersionDialog({
             })}
           </div>
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-[13px] text-(--text-muted)">
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-[13px] text-(color:--text-muted)">
             <span role="status">{t(versions.length ? "nothingFound" : busy ? "loaderLoading" : "versionsUnavailable")}</span>
             {versions.length > 0 && (
               <button
@@ -242,7 +242,7 @@ function VersionDialog({
                   setEnabledTypes(VERSION_TYPES.map((type) => type.id));
                   searchRef.current?.focus();
                 }}
-                className="cursor-pointer rounded-md bg-(--bg-control) px-2.5 py-1 text-xs text-(--text-primary) hover:bg-(--bg-selected)"
+                className="cursor-pointer rounded-md bg-(--bg-control) px-2.5 py-1 text-xs text-(color:--text-primary) hover:bg-(--bg-selected)"
               >
                 {t("modpackMcVersionAll")}
               </button>

@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import * as MenuIcon from "@/shared/ui/menuIcons";
+import { FixedMenu } from "@/shared/ui/FixedMenu";
 import {
-  Bell,
-  BellOff,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -13,21 +13,16 @@ import {
   RotateCcw,
   Search,
   Star,
-  User,
-  UserMinus,
   X,
 } from "@/shared/ui/icons";
 import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
 import {
   BTN_ICON_SM,
   BTN_PRIMARY,
-  MENU_DIVIDER,
   MENU_ITEM,
   MENU_ITEM_DANGER,
-  POPOVER_SURFACE,
 } from "@/shared/ui/ui";
 import type { Account, Instance } from "@/shared/types";
-import { getFixedAnchorRect, getFixedViewportSize } from "@/shared/zoom";
 import { useLauncherStore, useT } from "@/app/store";
 import { PlayerAvatar } from "@/features/players/PlayerAvatar";
 import { PlayerChatPanel } from "@/features/players/PlayerChatPanel";
@@ -53,6 +48,7 @@ export function PlayersView({
   const players = useSocialStore((s) => s.players);
   const packs = useSocialStore((s) => s.packs);
   const messages = useSocialStore((s) => s.messages);
+  const pinnedMessageByPeer = useSocialStore((s) => s.pinnedMessageByPeer);
   const selectedPlayerId = useSocialStore((s) => s.selectedPlayerId);
   const subView = useSocialStore((s) => s.subView);
   const selectedPackId = useSocialStore((s) => s.selectedPackId);
@@ -74,10 +70,6 @@ export function PlayersView({
   const [chatSearchIdx, setChatSearchIdx] = useState(0);
   const [chatSearchJumpTick, setChatSearchJumpTick] = useState(0);
   const [chatMenuOpen, setChatMenuOpen] = useState(false);
-  const [chatMenuPos, setChatMenuPos] = useState<{
-    top: number;
-    left: number;
-  } | null>(null);
   const chatMenuBtnRef = useRef<HTMLButtonElement>(null);
   const chatMenuPortalRef = useRef<HTMLDivElement>(null);
   const chatSearchInputRef = useRef<HTMLInputElement>(null);
@@ -89,39 +81,6 @@ export function PlayersView({
     setChatSearchIdx(0);
     setChatMenuOpen(false);
   }, [selectedPlayerId, subView]);
-
-  useLayoutEffect(() => {
-    if (!chatMenuOpen || !chatMenuBtnRef.current) return;
-
-    const updatePos = () => {
-      const el = chatMenuBtnRef.current;
-      if (!el) return;
-      const rect = getFixedAnchorRect(el);
-      const vp = getFixedViewportSize();
-      const menuWidth = 196;
-      const menuHeight = 168;
-      const margin = 10;
-
-      const left = Math.min(
-        vp.width - menuWidth - margin,
-        Math.max(margin, rect.right - menuWidth)
-      );
-      const preferTop = rect.bottom + menuHeight + margin > vp.height;
-      const top = preferTop
-        ? Math.max(margin, rect.top - menuHeight - 6)
-        : rect.bottom + 6;
-
-      setChatMenuPos({ top, left });
-    };
-
-    updatePos();
-    window.addEventListener("resize", updatePos);
-    window.addEventListener("scroll", updatePos, true);
-    return () => {
-      window.removeEventListener("resize", updatePos);
-      window.removeEventListener("scroll", updatePos, true);
-    };
-  }, [chatMenuOpen]);
 
   useEffect(() => {
     if (!chatMenuOpen) return;
@@ -138,6 +97,7 @@ export function PlayersView({
       if (e.key === "Escape") {
         e.preventDefault();
         setChatMenuOpen(false);
+        chatMenuBtnRef.current?.focus();
       }
     };
     window.addEventListener("pointerdown", onDown);
@@ -248,7 +208,7 @@ export function PlayersView({
   if (connectionStatus === "error" && !myUserId && activeAccount) {
     return (
       <div className="h-full flex flex-col items-center justify-center text-center px-6">
-        <div className="w-11 h-11 rounded-2xl bg-red-500/12 border border-red-400/25 text-red-300 flex items-center justify-center mb-3.5">
+        <div className="w-11 h-11 rounded-2xl bg-red-500/12 border border-red-500/25 text-tone-danger flex items-center justify-center mb-3.5">
           {isRetryingConnection ? (
             <Loader2 className="w-5 h-5 animate-spin" />
           ) : (
@@ -297,11 +257,16 @@ export function PlayersView({
   // Own profile view
   if (selectedPlayerId === "me") {
     return (
-      <PlayerProfilePanel
-        playerId="me"
-        activeAccount={activeAccount}
-        localInstances={instances}
-      />
+      <div
+        key="me-profile"
+        className="h-full flex flex-col min-h-0 view-enter"
+      >
+        <PlayerProfilePanel
+          playerId="me"
+          activeAccount={activeAccount}
+          localInstances={instances}
+        />
+      </div>
     );
   }
 
@@ -313,6 +278,14 @@ export function PlayersView({
   const isFriend = selectedRemotePlayer.relation === "friend";
   const activeSubView = isFriend && subView === "chat" ? "chat" : "profile";
   const isChat = activeSubView === "chat";
+  const pinnedIdForSelected = pinnedMessageByPeer[selectedRemotePlayer.id];
+  const hasPinnedBanner = Boolean(
+    pinnedIdForSelected &&
+      messages.some(
+        (m) => m.peerId === selectedRemotePlayer.id && m.id === pinnedIdForSelected
+      )
+  );
+  const showHeaderBlur = isChat && !attachmentsOpen && !hasPinnedBanner;
 
   // Remote profile uses Variant 2 full-bleed cinematic banner with built-in back pill
   if (!isChat) {
@@ -334,7 +307,14 @@ export function PlayersView({
     <div className="relative -m-4 h-[calc(100%+2rem)] flex flex-col min-h-0">
       {/* Floating transparent chat header: no divider or bar background */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-20 px-4 pt-4 pb-2">
-        <div className="flex items-center justify-between gap-3 min-h-[40px]">
+        {showHeaderBlur && (
+          <div aria-hidden="true" className="chat-header-blur pointer-events-none">
+            <span className="chat-header-blur-layer" data-step="1" />
+            <span className="chat-header-blur-layer" data-step="2" />
+            <span className="chat-header-blur-layer" data-step="3" />
+          </div>
+        )}
+        <div className="relative flex items-center justify-between gap-3 min-h-[40px]">
           <div className="min-w-0 flex-1 flex">
             <button
               type="button"
@@ -371,11 +351,11 @@ export function PlayersView({
                       </span>
                     </>
                   ) : selectedRemotePlayer.presence === "online" ? (
-                    <span className="text-emerald-300/85">
+                    <span className="text-tone-success">
                       {t("playersStatusOnline")}
                     </span>
                   ) : selectedRemotePlayer.presence === "dnd" ? (
-                    <span className="text-amber-300/90">
+                    <span className="text-tone-warn">
                       {t("playersStatusDnd")}
                     </span>
                   ) : (
@@ -411,11 +391,7 @@ export function PlayersView({
                   }
                   aria-label={lang === "ru" ? "поиск по чату" : "search chat"}
                   aria-expanded={chatSearchOpen && !attachmentsOpen}
-                  className={`w-[30px] h-[30px] shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer ${
-                    chatSearchOpen && !attachmentsOpen
-                      ? "text-accent-text"
-                      : "text-(color:--text-muted) hover:text-(color:--text-primary)"
-                  }`}
+                  className="w-[30px] h-[30px] shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none text-(color:--text-muted) hover:text-(color:--text-primary)"
                 >
                   <Search className="w-3.5 h-3.5" />
                 </button>
@@ -445,7 +421,7 @@ export function PlayersView({
                       }
                     }}
                     placeholder={lang === "ru" ? "поиск…" : "search…"}
-                    className="flex-1 min-w-0 h-full bg-transparent text-[12px] text-(color:--text-primary) placeholder:text-white/32 focus:outline-none pr-1"
+                    className="flex-1 min-w-0 h-full bg-transparent text-[12px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus:outline-none pr-1"
                   />
 
                   {chatSearchQuery.trim() && (
@@ -464,7 +440,7 @@ export function PlayersView({
                         onClick={() => stepSearchMatch(1)}
                         title={lang === "ru" ? "предыдущее" : "previous match"}
                         aria-label={lang === "ru" ? "предыдущее" : "previous match"}
-                        className="w-5.5 h-5.5 rounded-md hover:bg-white/[0.1] disabled:opacity-30 text-white/70 hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+                        className="w-5.5 h-5.5 rounded-[7px] hover:bg-ink/[0.1] disabled:opacity-30 text-(color:--text-secondary) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <ChevronUp className="w-3 h-3" />
                       </button>
@@ -474,7 +450,7 @@ export function PlayersView({
                         onClick={() => stepSearchMatch(-1)}
                         title={lang === "ru" ? "следующее" : "next match"}
                         aria-label={lang === "ru" ? "следующее" : "next match"}
-                        className="w-5.5 h-5.5 rounded-md hover:bg-white/[0.1] disabled:opacity-30 text-white/70 hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+                        className="w-5.5 h-5.5 rounded-[7px] hover:bg-ink/[0.1] disabled:opacity-30 text-(color:--text-secondary) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <ChevronDown className="w-3 h-3" />
                       </button>
@@ -486,7 +462,7 @@ export function PlayersView({
                     onClick={closeChatSearch}
                     title={t("close")}
                     aria-label={t("close")}
-                    className="w-5.5 h-5.5 rounded-md hover:bg-white/[0.1] text-white/45 hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                    className="w-5.5 h-5.5 rounded-[7px] hover:bg-ink/[0.1] text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -530,6 +506,7 @@ export function PlayersView({
                 ref={chatMenuBtnRef}
                 type="button"
                 onClick={() => setChatMenuOpen((v) => !v)}
+                aria-haspopup="menu"
                 aria-expanded={chatMenuOpen}
                 aria-label={t("playersChatMore")}
                 title={t("playersChatMore")}
@@ -543,15 +520,10 @@ export function PlayersView({
               </button>
 
               {chatMenuOpen &&
-                chatMenuPos &&
                 createPortal(
-                  <div
-                    ref={chatMenuPortalRef}
-                    role="menu"
-                    style={{ top: chatMenuPos.top, left: chatMenuPos.left }}
-                    className={`fixed z-50 w-[196px] ${POPOVER_SURFACE}`}
-                  >
+                  <FixedMenu ref={chatMenuPortalRef} anchorRef={chatMenuBtnRef} aria-label={t("playersChatMore")}>
                     <button
+                      role="menuitem"
                       type="button"
                       onClick={() => {
                         setChatMenuOpen(false);
@@ -559,10 +531,11 @@ export function PlayersView({
                       }}
                       className={MENU_ITEM}
                     >
-                      <User className="w-3.5 h-3.5 text-accent-text shrink-0" />
-                      <span className="truncate">{t("playersOpenProfile")}</span>
+                      <MenuIcon.User className="text-(color:--text-muted) shrink-0" />
+                      <span>{t("playersOpenProfile")}</span>
                     </button>
                     <button
+                      role="menuitem"
                       type="button"
                       onClick={() => {
                         setChatMenuOpen(false);
@@ -571,19 +544,20 @@ export function PlayersView({
                       className={MENU_ITEM}
                     >
                       <Star
-                        className={`w-3.5 h-3.5 shrink-0 ${
+                        className={`shrink-0 ${
                           selectedRemotePlayer.isFavorite
-                            ? "text-amber-400 fill-amber-400"
+                            ? "text-tone-warn-icon fill-current"
                             : "text-(color:--text-muted)"
                         }`}
                       />
-                      <span className="truncate">
+                      <span>
                         {selectedRemotePlayer.isFavorite
                           ? t("removeFav")
                           : t("addFav")}
                       </span>
                     </button>
                     <button
+                      role="menuitem"
                       type="button"
                       onClick={() => {
                         setChatMenuOpen(false);
@@ -592,18 +566,18 @@ export function PlayersView({
                       className={MENU_ITEM}
                     >
                       {selectedRemotePlayer.isMuted ? (
-                        <Bell className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
+                        <MenuIcon.Bell className="text-(color:--text-muted) shrink-0" />
                       ) : (
-                        <BellOff className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
+                        <MenuIcon.BellOff className="text-(color:--text-muted) shrink-0" />
                       )}
-                      <span className="truncate">
+                      <span>
                         {selectedRemotePlayer.isMuted
                           ? t("playersUnmute")
                           : t("playersMute")}
                       </span>
                     </button>
-                    <div className={MENU_DIVIDER} />
                     <ConfirmMorphMenuItem
+                      role="menuitem"
                       onConfirm={() => {
                         setChatMenuOpen(false);
                         removeFriend(selectedRemotePlayer.id);
@@ -613,10 +587,10 @@ export function PlayersView({
                       }}
                       label={t("playersRemoveFriend")}
                       confirmLabel={lang === "ru" ? "точно удалить?" : "confirm remove?"}
-                      icon={<UserMinus className="w-3.5 h-3.5 shrink-0" />}
+                      icon={<MenuIcon.UserMinus />}
                       className={MENU_ITEM_DANGER}
                     />
-                  </div>,
+                  </FixedMenu>,
                   document.body
                 )}
             </div>

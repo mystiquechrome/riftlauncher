@@ -1,11 +1,36 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="dark" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>rift</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("rift_theme");
+          var resolved =
+            saved === "light"
+              ? "light"
+              : saved === "system"
+                ? window.matchMedia("(prefers-color-scheme: light)").matches
+                  ? "light"
+                  : "dark"
+                : "dark";
+          var root = document.documentElement;
+          root.dataset.theme = resolved;
+          root.classList.toggle("light", resolved === "light");
+          root.classList.toggle("dark", resolved === "dark");
+          if (
+            "__TAURI_INTERNALS__" in window &&
+            /Mac/i.test(navigator.platform || navigator.userAgent)
+          ) {
+            root.dataset.vibrancy = "true";
+          }
+        } catch (_) {}
+      })();
+    </script>
   </head>
-  <body class="bg-(--bg-canvas) text-(color:--text-primary) antialiased selection:bg-white/20 selection:text-white overflow-hidden">
+  <body class="text-(color:--text-primary) antialiased overflow-hidden">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

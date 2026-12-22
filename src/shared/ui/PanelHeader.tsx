@@ -100,7 +100,7 @@ export function PanelHeader({
       {bottom && <div className={`mt-3 ${bottomClassName}`}>{bottom}</div>}
 
       {progress !== null && progress !== undefined && (
-        <div className="absolute left-0 right-0 -bottom-px h-[2px] bg-white/[0.06] overflow-hidden">
+        <div className="absolute left-0 right-0 -bottom-px h-[2px] bg-ink/[0.08] overflow-hidden">
           <div
             className="h-full bg-accent transition-[width] duration-300"
             style={{ width: `${Math.max(2, Math.min(100, progress))}%` }}

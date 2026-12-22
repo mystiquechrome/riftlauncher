@@ -5,7 +5,37 @@ mod updater;
 use std::sync::Arc;
 use rift_core::ipc::{CompanionBridgeEvent, CompanionClientMessage};
 use rift_core::RiftCore;
-use tauri::{Emitter, LogicalSize, Manager, Size};
+use tauri::{Emitter, LogicalSize, Manager, Size, Theme};
+use tauri::window::Color;
+
+pub(crate) fn sync_window_theme(webview: &tauri::WebviewWindow, theme: &str) {
+    let target_theme = match theme {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        _ => None,
+    };
+    let _ = webview.set_theme(target_theme);
+
+    let is_light = match target_theme {
+        Some(Theme::Light) => true,
+        Some(_) => false,
+        None => matches!(webview.theme(), Ok(Theme::Light)),
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let _ = is_light;
+        let _ = webview.set_background_color(Some(Color(0, 0, 0, 0)));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let bg = if is_light {
+            Color(0xde, 0xda, 0xd1, 0xff)
+        } else {
+            Color(0x2a, 0x2a, 0x2a, 0xff)
+        };
+        let _ = webview.set_background_color(Some(bg));
+    }
+}
 
 pub const MIN_CSS_WIDTH: f64 = 920.0;
 pub const MIN_CSS_HEIGHT: f64 = 580.0;
@@ -176,6 +206,16 @@ pub fn run() {
             }
 
             if let Some(webview) = app.get_webview_window("main") {
+                #[cfg(target_os = "macos")]
+                {
+                    use tauri::window::{Effect, EffectState, EffectsBuilder};
+                    let _ = webview.set_effects(
+                        EffectsBuilder::new()
+                            .effect(Effect::HudWindow)
+                            .state(EffectState::Active)
+                            .build(),
+                    );
+                }
                 #[cfg(not(target_os = "macos"))]
                 {
                     // macOS uses `titleBarStyle: "Overlay"` with native traffic lights.
@@ -184,11 +224,13 @@ pub fn run() {
                 }
 
                 if let Ok(initial) = rift_core::settings::load_settings(&core.db, &core.paths) {
+                    sync_window_theme(&webview, &initial.theme);
                     if (initial.ui_scale - 1.0).abs() > f64::EPSILON {
                         let _ = webview.set_zoom(initial.ui_scale);
                     }
                     sync_window_bounds_for_scale(&webview, initial.ui_scale, true);
                 } else {
+                    sync_window_theme(&webview, rift_core::settings::DEFAULT_THEME);
                     sync_window_bounds_for_scale(
                         &webview,
                         rift_core::settings::DEFAULT_UI_SCALE,
@@ -362,6 +404,7 @@ pub fn run() {
             commands::install_or_update_companion,
             commands::update_all_outdated_companions,
             commands::remove_companion,
+            commands::read_clipboard_images,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Rift");

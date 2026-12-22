@@ -75,10 +75,10 @@ export function ModpackImportProgressView({
               <img
                 src={iconSrc}
                 alt={title}
-                className="w-14 h-14 rounded-2xl object-cover border border-white/[0.1] shrink-0 bg-black/20"
+                className="w-14 h-14 rounded-2xl object-cover border border-(--border-default) shrink-0 bg-(--bg-recessed)"
               />
             ) : (
-              <div className="w-14 h-14 rounded-2xl bg-white/[0.045] border border-white/[0.08] flex items-center justify-center shrink-0 text-white/55">
+              <div className="w-14 h-14 rounded-2xl bg-ink/[0.045] border border-(--border-subtle) flex items-center justify-center shrink-0 text-(color:--text-muted)">
                 {loader ? (
                   <LoaderIcon loader={loader} className="w-6 h-6" />
                 ) : (
@@ -92,7 +92,7 @@ export function ModpackImportProgressView({
                 {title}
               </h3>
               {subtitle && (
-                <p className="text-[12px] text-white/44 font-mono tabular-nums truncate mt-1">
+                <p className="text-[12px] text-(color:--text-muted) font-mono tabular-nums truncate mt-1">
                   {subtitle}
                 </p>
               )}
@@ -102,11 +102,11 @@ export function ModpackImportProgressView({
           {/* Progress bar + stage metadata */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2 text-[12px]">
-              <span className="flex items-center gap-1.5 text-white/75 min-w-0 truncate">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-white/55 shrink-0" />
+              <span className="flex items-center gap-1.5 text-(color:--text-secondary) min-w-0 truncate">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-(color:--text-muted) shrink-0" />
                 <span className="truncate">{stageLabel}</span>
               </span>
-              <span className="font-mono tabular-nums text-white/60 shrink-0">
+              <span className="font-mono tabular-nums text-(color:--text-secondary) shrink-0">
                 {showFileCounter
                   ? `${progress!.completedFiles} / ${progress!.totalFiles}`
                   : `${pct}%`}
@@ -118,7 +118,7 @@ export function ModpackImportProgressView({
               aria-valuenow={pct}
               aria-valuemin={0}
               aria-valuemax={100}
-              className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden"
+              className="h-1.5 w-full rounded-full bg-ink/[0.07] overflow-hidden"
             >
               <div
                 className="h-full rounded-full bg-accent-text transition-[width] duration-150 ease-out"
@@ -126,7 +126,7 @@ export function ModpackImportProgressView({
               />
             </div>
 
-            <div className="h-4 flex items-center justify-between gap-2 text-[11px] font-mono text-white/36">
+            <div className="h-4 flex items-center justify-between gap-2 text-[11px] font-mono text-(color:--text-muted)/80">
               <span className="truncate">
                 {progress?.currentFile ?? ""}
               </span>

@@ -1,58 +1,152 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ClipboardEvent, KeyboardEvent } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import type { ClipboardEvent, KeyboardEvent, Ref } from "react";
 import { createPortal } from "react-dom";
+import { TextBoldIcon } from "@solar-icons/react/linear/text-bold";
+import { TextItalicIcon } from "@solar-icons/react/linear/text-italic";
+import { TextUnderlineIcon } from "@solar-icons/react/linear/text-underline";
+import { TextCrossIcon } from "@solar-icons/react/linear/text-cross";
+import { TextAlignLeftIcon } from "@solar-icons/react/linear/text-align-left";
+import { TextAlignCenterIcon } from "@solar-icons/react/linear/text-align-center";
+import { TextAlignRightIcon } from "@solar-icons/react/linear/text-align-right";
+import { ListUnorderedIcon } from "@solar-icons/react/linear/list-unordered";
+import { ListOrderedIcon } from "@solar-icons/react/linear/list-ordered";
+import { EraserIcon } from "@solar-icons/react/linear/eraser";
+import { FixedMenu } from "@/shared/ui/FixedMenu";
 import { useT } from "@/app/store";
-import { MENU_DIVIDER, MENU_ITEM, POPOVER_SURFACE } from "@/shared/ui/ui";
-import { getFixedMenuCoords } from "@/shared/zoom";
+import { MENU_ITEM } from "@/shared/ui/ui";
+import { getFixedPoint } from "@/shared/zoom";
 import { sanitizeWallPostHtml, WALL_POST_TEXT_LAYOUT, type WallPostText } from "./wallPostText";
+
+export interface WallPostFormatState {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strikeThrough: boolean;
+  insertUnorderedList: boolean;
+  insertOrderedList: boolean;
+  justifyLeft: boolean;
+  justifyCenter: boolean;
+  justifyRight: boolean;
+}
+
+export const EMPTY_WALL_FORMAT_STATE: WallPostFormatState = {
+  bold: false,
+  italic: false,
+  underline: false,
+  strikeThrough: false,
+  insertUnorderedList: false,
+  insertOrderedList: false,
+  justifyLeft: false,
+  justifyCenter: false,
+  justifyRight: false,
+};
+
+export interface WallPostEditorHandle {
+  focusEnd: () => void;
+  execFormat: (command: string) => void;
+  insertText: (text: string) => void;
+}
+
+function queryCmdState(command: string): boolean {
+  try {
+    return document.queryCommandState(command);
+  } catch {
+    return false;
+  }
+}
+
+function readFormatState(): WallPostFormatState {
+  return {
+    bold: queryCmdState("bold"),
+    italic: queryCmdState("italic"),
+    underline: queryCmdState("underline"),
+    strikeThrough: queryCmdState("strikeThrough"),
+    insertUnorderedList: queryCmdState("insertUnorderedList"),
+    insertOrderedList: queryCmdState("insertOrderedList"),
+    justifyLeft: queryCmdState("justifyLeft"),
+    justifyCenter: queryCmdState("justifyCenter"),
+    justifyRight: queryCmdState("justifyRight"),
+  };
+}
+
+function formatStateEquals(a: WallPostFormatState, b: WallPostFormatState): boolean {
+  return (
+    a.bold === b.bold &&
+    a.italic === b.italic &&
+    a.underline === b.underline &&
+    a.strikeThrough === b.strikeThrough &&
+    a.insertUnorderedList === b.insertUnorderedList &&
+    a.insertOrderedList === b.insertOrderedList &&
+    a.justifyLeft === b.justifyLeft &&
+    a.justifyCenter === b.justifyCenter &&
+    a.justifyRight === b.justifyRight
+  );
+}
+
+function JustifyIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+      <path d="M3 5h18M3 10h18M3 15h18M3 20h18" />
+    </svg>
+  );
+}
 
 const formatGroups = [
   [
-    ["bold", "playersWallFormatBold"],
-    ["italic", "playersWallFormatItalic"],
-    ["underline", "playersWallFormatUnderline"],
-    ["strikeThrough", "playersWallFormatStrike"],
+    ["bold", "playersWallFormatBold", TextBoldIcon],
+    ["italic", "playersWallFormatItalic", TextItalicIcon],
+    ["underline", "playersWallFormatUnderline", TextUnderlineIcon],
+    ["strikeThrough", "playersWallFormatStrike", TextCrossIcon],
   ],
   [
-    ["justifyLeft", "playersWallFormatLeft"],
-    ["justifyCenter", "playersWallFormatCenter"],
-    ["justifyRight", "playersWallFormatRight"],
-    ["justifyFull", "playersWallFormatJustify"],
+    ["justifyLeft", "playersWallFormatLeft", TextAlignLeftIcon],
+    ["justifyCenter", "playersWallFormatCenter", TextAlignCenterIcon],
+    ["justifyRight", "playersWallFormatRight", TextAlignRightIcon],
+    ["justifyFull", "playersWallFormatJustify", JustifyIcon],
   ],
   [
-    ["insertUnorderedList", "playersWallFormatBullets"],
-    ["insertOrderedList", "playersWallFormatNumbered"],
-    ["removeFormat", "playersWallFormatClear"],
+    ["insertUnorderedList", "playersWallFormatBullets", ListUnorderedIcon],
+    ["insertOrderedList", "playersWallFormatNumbered", ListOrderedIcon],
+    ["removeFormat", "playersWallFormatClear", EraserIcon],
   ],
 ] as const;
 
 interface WallPostEditorProps {
+  ref?: Ref<WallPostEditorHandle>;
   value: WallPostText;
   onChange: (value: WallPostText) => void;
   onSubmit: () => void;
   onCancel?: () => void;
   onPaste?: (event: ClipboardEvent<HTMLDivElement>) => void;
+  onFormatStateChange?: (state: WallPostFormatState) => void;
   placeholder: string;
   className: string;
   autoFocus?: boolean;
+  allowAlign?: boolean;
 }
 
 export function WallPostEditor({
+  ref,
   value,
   onChange,
   onSubmit,
   onCancel,
   onPaste,
+  onFormatStateChange,
   placeholder,
   className,
   autoFocus,
+  allowAlign = true,
 }: WallPostEditorProps) {
   const { t } = useT();
   const editorRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const lastInput = useRef<WallPostText | null>(null);
   const menuRange = useRef<Range | null>(null);
+  const savedRange = useRef<Range | null>(null);
+  const lastFormatState = useRef<WallPostFormatState>(EMPTY_WALL_FORMAT_STATE);
   const [menu, setMenu] = useState<{ x: number; y: number; focusFirst: boolean } | null>(null);
+  const [hasListBlock, setHasListBlock] = useState(false);
 
   useLayoutEffect(() => {
     const editor = editorRef.current;
@@ -60,19 +154,121 @@ export function WallPostEditor({
     const html = sanitizeWallPostHtml(value.formattedHtml);
     if (html) editor.innerHTML = html;
     else editor.innerText = value.text;
+    setHasListBlock(Boolean(editor.querySelector("ul, ol")));
     lastInput.current = value;
   }, [value]);
 
   useLayoutEffect(() => {
     const editor = editorRef.current;
     if (!autoFocus || !editor) return;
-    editor.focus();
+    editor.focus({ preventScroll: true });
     window.getSelection()?.collapse(editor, editor.childNodes.length);
   }, [autoFocus]);
 
   useLayoutEffect(() => {
     if (menu?.focusFirst) menuRef.current?.querySelector("button")?.focus({ preventScroll: true });
   }, [menu]);
+
+  const readInput = useCallback(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    setHasListBlock(Boolean(editor.querySelector("ul, ol")));
+    const text = editor.innerText;
+    const formattedHtml = text.trim() ? sanitizeWallPostHtml(editor.innerHTML) : null;
+    if (lastInput.current?.text === text && lastInput.current.formattedHtml === formattedHtml) return;
+    const next = { text, formattedHtml };
+    lastInput.current = next;
+    onChange(next);
+  }, [onChange]);
+
+  const emitFormatState = useCallback(() => {
+    if (!onFormatStateChange) return;
+    const editor = editorRef.current;
+    const selection = window.getSelection();
+    const inside = Boolean(
+      editor &&
+      selection?.rangeCount &&
+      editor.contains(selection.getRangeAt(0).commonAncestorContainer)
+    );
+    const next = inside ? readFormatState() : EMPTY_WALL_FORMAT_STATE;
+    if (!formatStateEquals(lastFormatState.current, next)) {
+      lastFormatState.current = next;
+      onFormatStateChange(next);
+    }
+  }, [onFormatStateChange]);
+
+  const saveCurrentRange = useCallback(() => {
+    const editor = editorRef.current;
+    const selection = window.getSelection();
+    if (!editor || !selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (editor.contains(range.commonAncestorContainer)) {
+      savedRange.current = range.cloneRange();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!onFormatStateChange && !ref) return;
+    const onSelectionChange = () => {
+      saveCurrentRange();
+      emitFormatState();
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      document.removeEventListener("selectionchange", onSelectionChange);
+    };
+  }, [onFormatStateChange, ref, saveCurrentRange, emitFormatState]);
+
+  const restoreRange = useCallback((rangeRef: { current: Range | null }) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.focus({ preventScroll: true });
+    const selection = window.getSelection();
+    if (!selection) return;
+    const activeRange = selection.rangeCount ? selection.getRangeAt(0) : null;
+    if (activeRange && editor.contains(activeRange.commonAncestorContainer)) {
+      return;
+    }
+    const stored = rangeRef.current;
+    if (stored && editor.contains(stored.commonAncestorContainer)) {
+      selection.removeAllRanges();
+      selection.addRange(stored);
+    } else {
+      selection.collapse(editor, editor.childNodes.length);
+    }
+  }, []);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      focusEnd: () => {
+        const editor = editorRef.current;
+        if (!editor) return;
+        editor.focus({ preventScroll: true });
+        const selection = window.getSelection();
+        if (selection) {
+          selection.collapse(editor, editor.childNodes.length);
+          saveCurrentRange();
+        }
+        emitFormatState();
+      },
+      execFormat: (command: string) => {
+        restoreRange(savedRange);
+        document.execCommand(command);
+        saveCurrentRange();
+        readInput();
+        emitFormatState();
+      },
+      insertText: (text: string) => {
+        restoreRange(savedRange);
+        document.execCommand("insertText", false, text);
+        saveCurrentRange();
+        readInput();
+        emitFormatState();
+      },
+    }),
+    [restoreRange, saveCurrentRange, readInput, emitFormatState]
+  );
 
   useEffect(() => {
     if (!menu) return;
@@ -94,17 +290,6 @@ export function WallPostEditor({
       window.removeEventListener("blur", close);
     };
   }, [menu]);
-
-  const readInput = () => {
-    const editor = editorRef.current;
-    if (!editor) return;
-    const text = editor.innerText;
-    const formattedHtml = text.trim() ? sanitizeWallPostHtml(editor.innerHTML) : null;
-    if (lastInput.current?.text === text && lastInput.current.formattedHtml === formattedHtml) return;
-    const next = { text, formattedHtml };
-    lastInput.current = next;
-    onChange(next);
-  };
 
   const restoreSelection = () => {
     const editor = editorRef.current;
@@ -131,7 +316,7 @@ export function WallPostEditor({
       ? range.getClientRects()[0]
       : null) ?? editor.getBoundingClientRect();
     setMenu({
-      ...getFixedMenuCoords(point ?? { clientX: anchor.left, clientY: anchor.bottom }, 216, 336),
+      ...getFixedPoint(point ?? { clientX: anchor.left, clientY: anchor.bottom }),
       focusFirst: !point,
     });
   };
@@ -170,11 +355,21 @@ export function WallPostEditor({
         aria-multiline="true"
         aria-label={placeholder}
         aria-placeholder={placeholder}
-        data-placeholder={value.text.trim() ? undefined : placeholder}
+        data-placeholder={value.text.trim() || hasListBlock ? undefined : placeholder}
         className={`relative cursor-text select-text focus:outline-none before:pointer-events-none before:absolute before:text-(color:--text-muted) before:content-[attr(data-placeholder)] ${WALL_POST_TEXT_LAYOUT} ${className}`}
         onInput={() => {
           setMenu(null);
+          saveCurrentRange();
           readInput();
+          emitFormatState();
+        }}
+        onKeyUp={() => {
+          saveCurrentRange();
+          emitFormatState();
+        }}
+        onMouseUp={() => {
+          saveCurrentRange();
+          emitFormatState();
         }}
         onKeyDown={(event) => {
           if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
@@ -190,7 +385,9 @@ export function WallPostEditor({
           if (event.defaultPrevented) return;
           event.preventDefault();
           document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
+          saveCurrentRange();
           readInput();
+          emitFormatState();
         }}
         onContextMenu={(event) => {
           event.preventDefault();
@@ -198,40 +395,42 @@ export function WallPostEditor({
         }}
       />
       {menu && createPortal(
-        <div
+        <FixedMenu
           ref={menuRef}
+          point={menu}
           role="group"
           aria-label={t("playersWallFormatText")}
-          className={`fixed z-100 w-[216px] max-h-[calc(100vh-20px)] overflow-y-auto ${POPOVER_SURFACE}`}
-          style={{ left: menu.x, top: menu.y }}
+          className="z-[70]"
           onMouseDown={(event) => event.preventDefault()}
           onKeyDown={handleKeyDown}
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setMenu(null);
           }}
         >
-          {formatGroups.map((group, index) => (
-            <div key={group[0][0]}>
-              {index > 0 && <div className={MENU_DIVIDER} />}
-              {group.map(([command, label]) => (
+          {(allowAlign ? formatGroups : [formatGroups[0], formatGroups[2]]).map((group) => (
+            <div key={group[0][0]} className="not-first:mt-1">
+              {group.map(([command, label, Icon]) => (
                 <button
                   key={command}
                   type="button"
-                  className={`${MENU_ITEM} min-h-7`}
+                  className={MENU_ITEM}
                   onClick={() => {
                     restoreSelection();
                     // The native editing command keeps the change in the editor's undo history.
                     document.execCommand(command);
+                    saveCurrentRange();
                     readInput();
+                    emitFormatState();
                     setMenu(null);
                   }}
                 >
+                  <span className="text-(color:--text-muted)"><Icon /></span>
                   {t(label)}
                 </button>
               ))}
             </div>
           ))}
-        </div>,
+        </FixedMenu>,
         document.body
       )}
     </>

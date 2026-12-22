@@ -1,33 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Copy,
-  FolderOpen,
-  Play,
-  Plus,
-  Settings,
-  SlidersHorizontal,
-  Square,
-  Star,
-  Trash2,
-} from "@/shared/ui/icons";
-import {
-  SidebarFooter,
-  SidebarHeader,
-  SidebarIconButton,
-  SidebarSearchInput,
-  SidebarShell,
-} from "@/shared/ui/SidebarPrimitives";
+import * as MenuIcon from "@/shared/ui/menuIcons";
+import { FixedMenu } from "@/shared/ui/FixedMenu";
+import { Play, Plus, Star } from "@/shared/ui/icons";
+import { SidebarSearchInput, SidebarShell } from "@/shared/ui/SidebarPrimitives";
 import {
   BTN_DANGER_SM,
   BTN_SECONDARY_SM,
-  MENU_DIVIDER,
   MENU_ITEM,
   MENU_ITEM_DANGER,
   MODAL_BACKDROP,
   MODAL_CARD,
-  POPOVER_SURFACE,
   sidebarItemClass,
 } from "@/shared/ui/ui";
 import { riftApi } from "@/shared/api/rift";
@@ -39,10 +23,11 @@ import {
   type RightPanelMode,
 } from "@/app/store";
 import { launchInstanceSession, stopInstanceSession } from "@/app/launch";
+import { LOADER_VISUALS } from "@/shared/ui/LoaderIcon";
 import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { useConfirmShortcuts } from "@/shared/useConfirmShortcuts";
-import { getFixedMenuCoords } from "@/shared/zoom";
+import { getFixedPoint } from "@/shared/zoom";
 import { useCompanionOverview } from "@/features/panel/useCompanionStatus";
 
 interface VersionSidebarProps {
@@ -56,13 +41,7 @@ export function sortInstancesFavoritesFirst(instances: Instance[]): Instance[] {
   return [...instances].sort((a, b) => Number(b.isFavorite) - Number(a.isFavorite));
 }
 
-const LOADER_SHORT: Record<Instance["loader"], string> = {
-  vanilla: "vanilla",
-  fabric: "fabric",
-  neoforge: "neoforge",
-  forge: "forge",
-  quilt: "quilt",
-};
+const ROW_SIZE = "w-full h-[54px] shrink-0";
 
 interface ContextMenuState {
   instance: Instance;
@@ -86,16 +65,10 @@ export function VersionSidebar({
   const selectInstance = useLauncherStore((s) => s.selectInstance);
   const selectModpackImport = useLauncherStore((s) => s.selectModpackImport);
   const setPanelMode = useLauncherStore((s) => s.setPanelMode);
-  const openGameSettings = useLauncherStore((s) => s.openGameSettings);
   const openInstanceSettings = useLauncherStore((s) => s.openInstanceSettings);
   const pushToast = useLauncherStore((s) => s.pushToast);
   const queryClient = useQueryClient();
 
-  const { data: globalMcPreset } = useQuery({
-    queryKey: ["global-mc-options"],
-    queryFn: riftApi.getGlobalMcOptions,
-  });
-  const globalMcCount = Object.keys(globalMcPreset?.options ?? {}).length;
   const { data: companionOverview } = useCompanionOverview();
 
   const activeImports = useMemo<ActiveModpackImport[]>(
@@ -225,7 +198,7 @@ export function VersionSidebar({
 
   const openContextMenu = (e: React.MouseEvent, inst: Instance) => {
     e.preventDefault();
-    const { x, y } = getFixedMenuCoords(e, 196, 272);
+    const { x, y } = getFixedPoint(e);
     setContextMenu({ instance: inst, x, y });
   };
 
@@ -251,22 +224,6 @@ export function VersionSidebar({
 
   return (
     <SidebarShell>
-      {/* Context panel header */}
-      <SidebarHeader
-        title={t("instancesHeading")}
-        count={instances.length > 0 ? instances.length : undefined}
-        actions={
-          <SidebarIconButton
-            activeTone={isCreating ? "accent" : "none"}
-            onClick={() => setPanelMode("create_instance")}
-            title={`${t("newInstance")} (${newInstanceShortcut})`}
-            aria-label={t("newInstance")}
-          >
-            <Plus className="w-3.5 h-3.5" />
-          </SidebarIconButton>
-        }
-      />
-
       {showSearch && (
         <SidebarSearchInput
           value={search}
@@ -276,8 +233,8 @@ export function VersionSidebar({
       )}
 
       <ScrollArea
-        className="flex-1 min-h-0"
-        viewportClassName="py-0.5 pr-1"
+        className="min-h-0 -mr-1.5"
+        viewportClassName="pr-1.5"
         contentClassName="gap-1.5"
         trackInset={4}
         fadeEdges
@@ -297,7 +254,7 @@ export function VersionSidebar({
               key={job.importId}
               type="button"
               onClick={() => selectModpackImport(job.importId)}
-              className={`relative overflow-hidden w-full px-2.5 py-2 text-left flex items-center gap-2.5 ${sidebarItemClass(isImportSelected)} ${
+              className={`relative overflow-hidden ${ROW_SIZE} px-2.5 text-left flex items-center gap-2.5 ${sidebarItemClass(isImportSelected)} ${
                 isImportSelected
                   ? "text-(color:--text-primary)"
                   : "text-(color:--text-secondary) hover:text-(color:--text-primary)"
@@ -331,7 +288,7 @@ export function VersionSidebar({
               </div>
 
               {/* Subtle 2px bottom progress hairline */}
-              <div className="pointer-events-none absolute bottom-0 inset-x-2.5 h-[2px] rounded-full bg-white/[0.06] overflow-hidden">
+              <div className="pointer-events-none absolute bottom-0 inset-x-2.5 h-[2px] rounded-full bg-ink/[0.07] overflow-hidden">
                 <div
                   className="h-full rounded-full bg-accent-text/85 transition-[width] duration-200 ease-out"
                   style={{ width: `${Math.max(5, pct)}%` }}
@@ -346,7 +303,7 @@ export function VersionSidebar({
             {[1, 2].map((n) => (
               <div
                 key={n}
-                className="h-12 rounded-xl bg-white/[0.03] border border-white/[0.04] animate-pulse"
+                className={`${ROW_SIZE} rounded-xl bg-ink/[0.035] border border-(--border-subtle) animate-pulse`}
               />
             ))}
           </div>
@@ -382,23 +339,29 @@ export function VersionSidebar({
                 role="button"
                 tabIndex={0}
                 data-selected={isSelected}
+                title={inst.name}
                 onClick={() => selectInstance(inst.id)}
                 onDoubleClick={() => launchInstance(inst, true)}
                 onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     selectInstance(inst.id);
                   }
                 }}
                 onContextMenu={(e) => openContextMenu(e, inst)}
-                className={`group relative w-full px-2.5 py-2 text-left flex items-center gap-2.5 ${sidebarItemClass(isSelected)} ${
+                className={`group relative ${ROW_SIZE} px-2.5 text-left flex items-center gap-2.5 ${sidebarItemClass(isSelected)} ${
                   isSelected
                     ? "text-(color:--text-primary)"
                     : "text-(color:--text-secondary) hover:text-(color:--text-primary)"
                 }`}
               >
                 {/* Loader icon squircle + preparing progress / running / crash dot */}
-                <div className="relative shrink-0">
+                <div className={`relative shrink-0 rounded-[9px] transition-shadow ${
+                  isSelected && !isPreparing
+                    ? "ring-[1.5px] ring-accent-text ring-offset-2 ring-offset-(color:--bg-selected)"
+                    : ""
+                }`}>
                   <InstanceAvatar
                     instance={inst}
                     size="sm"
@@ -408,7 +371,7 @@ export function VersionSidebar({
                     <span className="w-2.5 h-2.5 rounded-full bg-accent-text ring-2 ring-(color:--bg-panel) group-data-[selected=true]:ring-(color:--bg-selected) absolute -bottom-0.5 -right-0.5" />
                   )}
                   {hasCrash && (
-                    <span className="w-2.5 h-2.5 rounded-full bg-red-400 ring-2 ring-(color:--bg-panel) group-data-[selected=true]:ring-(color:--bg-selected) absolute -bottom-0.5 -right-0.5" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-tone-danger-icon ring-2 ring-(color:--bg-panel) group-data-[selected=true]:ring-(color:--bg-selected) absolute -bottom-0.5 -right-0.5" />
                   )}
                 </div>
 
@@ -424,7 +387,7 @@ export function VersionSidebar({
                       {inst.name}
                     </span>
                     {inst.isFavorite && (
-                      <Star className="w-2.5 h-2.5 text-amber-400/80 fill-amber-400/80 shrink-0" />
+                      <Star className="w-2.5 h-2.5 text-tone-warn-icon/85 fill-tone-warn-icon/85 shrink-0" />
                     )}
                     {hasCompanionUpdate && (
                       <span
@@ -435,8 +398,8 @@ export function VersionSidebar({
                   </div>
                   <div className="text-[11px] text-(color:--text-muted) truncate mt-0.5 leading-tight tabular-nums">
                     {showVerInSub
-                      ? `${inst.mcVersion} · ${LOADER_SHORT[inst.loader]}`
-                      : LOADER_SHORT[inst.loader]}
+                      ? `${inst.mcVersion} · ${LOADER_VISUALS[inst.loader].label}`
+                      : LOADER_VISUALS[inst.loader].label}
                   </div>
                 </div>
 
@@ -447,7 +410,7 @@ export function VersionSidebar({
                     onClick={(e) => handleQuickPlay(e, inst)}
                     title={t("play")}
                     aria-label={`${t("play")} ${inst.name}`}
-                    className="pointer-events-none group-hover:pointer-events-auto focus-visible:pointer-events-auto absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-[9px] bg-accent hover:bg-accent-hover active:bg-accent-active text-on-accent btn-bevel flex items-center justify-center opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100 focus-visible:opacity-100 focus-visible:scale-100 transition-[opacity,transform,background-color] duration-150 cursor-pointer"
+                    className="pointer-events-none group-hover:pointer-events-auto focus-visible:pointer-events-auto absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg bg-accent hover:bg-accent-hover active:bg-accent-active text-on-accent btn-bevel flex items-center justify-center opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100 focus-visible:opacity-100 focus-visible:scale-100 transition-[opacity,transform,background-color] duration-150 cursor-pointer"
                   >
                     <Play className="w-3 h-3 fill-current translate-x-[0.5px]" />
                   </button>
@@ -458,59 +421,29 @@ export function VersionSidebar({
         )}
       </ScrollArea>
 
-      {/* Global Minecraft settings preset pinned beside instances */}
-      <SidebarFooter className="mt-1">
-        <button
-          type="button"
-          onClick={openGameSettings}
-          className={`w-full px-2.5 py-2 text-left flex items-center gap-2.5 ${sidebarItemClass(effectiveMode === "game_settings")} ${
-            effectiveMode === "game_settings"
-              ? "text-(color:--text-primary)"
-              : "text-(color:--text-secondary) hover:text-(color:--text-primary)"
-          }`}
-        >
-          <div
-            className={`w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0 transition-colors ${
-              effectiveMode === "game_settings"
-                ? "bg-accent text-on-accent"
-                : globalMcCount > 0
-                  ? "bg-accent/15 text-accent-text"
-                  : "bg-(--bg-control) text-(color:--text-muted)"
-            }`}
-          >
-            <SlidersHorizontal className="w-4 h-4" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-[12.5px] font-medium truncate leading-tight">
-              {t("mcSettingsSidebarLabel")}
-            </div>
-            <div className="text-[11px] text-(color:--text-muted) truncate mt-0.5 leading-tight tabular-nums">
-              {globalMcCount > 0
-                ? `${globalMcCount} ${t("mcSettingsSidebarCount")} · ${
-                    globalMcPreset?.defaultMode === "sync"
-                      ? t("mcSettingsModeSyncShort")
-                      : globalMcPreset?.defaultMode === "once"
-                        ? t("mcSettingsModeOnceShort")
-                        : t("mcSettingsModeOffShort")
-                  }`
-                : t("mcSettingsSidebarEmpty")}
-            </div>
-          </div>
-        </button>
-      </SidebarFooter>
+      <button
+        type="button"
+        onClick={() => setPanelMode("create_instance")}
+        title={`${t("addInstance")} (${newInstanceShortcut})`}
+        aria-current={isCreating ? "page" : undefined}
+        className={`${ROW_SIZE} mt-1.5 flex items-center justify-center gap-2 rounded-xl border border-dashed text-[12.5px] font-medium cursor-pointer transition-colors duration-150 ${
+          isCreating
+            ? "border-accent-text/60 bg-accent/10 text-accent-text"
+            : "border-ink/25 text-(color:--text-secondary) hover:border-accent-text/65 hover:bg-accent/5 hover:text-accent-text"
+        }`}
+      >
+        <Plus className="size-4 shrink-0" />
+        {t("addInstance")}
+      </button>
 
       {/* Right-click context menu */}
       {contextMenu &&
         createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            style={{ top: contextMenu.y, left: contextMenu.x }}
-            className={`fixed z-50 w-[196px] ${POPOVER_SURFACE}`}
-          >
+          <FixedMenu ref={menuRef} point={contextMenu}>
             {sessions[contextMenu.instance.id] ? (
               <>
                 <button
+                  role="menuitem"
                   type="button"
                   onClick={() => {
                     const id = contextMenu.instance.id;
@@ -519,10 +452,11 @@ export function VersionSidebar({
                   }}
                   className={MENU_ITEM}
                 >
-                  <Play className="w-3.5 h-3.5 text-accent-text" />
+                  <MenuIcon.Play className="text-(color:--text-muted)" />
                   <span>{t("open")}</span>
                 </button>
                 <button
+                  role="menuitem"
                   type="button"
                   onClick={() => {
                     const id = contextMenu.instance.id;
@@ -531,12 +465,13 @@ export function VersionSidebar({
                   }}
                   className={MENU_ITEM_DANGER}
                 >
-                  <Square className="w-3.5 h-3.5 fill-current" />
+                  <MenuIcon.Square />
                   <span>{t("stop")}</span>
                 </button>
               </>
             ) : (
               <button
+                role="menuitem"
                 type="button"
                 onClick={() => {
                   const inst = contextMenu.instance;
@@ -545,12 +480,13 @@ export function VersionSidebar({
                 }}
                 className={MENU_ITEM}
               >
-                <Play className="w-3.5 h-3.5 text-accent-text" />
+                <MenuIcon.Play className="text-(color:--text-muted)" />
                 <span>{t("play")}</span>
               </button>
             )}
 
             <button
+              role="menuitem"
               type="button"
               onClick={() => {
                 const id = contextMenu.instance.id;
@@ -560,13 +496,13 @@ export function VersionSidebar({
               className={MENU_ITEM}
             >
               <Star
-                className={`w-3.5 h-3.5 ${
+                className={
                   contextMenu.instance.isFavorite
-                    ? "text-amber-400 fill-amber-400"
+                    ? "text-tone-warn-icon fill-tone-warn-icon"
                     : "text-(color:--text-muted)"
-                }`}
+                }
               />
-              <span className="truncate">
+              <span>
                 {contextMenu.instance.isFavorite
                   ? t("removeFav")
                   : t("addFav")}
@@ -574,6 +510,7 @@ export function VersionSidebar({
             </button>
 
             <button
+              role="menuitem"
               type="button"
               onClick={() => {
                 const id = contextMenu.instance.id;
@@ -582,11 +519,12 @@ export function VersionSidebar({
               }}
               className={MENU_ITEM}
             >
-              <Settings className="w-3.5 h-3.5 text-(color:--text-muted)" />
+              <MenuIcon.Settings className="text-(color:--text-muted)" />
               <span>{t("settings")}</span>
             </button>
 
             <button
+              role="menuitem"
               type="button"
               onClick={() => {
                 const id = contextMenu.instance.id;
@@ -595,11 +533,12 @@ export function VersionSidebar({
               }}
               className={MENU_ITEM}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-accent-text/80" />
-              <span className="truncate">{t("mcSettingsTabGame")}</span>
+              <MenuIcon.SlidersHorizontal className="text-(color:--text-muted)" />
+              <span>{t("mcSettingsTabGame")}</span>
             </button>
 
             <button
+              role="menuitem"
               type="button"
               onClick={() => {
                 const path = contextMenu.instance.path;
@@ -608,11 +547,12 @@ export function VersionSidebar({
               }}
               className={MENU_ITEM}
             >
-              <FolderOpen className="w-3.5 h-3.5 text-(color:--text-muted)" />
+              <MenuIcon.FolderOpen className="text-(color:--text-muted)" />
               <span>{t("openFolder")}</span>
             </button>
 
             <button
+              role="menuitem"
               type="button"
               onClick={() => {
                 const id = contextMenu.instance.id;
@@ -621,13 +561,13 @@ export function VersionSidebar({
               }}
               className={MENU_ITEM}
             >
-              <Copy className="w-3.5 h-3.5 text-(color:--text-muted)" />
+              <MenuIcon.Copy className="text-(color:--text-muted)" />
               <span>{t("duplicate")}</span>
             </button>
 
-            <div className={MENU_DIVIDER} />
 
             <button
+              role="menuitem"
               type="button"
               onClick={() => {
                 const inst = contextMenu.instance;
@@ -636,10 +576,10 @@ export function VersionSidebar({
               }}
               className={MENU_ITEM_DANGER}
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <MenuIcon.Trash2 />
               <span>{t("delete")}</span>
             </button>
-          </div>,
+          </FixedMenu>,
           document.body
         )}
 

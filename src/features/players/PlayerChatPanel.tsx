@@ -1,23 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Plane2Icon } from "@solar-icons/react/linear/plane-2";
+import * as MenuIcon from "@/shared/ui/menuIcons";
+import { FixedMenu } from "@/shared/ui/FixedMenu";
 import {
   ArrowDown,
   ArrowUpRight,
-  Copy,
   Image as ImageIcon,
-  ImagePlus,
   Layers,
   Loader2,
-  Paperclip,
   Pencil,
+  Plus,
   Pin,
   PinOff,
   RefreshCw,
   Reply,
-  Send,
-  Share2,
   Smile,
-  Trash2,
   User,
   UserPlus,
   Video,
@@ -35,9 +33,9 @@ import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { ShareToFriendModal } from "@/features/players/ShareToFriendPopover";
 import {
   BTN_SECONDARY_SM,
-  MENU_DIVIDER,
   MENU_ITEM,
   MENU_ITEM_DANGER,
+  MENU_SURFACE,
   POPOVER_SURFACE,
   SEGMENT_TRACK,
   segmentTabClass,
@@ -49,6 +47,13 @@ import {
   riftBackendApi,
 } from "@/features/players/backendApi";
 import { processUploadedImage } from "@/features/players/demoArt";
+import {
+  extractClipboardMediaFiles,
+  hasClipboardPlainText,
+  isImageFile,
+  isVideoFile,
+  readClipboardImageFilesFallback,
+} from "@/features/players/clipboardMedia";
 import { useSocialStore } from "@/features/players/socialStore";
 import {
   formatShortRelativeTime,
@@ -58,6 +63,9 @@ import type {
   MediaVideo,
   SharedModpack,
 } from "@/features/players/types";
+
+const PASTE_SHORTCUT =
+  typeof navigator !== "undefined" && /Mac/i.test(navigator.platform) ? "⌘V" : "Ctrl+V";
 
 const EMOJI_PICKER_LIST = [
   "😀", "😂", "😅", "😍", "😎", "🤔", "😢", "😡",
@@ -169,6 +177,28 @@ export function PlayerChatPanel({
   const prevThreadLenRef = useRef(thread.length);
   const lastTypingSentAtRef = useRef(0);
   const typingStopTimerRef = useRef<number | null>(null);
+  const pasteSeqRef = useRef(0);
+  const handledPasteSeqRef = useRef(-1);
+  const lastPasteKeyDownAtRef = useRef(0);
+  const pasteFallbackTimerRef = useRef<number | null>(null);
+
+  const claimPasteEvent = useCallback(() => {
+    if (pasteFallbackTimerRef.current !== null) {
+      window.clearTimeout(pasteFallbackTimerRef.current);
+      pasteFallbackTimerRef.current = null;
+      handledPasteSeqRef.current = pasteSeqRef.current;
+      return true;
+    }
+    if (
+      Date.now() - lastPasteKeyDownAtRef.current < 450 &&
+      handledPasteSeqRef.current === pasteSeqRef.current
+    ) {
+      return false;
+    }
+    pasteSeqRef.current += 1;
+    handledPasteSeqRef.current = pasteSeqRef.current;
+    return true;
+  }, []);
 
   useEffect(() => {
     const firstUnread = useSocialStore
@@ -210,7 +240,7 @@ export function PlayerChatPanel({
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(120, Math.max(36, el.scrollHeight))}px`;
+    el.style.height = `${el.scrollHeight}px`;
   }, [draft, peerId]);
 
   // Track newly arrived messages while scrolled up for "Jump to bottom" counter
@@ -330,6 +360,22 @@ export function PlayerChatPanel({
   // Allow Ctrl+V / Cmd+V screenshot paste anywhere while viewing an active chat
   useEffect(() => {
     if (!peer || peer.relation !== "friend" || attachmentsOpen) return;
+    const pasteFallbackFiles = async () => {
+      const files = await readClipboardImageFilesFallback();
+      for (const file of files.slice(0, 6)) {
+        try {
+          const data = await processUploadedImage(file, {
+            width: 1200,
+            height: 800,
+            fit: "contain",
+          });
+          setStagedImages((prev) => [...prev.slice(0, 5), data]);
+          inputRef.current?.focus();
+        } catch (err) {
+          pushToast(err, "error");
+        }
+      }
+    };
     const onWindowPaste = (e: ClipboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target === inputRef.current) return;
@@ -341,31 +387,76 @@ export function PlayerChatPanel({
       ) {
         return;
       }
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      for (const item of Array.from(items)) {
-        if (item.type.startsWith("image/")) {
-          const file = item.getAsFile();
-          if (file) {
-            e.preventDefault();
-            void processUploadedImage(file, {
-              width: 1200,
-              height: 800,
-              fit: "contain",
+      if (!claimPasteEvent()) {
+        e.preventDefault();
+        return;
+      }
+      const mediaFiles = extractClipboardMediaFiles(e.clipboardData, {
+        allowVideo: false,
+      });
+      if (mediaFiles.length > 0) {
+        e.preventDefault();
+        for (const file of mediaFiles.slice(0, 6)) {
+          void processUploadedImage(file, {
+            width: 1200,
+            height: 800,
+            fit: "contain",
+          })
+            .then((data) => {
+              setStagedImages((prev) => [...prev.slice(0, 5), data]);
+              inputRef.current?.focus();
             })
-              .then((data) => {
-                setStagedImages((prev) => [...prev.slice(0, 5), data]);
-                inputRef.current?.focus();
-              })
-              .catch((err) => pushToast(err, "error"));
-            return;
-          }
+            .catch((err) => pushToast(err, "error"));
         }
+        return;
+      }
+      if (!hasClipboardPlainText(e.clipboardData)) {
+        void pasteFallbackFiles();
       }
     };
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.repeat ||
+        !(e.metaKey || e.ctrlKey) ||
+        e.shiftKey ||
+        e.altKey ||
+        e.code !== "KeyV"
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        target !== inputRef.current &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (pasteFallbackTimerRef.current !== null) {
+        window.clearTimeout(pasteFallbackTimerRef.current);
+      }
+      const seq = (pasteSeqRef.current += 1);
+      lastPasteKeyDownAtRef.current = Date.now();
+      pasteFallbackTimerRef.current = window.setTimeout(() => {
+        pasteFallbackTimerRef.current = null;
+        if (handledPasteSeqRef.current === seq) return;
+        handledPasteSeqRef.current = seq;
+        void pasteFallbackFiles();
+      }, 180);
+    };
     window.addEventListener("paste", onWindowPaste);
-    return () => window.removeEventListener("paste", onWindowPaste);
-  }, [peer, attachmentsOpen, pushToast]);
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => {
+      if (pasteFallbackTimerRef.current !== null) {
+        window.clearTimeout(pasteFallbackTimerRef.current);
+        pasteFallbackTimerRef.current = null;
+      }
+      window.removeEventListener("paste", onWindowPaste);
+      window.removeEventListener("keydown", onWindowKeyDown);
+    };
+  }, [peer, attachmentsOpen, pushToast, claimPasteEvent]);
 
   const shareablePacks = useMemo(
     () =>
@@ -622,25 +713,31 @@ export function PlayerChatPanel({
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    for (const item of Array.from(items)) {
-      if (item.type.startsWith("image/")) {
-        const file = item.getAsFile();
-        if (file) {
-          e.preventDefault();
+    if (!claimPasteEvent()) {
+      e.preventDefault();
+      return;
+    }
+    const mediaFiles = extractClipboardMediaFiles(e.clipboardData, {
+      allowVideo: true,
+    });
+    if (mediaFiles.length > 0) {
+      e.preventDefault();
+      for (const file of mediaFiles.slice(0, 6)) {
+        if (isImageFile(file)) {
           void stageImageFile(file);
-          return;
-        }
-      }
-      if (item.type.startsWith("video/")) {
-        const file = item.getAsFile();
-        if (file) {
-          e.preventDefault();
+        } else if (isVideoFile(file)) {
           void stageVideoFile(file);
-          return;
+          break;
         }
       }
+      return;
+    }
+    if (!hasClipboardPlainText(e.clipboardData)) {
+      void readClipboardImageFilesFallback().then((files) => {
+        for (const file of files.slice(0, 6)) {
+          void stageImageFile(file);
+        }
+      });
     }
   };
 
@@ -721,7 +818,7 @@ export function PlayerChatPanel({
           }
         }
       }}
-      className="h-full flex flex-col min-h-0 relative px-4 pb-4"
+      className="@container h-full flex flex-col min-h-0 relative px-4 pb-4"
     >
       {/* Drag & Drop visual overlay */}
       {chatDragOver && (
@@ -736,8 +833,8 @@ export function PlayerChatPanel({
 
       {/* Telegram-style Pinned Strip (only shown when a message is pinned) */}
       {pinnedMsg && !attachmentsOpen && (
-        <div className="pt-[68px] pb-2 mb-1 border-b border-white/[0.055] flex items-center gap-2 shrink-0 mx-auto w-full max-w-[960px]">
-          <div className="min-w-0 flex-1 flex items-center gap-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.055] border border-white/[0.06] px-2.5 py-1.5 transition-colors">
+        <div className="pt-[68px] pb-2 mb-1 border-b border-(--border-subtle) flex items-center gap-2 shrink-0 mx-auto w-full max-w-[960px]">
+          <div className="min-w-0 flex-1 flex items-center gap-2 rounded-xl bg-ink/[0.03] hover:bg-ink/[0.055] border border-(--border-subtle) px-2.5 py-1.5 transition-colors">
             <button
               type="button"
               onClick={() => jumpToMessage(pinnedMsg.id)}
@@ -759,7 +856,7 @@ export function PlayerChatPanel({
               <button
                 type="button"
                 onClick={() => openPackDetail(pinnedPack.id)}
-                className="h-6 px-2 rounded-md bg-white/[0.07] hover:bg-white/[0.13] text-[11px] font-medium text-(color:--text-primary) shrink-0 cursor-pointer transition-colors"
+                className="h-6 px-2 rounded-md bg-ink/[0.07] hover:bg-ink/[0.13] text-[11px] font-medium text-(color:--text-primary) shrink-0 cursor-pointer transition-colors"
               >
                 {t("open")}
               </button>
@@ -769,7 +866,7 @@ export function PlayerChatPanel({
               onClick={() => togglePinMessage(peerId, pinnedMsg.id)}
               title={t("playersChatUnpin")}
               aria-label={t("playersChatUnpin")}
-              className="w-6 h-6 rounded-md text-white/35 hover:text-white hover:bg-white/[0.08] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              className="w-6 h-6 rounded-md text-(color:--text-muted)/75 hover:text-(color:--text-primary) hover:bg-ink/[0.08] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
             >
               <X className="w-3 h-3" />
             </button>
@@ -837,7 +934,7 @@ export function PlayerChatPanel({
                   return (
                     <div
                       key={msg.clientKey ?? msg.id}
-                      className="rounded-2xl bg-white/[0.025] border border-white/[0.07] p-3 flex flex-wrap items-center justify-between gap-3"
+                      className="rounded-2xl bg-ink/[0.025] border border-(--border-subtle) p-3 flex flex-wrap items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <InstanceAvatar
@@ -854,7 +951,7 @@ export function PlayerChatPanel({
                             <span className="text-[13px] font-semibold text-(color:--text-primary) truncate">
                               {pack.name}
                             </span>
-                            <span className="px-1.5 py-0.5 rounded-md bg-white/[0.06] text-[10.5px] font-mono text-white/65 shrink-0">
+                            <span className="px-1.5 py-0.5 rounded-md bg-ink/[0.06] text-[10.5px] font-mono text-(color:--text-secondary) shrink-0">
                               v{pack.revision}
                             </span>
                           </div>
@@ -862,7 +959,7 @@ export function PlayerChatPanel({
                             {pack.mcVersion} · {pack.loader} · {pack.modCount}{" "}
                             {t("mods")}
                           </div>
-                          <div className="text-[11px] text-white/40 mt-0.5">
+                          <div className="text-[11px] text-(color:--text-muted) mt-0.5">
                             {senderLabel} ·{" "}
                             {formatShortRelativeTime(msg.createdAt, lang)}
                           </div>
@@ -890,7 +987,7 @@ export function PlayerChatPanel({
                         <button
                           type="button"
                           onClick={() => openPackDetail(pack.id)}
-                          className="h-7.5 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] font-medium text-(color:--text-primary) transition-colors cursor-pointer"
+                          className="h-7.5 px-2.5 rounded-lg bg-ink/[0.06] hover:bg-ink/[0.12] text-[11.5px] font-medium text-(color:--text-primary) transition-colors cursor-pointer"
                         >
                           {t("open")}
                         </button>
@@ -898,7 +995,7 @@ export function PlayerChatPanel({
                           type="button"
                           onClick={() => jumpToMessage(msg.id)}
                           title={t("playersChatJumpToMessage")}
-                          className="w-7.5 h-7.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] text-white/55 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                          className="w-7.5 h-7.5 rounded-lg bg-ink/[0.04] hover:bg-ink/[0.1] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
                         >
                           <ArrowUpRight className="w-3.5 h-3.5" />
                         </button>
@@ -912,7 +1009,7 @@ export function PlayerChatPanel({
                           className={`w-7.5 h-7.5 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
                             isPinned
                               ? "bg-accent/18 text-accent-text"
-                              : "bg-white/[0.04] hover:bg-white/[0.1] text-white/55 hover:text-white"
+                              : "bg-ink/[0.04] hover:bg-ink/[0.1] text-(color:--text-muted) hover:text-(color:--text-primary)"
                           }`}
                         >
                           {isPinned ? (
@@ -936,7 +1033,7 @@ export function PlayerChatPanel({
                   item.kind === "video" ? (
                     <div
                       key={item.msg.clientKey ?? item.msg.id}
-                      className="relative aspect-square rounded-xl overflow-hidden border border-white/[0.08] bg-black"
+                      className="relative aspect-square rounded-xl overflow-hidden border border-(--border-subtle) bg-black"
                     >
                       <video
                         src={item.url}
@@ -960,7 +1057,7 @@ export function PlayerChatPanel({
                           index: Math.max(0, idx),
                         });
                       }}
-                      className="group relative aspect-square rounded-xl overflow-hidden border border-white/[0.08] bg-(--bg-recessed) cursor-pointer"
+                      className="group relative aspect-square rounded-xl overflow-hidden border border-(--border-subtle) bg-(--bg-recessed) cursor-pointer"
                     >
                       <img
                         src={item.url}
@@ -981,13 +1078,13 @@ export function PlayerChatPanel({
           className="h-full"
           viewportRef={viewportRef}
           viewportClassName="pl-1 pr-3.5"
-          contentClassName={`${pinnedMsg ? "py-2.5" : "pt-[68px] pb-2.5"} mx-auto w-full max-w-[960px]`}
+          contentClassName={`${pinnedMsg ? "py-2.5" : "pt-[68px] pb-2.5"} mx-auto w-full max-w-[960px] @container/thread`}
           fadeEdges
           topFadeHeight={pinnedMsg ? 12 : 74}
         >
           {thread.length === 0 && (
             <div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-12">
-              <div className="max-w-[320px] w-full rounded-2xl bg-white/[0.025] border border-(--border-subtle) px-5 py-6 flex flex-col items-center">
+              <div className="max-w-[320px] w-full rounded-2xl bg-ink/[0.025] border border-(--border-subtle) px-5 py-6 flex flex-col items-center">
                 <PlayerAvatar
                   username={peer.username}
                   skinHeadData={peer.skinHeadData}
@@ -1022,7 +1119,7 @@ export function PlayerChatPanel({
                 type="button"
                 disabled={loadingHistory}
                 onClick={() => void loadOlderMessages(peerId)}
-                className="h-7 px-3 rounded-full bg-white/[0.045] hover:bg-white/[0.09] border border-white/[0.07] text-[11px] text-(color:--text-secondary) flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                className="h-7 px-3 rounded-full bg-ink/[0.045] hover:bg-ink/[0.09] border border-(--border-subtle) text-[11px] text-(color:--text-secondary) flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
               >
                 {loadingHistory && <Loader2 className="w-3 h-3 animate-spin" />}
                 <span>
@@ -1034,6 +1131,7 @@ export function PlayerChatPanel({
           <ChatMessageList
             thread={thread}
             peer={peer}
+            activeAccount={activeAccount}
             highlightedMsgId={highlightedMsgId}
             firstUnreadId={firstUnreadId}
             searchQuery={searchQuery || undefined}
@@ -1061,7 +1159,7 @@ export function PlayerChatPanel({
                   });
                 }
               }}
-              className="pointer-events-auto bottom-pill-enter console-bottom-pill h-7.5 px-3 rounded-full text-[11.5px] font-medium text-white/85 flex items-center gap-1.5 cursor-pointer"
+              className="pointer-events-auto bottom-pill-enter console-bottom-pill h-7.5 px-3 rounded-full text-[11.5px] font-medium text-(color:--text-primary) flex items-center gap-1.5 cursor-pointer"
             >
               <ArrowDown className="w-3.5 h-3.5 text-accent-text" />
               <span>{t("playersChatScrollBottom")}</span>
@@ -1078,7 +1176,7 @@ export function PlayerChatPanel({
 
       {/* Composer / Not-friend gate */}
       {!isFriend ? (
-        <div className="mt-2 pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="mt-2 pt-3 border-t border-(--border-subtle) flex flex-wrap items-center justify-between gap-3 shrink-0">
           <p className="text-[12px] text-(color:--text-muted)">
             {t("playersChatNotFriendHint")}
           </p>
@@ -1097,17 +1195,17 @@ export function PlayerChatPanel({
           )}
         </div>
       ) : (
-        <div className="mt-2 pt-2.5 border-t border-white/[0.06] shrink-0 space-y-2 mx-auto w-full max-w-[960px]">
+        <div className="mt-3 shrink-0 space-y-2 mx-auto w-full max-w-[960px]">
           {/* Reply or edit banner */}
           {(replyTarget || editingId) && (
-            <div className="px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.07] flex items-center justify-between gap-2 text-[11.5px]">
+            <div className="px-3 py-1.5 rounded-xl bg-ink/[0.04] flex items-center justify-between gap-2 text-[11.5px]">
               <div className="min-w-0 flex items-center gap-2">
                 {editingId ? (
                   <Pencil className="w-3 h-3 text-accent-text shrink-0" />
                 ) : (
                   <Reply className="w-3 h-3 text-accent-text shrink-0" />
                 )}
-                <span className="text-white/50 shrink-0">
+                <span className="text-(color:--text-muted) shrink-0">
                   {editingId
                     ? t("playersChatEdit")
                     : `${t("playersChatReplyingTo")} ${
@@ -1131,7 +1229,7 @@ export function PlayerChatPanel({
                   setEditingId(null);
                   setEditDraft("");
                 }}
-                className="text-white/40 hover:text-white cursor-pointer shrink-0"
+                className="text-(color:--text-muted) hover:text-(color:--text-primary) cursor-pointer shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -1140,7 +1238,7 @@ export function PlayerChatPanel({
 
           {/* Video upload progress bar */}
           {videoUploadProgress !== null && !editingId && (
-            <div className="rounded-xl bg-white/[0.04] border border-white/[0.08] px-3 py-2 space-y-1.5">
+            <div className="rounded-xl bg-ink/[0.04] border border-(--border-subtle) px-3 py-2 space-y-1.5">
               <div className="flex items-center justify-between text-[11.5px]">
                 <span className="inline-flex items-center gap-1.5 text-(color:--text-secondary)">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-text" />
@@ -1150,7 +1248,7 @@ export function PlayerChatPanel({
                   {videoUploadProgress}%
                 </span>
               </div>
-              <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+              <div className="h-1.5 rounded-full bg-ink/[0.08] overflow-hidden">
                 <div
                   className="h-full rounded-full bg-accent transition-all duration-150"
                   style={{ width: `${videoUploadProgress}%` }}
@@ -1163,7 +1261,7 @@ export function PlayerChatPanel({
           {(stagedPack || stagedImages.length > 0 || stagedVideo) && !editingId && (
             <div className="flex flex-wrap items-center gap-2">
               {stagedPack && (
-                <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.045] border border-white/[0.09] max-w-full">
+                <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-ink/[0.045] border border-(--border-subtle) max-w-full">
                   <InstanceAvatar
                     instance={{
                       name: stagedPack.name,
@@ -1184,7 +1282,7 @@ export function PlayerChatPanel({
                   <button
                     type="button"
                     onClick={() => setStagedPack(null)}
-                    className="w-5 h-5 rounded-md text-white/45 hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer shrink-0"
+                    className="w-5 h-5 rounded-md text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.08] flex items-center justify-center cursor-pointer shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1192,7 +1290,7 @@ export function PlayerChatPanel({
               )}
 
               {stagedVideo && (
-                <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.045] border border-white/[0.09] max-w-full">
+                <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-ink/[0.045] border border-(--border-subtle) max-w-full">
                   <Video className="w-4 h-4 text-accent-text shrink-0" />
                   <div className="min-w-0">
                     <div className="text-[12px] font-medium text-(color:--text-primary) truncate max-w-[180px]">
@@ -1205,7 +1303,7 @@ export function PlayerChatPanel({
                   <button
                     type="button"
                     onClick={() => setStagedVideo(null)}
-                    className="w-5 h-5 rounded-md text-white/45 hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer shrink-0"
+                    className="w-5 h-5 rounded-md text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.08] flex items-center justify-center cursor-pointer shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1215,7 +1313,7 @@ export function PlayerChatPanel({
               {stagedImages.map((img, idx) => (
                 <div
                   key={`${img.slice(0, 24)}-${idx}`}
-                  className="relative w-14 h-12 rounded-xl overflow-hidden border border-white/[0.12]"
+                  className="relative w-14 h-12 rounded-xl overflow-hidden border border-(--border-default)"
                 >
                   <img
                     src={img}
@@ -1227,7 +1325,7 @@ export function PlayerChatPanel({
                     onClick={() =>
                       setStagedImages((prev) => prev.filter((_, i) => i !== idx))
                     }
-                    className="absolute top-0.5 right-0.5 w-4.5 h-4.5 rounded-md bg-black/70 text-white flex items-center justify-center cursor-pointer"
+                    className="absolute top-0.5 right-0.5 w-4.5 h-4.5 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -1236,9 +1334,9 @@ export function PlayerChatPanel({
             </div>
           )}
 
-          <div className="flex items-end gap-2">
-            {/* Attachment paperclip button & popover */}
-            <div ref={attachRef} className="relative shrink-0">
+          <div className="relative flex items-end gap-1 rounded-[17px] bg-(--bg-elevated) px-2 py-1 focus-within:bg-ink/[0.065] transition-colors">
+            {/* Attachment button & popover */}
+            <div ref={attachRef} className="shrink-0 mb-0.5">
               <input
                 ref={imageInputRef}
                 type="file"
@@ -1260,24 +1358,22 @@ export function PlayerChatPanel({
                   setAttachMenuOpen((v) => !v);
                   setPackPickerOpen(false);
                 }}
-                title={t("playersChatAttachPack")}
-                className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
-                  attachMenuOpen || packPickerOpen
-                    ? "bg-(--bg-selected) border-white/[0.16] text-(color:--text-primary)"
-                    : "bg-(--bg-recessed) border-white/[0.08] text-(color:--text-secondary) hover:text-(color:--text-primary) hover:border-white/[0.14]"
-                }`}
+                title={t("playersChatAttachments")}
+                aria-label={t("playersChatAttachments")}
+                aria-expanded={attachMenuOpen || packPickerOpen}
+                className="size-8 rounded-[10px] grid place-items-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] aria-expanded:text-accent-text transition-colors cursor-pointer"
               >
-                <Paperclip className="w-4 h-4" />
+                <Plus className="size-5" />
               </button>
 
               {attachMenuOpen && !packPickerOpen && (
-                <div className={`absolute bottom-11 left-0 z-40 w-[224px] ${POPOVER_SURFACE}`}>
+                <div className={`absolute bottom-full mb-2 left-0 z-40 max-w-[calc(100cqw-8px)] ${MENU_SURFACE}`}>
                   <button
                     type="button"
                     onClick={() => setPackPickerOpen(true)}
                     className={MENU_ITEM}
                   >
-                    <Layers className="w-3.5 h-3.5 text-accent-text" />
+                    <MenuIcon.Layers className="text-(color:--text-muted)" />
                     <span>{t("playersChatAttachPack")}</span>
                   </button>
                   <button
@@ -1288,7 +1384,7 @@ export function PlayerChatPanel({
                     }}
                     className={MENU_ITEM}
                   >
-                    <ImagePlus className="w-3.5 h-3.5 text-(color:--text-muted)" />
+                    <MenuIcon.ImagePlus className="text-(color:--text-muted)" />
                     <span>{t("playersChatAttachImage")}</span>
                   </button>
                   <button
@@ -1299,22 +1395,22 @@ export function PlayerChatPanel({
                     }}
                     className={MENU_ITEM}
                   >
-                    <Video className="w-3.5 h-3.5 text-accent-text" />
+                    <MenuIcon.Video className="text-(color:--text-muted)" />
                     <span>{t("playersChatAttachVideo")}</span>
                   </button>
                 </div>
               )}
 
               {packPickerOpen && (
-                <div className={`absolute bottom-11 left-0 z-40 w-[min(270px,calc(100cqw-8px))] p-2 space-y-1.5 ${POPOVER_SURFACE}`}>
+                <div className={`absolute bottom-full mb-2 left-0 z-40 w-[min(270px,calc(100cqw-8px))] space-y-1 ${POPOVER_SURFACE}`}>
                   <div className="px-1 flex items-center justify-between">
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-white/45">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)">
                       {t("playersChatAttachPack")}
                     </span>
                     <button
                       type="button"
                       onClick={() => setPackPickerOpen(false)}
-                      className="text-white/40 hover:text-white cursor-pointer"
+                      className="text-(color:--text-muted) hover:text-(color:--text-primary) cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1327,7 +1423,7 @@ export function PlayerChatPanel({
                         type="button"
                         disabled={stagingPackId !== null}
                         onClick={() => void handleSelectLocalInstance(inst)}
-                        className="w-full px-2 py-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] disabled:opacity-50 flex items-center gap-2 text-left transition-colors cursor-pointer"
+                        className="w-full px-2 py-1.5 rounded-[7px] bg-ink/[0.03] hover:bg-ink/[0.08] disabled:opacity-50 flex items-center gap-2 text-left transition-colors cursor-pointer"
                       >
                         <InstanceAvatar instance={inst} size="sm" />
                         <div className="min-w-0 flex-1">
@@ -1354,7 +1450,7 @@ export function PlayerChatPanel({
                           key={pack.id}
                           type="button"
                           onClick={() => handleStagePack(pack)}
-                          className="w-full px-2 py-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] flex items-center gap-2 text-left transition-colors cursor-pointer"
+                          className="w-full px-2 py-1.5 rounded-[7px] bg-ink/[0.03] hover:bg-ink/[0.08] flex items-center gap-2 text-left transition-colors cursor-pointer"
                         >
                           <InstanceAvatar
                             instance={{
@@ -1380,102 +1476,105 @@ export function PlayerChatPanel({
               )}
             </div>
 
-            {/* Message textarea (auto-grow, Ctrl+V media, Up-arrow to edit last, Esc to cancel) */}
-            <textarea
-              ref={inputRef}
-              rows={1}
-              value={draft}
-              onChange={(e) => handleDraftChange(e.target.value)}
-              onPaste={handlePaste}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSubmit();
-                } else if (e.key === "Escape" && (editingId || replyToId)) {
-                  e.preventDefault();
-                  setEditingId(null);
-                  setEditDraft("");
-                  setReplyToId(null);
-                } else if (
-                  e.key === "ArrowUp" &&
-                  !draft &&
-                  !editingId
-                ) {
-                  const lastMine = [...thread]
-                    .reverse()
-                    .find((m) => m.senderId === "me" && m.text && m.id !== m.clientKey);
-                  if (lastMine) {
-                    e.preventDefault();
-                    setEditingId(lastMine.id);
-                    setReplyToId(null);
-                    setEditDraft(lastMine.text);
-                  }
-                }
-              }}
-              placeholder={t("playersChatPlaceholder")}
-              className="flex-1 min-w-0 min-h-[36px] max-h-[120px] rounded-xl bg-(--bg-recessed) border border-white/[0.08] focus:border-white/22 px-3 py-2 text-[12.5px] text-(color:--text-primary) placeholder:text-white/32 focus:outline-none resize-none leading-snug overflow-y-auto rift-scroll-viewport"
-            />
+            <div className="flex flex-1 min-w-0 items-end gap-1">
+              {/* Message textarea (auto-grow, Ctrl+V media, Up-arrow to edit last, Esc to cancel) */}
+              <label className="flex-1 min-w-0 py-2 cursor-text">
+                <textarea
+                  ref={inputRef}
+                  rows={1}
+                  value={draft}
+                  onChange={(e) => handleDraftChange(e.target.value)}
+                  onPaste={handlePaste}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      handleSubmit();
+                    } else if (e.key === "Escape" && (editingId || replyToId)) {
+                      e.preventDefault();
+                      setEditingId(null);
+                      setEditDraft("");
+                      setReplyToId(null);
+                    } else if (
+                      e.key === "ArrowUp" &&
+                      !draft &&
+                      !editingId
+                    ) {
+                      const lastMine = [...thread]
+                        .reverse()
+                        .find((m) => m.senderId === "me" && m.text && m.id !== m.clientKey);
+                      if (lastMine) {
+                        e.preventDefault();
+                        setEditingId(lastMine.id);
+                        setReplyToId(null);
+                        setEditDraft(lastMine.text);
+                      }
+                    }
+                  }}
+                  aria-label={t("playersChatPlaceholder")}
+                  placeholder={t("playersChatPlaceholder")}
+                  title={`${t("playersChatPasteHint")} (${PASTE_SHORTCUT})`}
+                  className="block w-full min-h-5 max-h-25 bg-transparent px-1 text-[14px] leading-5 text-(color:--text-primary) placeholder:text-(color:--text-muted) focus:outline-none resize-none overflow-y-auto rift-scroll-viewport"
+                />
+              </label>
 
-            {/* Emoji picker button */}
-            <div ref={emojiRef} className="relative shrink-0">
+              {/* Emoji picker button */}
+              <div ref={emojiRef} className="shrink-0 mb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setEmojiPickerOpen((v) => !v)}
+                  title={lang === "ru" ? "эмодзи" : "emoji"}
+                  aria-expanded={emojiPickerOpen}
+                  className="size-8 rounded-[10px] grid place-items-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] aria-expanded:text-accent-text transition-colors cursor-pointer"
+                >
+                  <Smile className="size-[19px]" />
+                </button>
+
+                {emojiPickerOpen && (
+                  <div
+                    className={`absolute bottom-full mb-2 right-0 z-40 w-[272px] max-w-[calc(100cqw-8px)] grid grid-cols-8 gap-1 ${POPOVER_SURFACE}`}
+                  >
+                    {EMOJI_PICKER_LIST.map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        data-emoji-btn
+                        onClick={() => {
+                          const el = inputRef.current;
+                          if (el) {
+                            const start = el.selectionStart ?? draft.length;
+                            const end = el.selectionEnd ?? draft.length;
+                            const next =
+                              draft.slice(0, start) + em + draft.slice(end);
+                            handleDraftChange(next);
+                            window.requestAnimationFrame(() => {
+                              el.focus();
+                              const pos = start + em.length;
+                              el.setSelectionRange(pos, pos);
+                            });
+                          } else {
+                            handleDraftChange(draft + em);
+                          }
+                        }}
+                        className="w-7 h-7 rounded-[7px] hover:bg-ink/[0.1] flex items-center justify-center text-[15px] transition-transform hover:scale-110 cursor-pointer"
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Send button */}
               <button
                 type="button"
-                onClick={() => setEmojiPickerOpen((v) => !v)}
-                title={lang === "ru" ? "эмодзи" : "emoji"}
-                className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
-                  emojiPickerOpen
-                    ? "bg-(--bg-selected) border-white/[0.16] text-(color:--text-primary)"
-                    : "bg-(--bg-recessed) border-white/[0.08] text-(color:--text-secondary) hover:text-(color:--text-primary) hover:border-white/[0.14]"
-                }`}
+                disabled={!canSubmit}
+                onClick={handleSubmit}
+                aria-label={t("playersChatSend")}
+                className="size-8 mb-0.5 shrink-0 rounded-[10px] grid place-items-center text-accent-text enabled:hover:bg-accent/10 enabled:cursor-pointer disabled:text-(color:--text-muted) disabled:opacity-65 transition-colors"
               >
-                <Smile className="w-4 h-4" />
+                <Plane2Icon className="size-[18px] rotate-45" strokeWidth={1.8} />
               </button>
-
-              {emojiPickerOpen && (
-                <div
-                  className={`absolute bottom-11 right-0 z-40 w-[272px] max-w-[calc(100cqw-8px)] p-2 grid grid-cols-8 gap-1 ${POPOVER_SURFACE}`}
-                >
-                  {EMOJI_PICKER_LIST.map((em) => (
-                    <button
-                      key={em}
-                      type="button"
-                      data-emoji-btn
-                      onClick={() => {
-                        const el = inputRef.current;
-                        if (el) {
-                          const start = el.selectionStart ?? draft.length;
-                          const end = el.selectionEnd ?? draft.length;
-                          const next =
-                            draft.slice(0, start) + em + draft.slice(end);
-                          handleDraftChange(next);
-                          window.requestAnimationFrame(() => {
-                            el.focus();
-                            const pos = start + em.length;
-                            el.setSelectionRange(pos, pos);
-                          });
-                        } else {
-                          handleDraftChange(draft + em);
-                        }
-                      }}
-                      className="w-7 h-7 rounded-lg hover:bg-white/[0.1] flex items-center justify-center text-[15px] transition-transform hover:scale-110 cursor-pointer"
-                    >
-                      {em}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
-
-            {/* Send button */}
-            <button
-              type="button"
-              disabled={!canSubmit}
-              onClick={handleSubmit}
-              aria-label={t("playersChatSend")}
-              className="w-9 h-9 rounded-xl bg-accent hover:bg-accent-hover disabled:opacity-35 text-on-accent btn-bevel flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            >
-              <Send className="w-4 h-4" />
-            </button>
           </div>
         </div>
       )}
@@ -1483,36 +1582,30 @@ export function PlayerChatPanel({
       {/* Right-click message context menu */}
       {contextMenu &&
         createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            style={{ top: contextMenu.y, left: contextMenu.x }}
-            className={`fixed z-50 w-[196px] ${POPOVER_SURFACE}`}
-          >
+          <FixedMenu ref={menuRef} point={contextMenu}>
             {/* Quick emoji reaction row */}
             {!menuPending && (
-              <>
-                <div className="px-1.5 py-1 flex items-center justify-between gap-0.5">
-                  {QUICK_REACTIONS.map((em) => (
-                    <button
-                      key={em}
-                      type="button"
-                      data-emoji-btn
-                      onClick={() => {
-                        toggleMessageReaction(contextMenu.msg.id, em);
-                        setContextMenu(null);
-                      }}
-                      className="w-7 h-7 rounded-lg hover:bg-white/[0.1] flex items-center justify-center text-[14px] transition-transform hover:scale-115 cursor-pointer"
-                    >
-                      {em}
-                    </button>
-                  ))}
-                </div>
-                <div className={MENU_DIVIDER} />
-              </>
+              <div className="py-0.5 grid grid-cols-6 items-center justify-items-center gap-0.5">
+                {QUICK_REACTIONS.map((em) => (
+                  <button
+                    role="menuitem"
+                    key={em}
+                    type="button"
+                    data-emoji-btn
+                    onClick={() => {
+                      toggleMessageReaction(contextMenu.msg.id, em);
+                      setContextMenu(null);
+                    }}
+                    className="w-7 max-w-full h-7 rounded-lg hover:bg-ink/[0.1] flex items-center justify-center text-[14px] transition-transform hover:scale-115 cursor-pointer"
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
             )}
 
             <button
+              role="menuitem"
               type="button"
               disabled={Boolean(menuPending)}
               onClick={() => {
@@ -1523,17 +1616,18 @@ export function PlayerChatPanel({
             >
               {pinnedMsgId === contextMenu.msg.id ? (
                 <>
-                  <PinOff className="w-3.5 h-3.5 text-accent-text" />
+                  <MenuIcon.PinOff className="text-(color:--text-muted)" />
                   <span>{t("playersChatUnpin")}</span>
                 </>
               ) : (
                 <>
-                  <Pin className="w-3.5 h-3.5 text-(color:--text-muted)" />
+                  <MenuIcon.Pin className="text-(color:--text-muted)" />
                   <span>{t("playersChatPin")}</span>
                 </>
               )}
             </button>
             <button
+              role="menuitem"
               type="button"
               disabled={Boolean(menuPending)}
               onClick={() => {
@@ -1544,10 +1638,11 @@ export function PlayerChatPanel({
               }}
               className={MENU_ITEM}
             >
-              <Reply className="w-3.5 h-3.5 text-(color:--text-muted)" />
+              <Reply className="text-(color:--text-muted)" />
               <span>{t("playersChatReply")}</span>
             </button>
             <button
+              role="menuitem"
               type="button"
               disabled={Boolean(menuPending)}
               onClick={() => {
@@ -1556,11 +1651,12 @@ export function PlayerChatPanel({
               }}
               className={MENU_ITEM}
             >
-              <Share2 className="w-3.5 h-3.5 text-(color:--text-muted)" />
+              <MenuIcon.Share2 className="text-(color:--text-muted)" />
               <span>{lang === "ru" ? "переслать" : "forward"}</span>
             </button>
             {contextMenu.msg.text && (
               <button
+                role="menuitem"
                 type="button"
                 onClick={() => {
                   void navigator.clipboard?.writeText(contextMenu.msg.text);
@@ -1569,12 +1665,13 @@ export function PlayerChatPanel({
                 }}
                 className={MENU_ITEM}
               >
-                <Copy className="w-3.5 h-3.5 text-(color:--text-muted)" />
+                <MenuIcon.Copy className="text-(color:--text-muted)" />
                 <span>{t("copy")}</span>
               </button>
             )}
             {contextMenu.msg.senderId === "me" && contextMenu.msg.text && (
               <button
+                role="menuitem"
                 type="button"
                 disabled={Boolean(menuPending)}
                 onClick={() => {
@@ -1586,27 +1683,25 @@ export function PlayerChatPanel({
                 }}
                 className={MENU_ITEM}
               >
-                <Pencil className="w-3.5 h-3.5 text-(color:--text-muted)" />
+                <MenuIcon.Pencil className="text-(color:--text-muted)" />
                 <span>{t("playersChatEdit")}</span>
               </button>
             )}
             {contextMenu.msg.senderId === "me" && (
-              <>
-                <div className={MENU_DIVIDER} />
-                <ConfirmMorphMenuItem
-                  disabled={Boolean(menuPending)}
-                  onConfirm={() => {
-                    deleteMessage(contextMenu.msg.id);
-                    setContextMenu(null);
-                  }}
-                  label={t("playersChatDelete")}
-                  confirmLabel={lang === "ru" ? "точно удалить?" : "confirm delete?"}
-                  icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
-                  className={MENU_ITEM_DANGER}
-                />
-              </>
+              <ConfirmMorphMenuItem
+                role="menuitem"
+                disabled={Boolean(menuPending)}
+                onConfirm={() => {
+                  deleteMessage(contextMenu.msg.id);
+                  setContextMenu(null);
+                }}
+                label={t("playersChatDelete")}
+                confirmLabel={lang === "ru" ? "точно удалить?" : "confirm delete?"}
+                icon={<MenuIcon.Trash2 />}
+                className={MENU_ITEM_DANGER}
+              />
             )}
-          </div>,
+          </FixedMenu>,
           document.body
         )}
 

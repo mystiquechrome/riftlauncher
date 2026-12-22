@@ -97,8 +97,8 @@ function OptionDialog<Value extends string>({
       onDismiss={onDismiss}
       className={searchable ? "h-[min(360px,76dvh)]" : undefined}
       controls={searchable && (
-        <div className="flex h-9 items-center gap-2 rounded-xl border border-(--border-subtle) focus-within:border-(--border-strong) bg-(--bg-recessed) px-2.5 transition-colors">
-          <Search aria-hidden="true" className="size-3.5 shrink-0 text-(--text-muted)" />
+        <div className="flex h-9 items-center gap-2 rounded-xl border border-(--border-subtle) bg-(--bg-recessed) px-2.5 transition-colors">
+          <Search aria-hidden="true" className="size-3.5 shrink-0 text-(color:--text-muted)" />
           <input
             ref={searchRef}
             data-picker-focus
@@ -116,13 +116,13 @@ function OptionDialog<Value extends string>({
             }}
             aria-label={t("searchVersion")}
             placeholder={t("searchVersion")}
-            className="min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-white/45 focus-visible:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus-visible:outline-none"
           />
           {search && (
             <button
               type="button"
               aria-label={t("clear")}
-              className="cursor-pointer rounded text-(--text-muted) hover:text-white"
+              className="cursor-pointer rounded text-(color:--text-muted) hover:text-(color:--text-primary)"
               onClick={() => {
                 setSearch("");
                 searchRef.current?.focus();
@@ -151,20 +151,20 @@ function OptionDialog<Value extends string>({
                   data-picker-focus={!searchable && tabbable ? "" : undefined}
                   onFocus={() => setFocusedValue(option.value)}
                   onClick={() => onSelect(option.value)}
-                  className={`flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] focus-visible:-outline-offset-1 disabled:cursor-not-allowed disabled:opacity-50 ${active ? "bg-(--bg-selected) text-white" : "text-(--text-secondary) enabled:hover:bg-white/[0.055]"}`}
+                  className={`flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[13px] focus-visible:-outline-offset-1 disabled:cursor-not-allowed disabled:opacity-50 ${active ? "bg-(--bg-selected) text-(color:--text-primary)" : "text-(color:--text-secondary) enabled:hover:bg-ink/[0.055]"}`}
                 >
                   <span aria-hidden="true" className="flex w-3.5 shrink-0 items-center">{active && <Check className="size-3.5" />}</span>
                   {option.icon}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{option.label}</span>
-                    {option.detail && <span className="block text-[11px] text-(--text-muted)">{option.detail}</span>}
+                    {option.detail && <span className="block text-[11px] text-(color:--text-muted)">{option.detail}</span>}
                   </span>
                 </button>
               );
             })}
           </div>
         ) : (
-          <p role="status" className="p-4 text-center text-[13px] text-(--text-muted)">{t("nothingFound")}</p>
+          <p role="status" className="p-4 text-center text-[13px] text-(color:--text-muted)">{t("nothingFound")}</p>
         )}
       </ScrollArea>
     </InstancePickerDialog>

@@ -88,7 +88,33 @@ export interface WallPostImage {
 
 export type WallCursor = Pick<WallPost, "id" | "createdAt">;
 
+export interface WallPosition {
+  /** Relative to the available travel (wall width minus visual card width). */
+  x: number;
+  /** Logical pixels below the profile header on the canonical wall stage. */
+  y: number;
+  /** Optional per-card scale multiplier (0.5..1.5, step 0.01, default 1). */
+  scale?: number;
+  /** Optional per-card tilt angle in degrees (-25..25, default 0). */
+  rotate?: number;
+}
+
+export interface WallDrawingStroke {
+  id: string;
+  /** Semantic color ("ink" | "accent") or hex color ("#rrggbb"). */
+  color: string;
+  /** Stroke width in canonical stage pixels (2..32). */
+  size: number;
+  /** Optional opacity multiplier (0.15..1, default 1). */
+  opacity?: number;
+  /** Packed canonical stage coordinates [x0, y0, x1, y1, ...]. */
+  points: number[];
+}
+
 export interface WallPost {
+  position?: WallPosition | null;
+  /** Compatibility with servers predating wall positions. */
+  localPositionOnly?: boolean;
   /** Older search hits share the live store for likes, edits and comments. */
   searchOnly?: boolean;
   id: string;

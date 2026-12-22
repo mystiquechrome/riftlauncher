@@ -4,6 +4,7 @@ pub mod content;
 pub mod curseforge;
 pub mod diagnostics;
 pub mod error;
+pub mod http_retry;
 pub mod instances;
 pub mod ipc;
 pub mod launcher;
@@ -145,12 +146,14 @@ mod tests {
                 language: Some("ru".to_string()),
                 ui_scale: None,
                 accent_color: Some("#72A9F0".to_string()),
+                theme: Some("light".to_string()),
             },
         )
         .expect("save settings");
         assert_eq!(saved.default_memory_mb, 6144);
         assert!(saved.close_on_launch);
         assert_eq!(saved.ui_scale, settings::DEFAULT_UI_SCALE);
+        assert_eq!(saved.theme, "light");
 
         let updated_scale =
             settings::save_ui_scale(&core.db, &core.paths, 1.2).expect("save ui scale");
@@ -171,11 +174,13 @@ mod tests {
                 language: None,
                 ui_scale: None,
                 accent_color: None,
+                theme: None,
             },
         )
         .expect("save settings preserving ui scale");
         assert_eq!(saved_again.ui_scale, 1.2);
         assert_eq!(saved_again.accent_color, "#72a9f0");
+        assert_eq!(saved_again.theme, "light");
         assert_eq!(saved_again.language, "ru");
 
         // Cleanup instance + temp dir

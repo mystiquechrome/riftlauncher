@@ -9,7 +9,7 @@ import { Check, Download, ExternalLink, Loader2, Search } from "@/shared/ui/icon
 import { PanelHeader } from "@/shared/ui/PanelHeader";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { SolarWorldsIcon } from "@/shared/ui/SolarMenuIcons";
-import { BTN_PRIMARY_SM, BTN_SECONDARY_SM, INPUT_BASE } from "@/shared/ui/ui";
+import { BTN_PRIMARY, BTN_PRIMARY_SM, BTN_SECONDARY, BTN_SECONDARY_SM, SEARCH_INPUT_BASE } from "@/shared/ui/ui";
 import worldCatalog from "../../../crates/rift-core/src/content/world_catalog.json";
 
 const CATEGORY_LABELS = new Map<string, TranslationKey>([
@@ -70,10 +70,10 @@ export function WorldCatalogView({ instance }: { instance: Instance }) {
 
       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         <div className="relative min-w-36 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-white/32" />
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-(color:--text-muted)/70" />
           <input
             type="search"
-            className={`${INPUT_BASE} w-full pl-8`}
+            className={`${SEARCH_INPUT_BASE} w-full pl-8`}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder={t("catalogSearchWorlds")}
@@ -85,7 +85,7 @@ export function WorldCatalogView({ instance }: { instance: Instance }) {
           title={t("catalogWorldsVersion")}
           aria-label={`${t("catalogWorldsVersion")} (${instance.mcVersion})`}
           aria-pressed={filterVersion}
-          className={filterVersion ? BTN_PRIMARY_SM : BTN_SECONDARY_SM}
+          className={filterVersion ? BTN_PRIMARY : BTN_SECONDARY}
           onClick={() => setFilterVersion((value) => !value)}
         >
           {filterVersion && <Check className="size-3.5" />}
@@ -95,7 +95,7 @@ export function WorldCatalogView({ instance }: { instance: Instance }) {
 
       <ScrollArea className="min-h-0 flex-1 -mr-3" viewportClassName="pr-3 pb-2" trackInset={4} fadeEdges>
         {maps.length === 0 ? (
-          <div className="flex min-h-40 flex-col items-center justify-center gap-2 text-[12px] text-white/45">
+          <div className="flex min-h-40 flex-col items-center justify-center gap-2 text-[12px] text-(color:--text-muted)">
             <p>{t("catalogWorldsNoResults")}</p>
             {filterVersion && (
               <button type="button" className={BTN_SECONDARY_SM} onClick={() => setFilterVersion(false)}>
@@ -114,8 +114,8 @@ export function WorldCatalogView({ instance }: { instance: Instance }) {
                 ? `${map.versions[0]}–${map.versions.at(-1)}`
                 : map.versions[0];
               return (
-                <article key={map.id} className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.025] px-2.5 py-2">
-                  <div className="relative flex h-11 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/[0.06] text-white/45">
+                <article key={map.id} className="flex items-center gap-3 rounded-2xl border border-(--border-subtle) bg-ink/[0.025] p-2">
+                  <div className="relative flex h-11 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[7px] bg-ink/[0.06] text-(color:--text-muted)">
                     <SolarWorldsIcon active size={20} />
                     {map.cover && (
                       <img
@@ -128,11 +128,11 @@ export function WorldCatalogView({ instance }: { instance: Instance }) {
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h2 className="truncate text-[13px] font-medium" title={map.title}>{map.title}</h2>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-(--text-muted)">
+                    <h2 className="truncate text-[13px] font-medium text-(color:--text-primary)" title={map.title}>{map.title}</h2>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-(color:--text-muted)">
                       <button
                         type="button"
-                        className="inline-flex cursor-pointer items-center gap-1 hover:text-white"
+                        className="inline-flex cursor-pointer items-center gap-1 hover:text-(color:--text-primary)"
                         onClick={() => void riftApi.openUrl(map.website).catch((error) => pushToast(error, "error"))}
                       >
                         {map.source}

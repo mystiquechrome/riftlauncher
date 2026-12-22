@@ -117,8 +117,16 @@ async fn main() {
         // Social bootstrap & profile
         .route("/api/v1/bootstrap", get(routes::social::bootstrap))
         .route("/api/v1/me/profile", patch(routes::social::update_my_profile))
+        .route(
+            "/api/v1/me/wall-drawing",
+            put(routes::social::update_my_wall_drawing),
+        )
         .route("/api/v1/me/presence", post(routes::social::update_presence))
         .route("/api/v1/players/search", get(routes::social::search_players))
+        .route(
+            "/api/v1/players/{id}/wall-drawing",
+            get(routes::social::get_player_wall_drawing),
+        )
         .route(
             "/api/v1/players/{id}/prefs",
             patch(routes::social::update_peer_prefs),
@@ -175,6 +183,10 @@ async fn main() {
         .route(
             "/api/v1/posts/{id}",
             patch(routes::social::edit_wall_post).delete(routes::social::delete_wall_post),
+        )
+        .route(
+            "/api/v1/posts/{id}/position",
+            patch(routes::social::move_wall_post),
         )
         .route(
             "/api/v1/posts/{id}/like",

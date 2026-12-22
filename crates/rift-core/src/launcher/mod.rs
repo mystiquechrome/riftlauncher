@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -141,8 +141,8 @@ impl LaunchManager {
 
         let client = reqwest::Client::builder()
             .user_agent(concat!("RiftLauncher/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(120))
+            .connect_timeout(crate::http_retry::DOWNLOAD_CONNECT_TIMEOUT)
+            .read_timeout(crate::http_retry::DOWNLOAD_IDLE_TIMEOUT)
             .build()?;
 
         emit_repair(
@@ -407,8 +407,8 @@ impl LaunchManager {
 
         let client = reqwest::Client::builder()
             .user_agent(concat!("RiftLauncher/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(120))
+            .connect_timeout(crate::http_retry::DOWNLOAD_CONNECT_TIMEOUT)
+            .read_timeout(crate::http_retry::DOWNLOAD_IDLE_TIMEOUT)
             .build()?;
 
         // 1. Fetch vanilla version metadata first so we know which Java major version is required
@@ -522,9 +522,20 @@ impl LaunchManager {
             &options,
         );
 
-        if let Some(world) = options.quick_play_singleplayer.as_deref() {
+        if let Some(world) = options
+            .quick_play_singleplayer
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             emit_log(&sink, &instance_id, format!("quick play world: {world}"));
-        } else if let Some(server) = options.quick_play_multiplayer.as_deref() {
+        } else if let Some(server) = options
+            .quick_play_multiplayer
+            .as_deref()
+            .or(instance.quick_play_server.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             emit_log(&sink, &instance_id, format!("quick play server: {server}"));
         }
 
@@ -788,11 +799,16 @@ fn build_launch_args(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let quick_play_mp = options
-        .quick_play_multiplayer
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let quick_play_mp = if quick_play_sp.is_some() {
+        None
+    } else {
+        options
+            .quick_play_multiplayer
+            .as_deref()
+            .or(instance.quick_play_server.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
 
     let mut features = HashMap::new();
     features.insert("has_custom_resolution".to_string(), has_custom_res);

@@ -34,7 +34,7 @@ export function RangeSlider({
   return (
     <div className="relative h-5 flex items-center select-none group">
       {/* Recessed track */}
-      <div className="relative w-full h-[4px] rounded-full bg-white/[0.09] overflow-hidden">
+      <div className="relative w-full h-[4px] rounded-full bg-ink/[0.11] overflow-hidden">
         {recWidthPct > 0 && (
           <div
             aria-hidden="true"
@@ -43,7 +43,7 @@ export function RangeSlider({
           />
         )}
         <div
-          className="relative h-full rounded-full bg-white/75 group-hover:bg-white/90 transition-colors"
+          className="relative h-full rounded-full bg-ink/75 group-hover:bg-ink/90 transition-colors"
           style={{ width: `${percent}%` }}
         />
       </div>
@@ -51,7 +51,7 @@ export function RangeSlider({
       {/* Custom tactile thumb */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-(color:--text-primary) border border-black/35 shadow-[0_1px_4px_rgba(0,0,0,0.55)] transition-transform duration-100 group-hover:scale-110 group-active:scale-105"
+        className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-(color:--text-primary) border border-(--bg-panel)/50 shadow-[0_1px_4px_rgba(0,0,0,0.35)] transition-transform duration-100 group-hover:scale-110 group-active:scale-105"
         style={{ left: `${percent}%` }}
       />
 

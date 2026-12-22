@@ -52,9 +52,9 @@ import { ScrollArea } from "@/shared/ui/ScrollArea";
 import {
   BTN_PRIMARY,
   BTN_SECONDARY_SM,
-  INPUT_SM,
   MENU_ITEM,
-  POPOVER_SURFACE,
+  MENU_SURFACE,
+  SEARCH_INPUT_SM,
   SEGMENT_TRACK,
   checkboxClass,
   segmentTabClass,
@@ -165,12 +165,12 @@ function ModpackFilterSidebar({
       />
 
       {/* Loaders section */}
-      <div className="space-y-1 border-t border-white/[0.06] pt-2.5">
+      <div className="space-y-1 border-t border-(--border-subtle) pt-2.5">
         <div className="flex items-center justify-between gap-2 px-1">
           <button
             type="button"
             onClick={() => setLoadersOpen((v) => !v)}
-            className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-wider text-white/42 hover:text-white/75 transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-wider text-(color:--text-muted) hover:text-(color:--text-secondary) transition-colors cursor-pointer"
           >
             <ChevronDown
               className={`w-3 h-3 transition-transform duration-150 ${
@@ -183,7 +183,7 @@ function ModpackFilterSidebar({
             <button
               type="button"
               onClick={() => onSelectLoader(null)}
-              className="text-[10.5px] text-white/38 hover:text-white transition-colors cursor-pointer"
+              className="text-[10.5px] text-(color:--text-muted) hover:text-(color:--text-primary) transition-colors cursor-pointer"
             >
               {t("clear")}
             </button>
@@ -201,15 +201,15 @@ function ModpackFilterSidebar({
                   onClick={() => onSelectLoader(active ? null : opt.id)}
                   className={`w-full h-7 px-2 rounded-lg flex items-center justify-between gap-2 text-[12px] transition-colors cursor-pointer ${
                     active
-                      ? "bg-white/[0.09] text-white font-medium"
-                      : "text-white/62 hover:text-white hover:bg-white/[0.045]"
+                      ? "bg-ink/[0.09] text-(color:--text-primary) font-medium"
+                      : "text-(color:--text-secondary) hover:text-(color:--text-primary) hover:bg-ink/[0.045]"
                   }`}
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <LoaderIcon
                       loader={opt.id}
                       className={`w-3.5 h-3.5 shrink-0 ${
-                        active ? "text-white" : "text-white/50"
+                        active ? "text-(color:--text-primary)" : "text-(color:--text-muted)"
                       }`}
                     />
                     <span className="truncate">{opt.label}</span>
@@ -225,12 +225,12 @@ function ModpackFilterSidebar({
       </div>
 
       {/* Game version section */}
-      <div className="flex flex-col gap-1.5 border-t border-white/[0.06] pt-2.5">
+      <div className="flex flex-col gap-1.5 border-t border-(--border-subtle) pt-2.5">
         <div className="flex items-center justify-between gap-2 px-1 shrink-0">
           <button
             type="button"
             onClick={() => setVersionsOpen((v) => !v)}
-            className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-wider text-white/42 hover:text-white/75 transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-wider text-(color:--text-muted) hover:text-(color:--text-secondary) transition-colors cursor-pointer"
           >
             <ChevronDown
               className={`w-3 h-3 transition-transform duration-150 ${
@@ -243,7 +243,7 @@ function ModpackFilterSidebar({
             <button
               type="button"
               onClick={() => onSelectMcVersion(null)}
-              className="text-[10.5px] text-white/38 hover:text-white transition-colors cursor-pointer"
+              className="text-[10.5px] text-(color:--text-muted) hover:text-(color:--text-primary) transition-colors cursor-pointer"
             >
               {t("clear")}
             </button>
@@ -253,20 +253,20 @@ function ModpackFilterSidebar({
         {versionsOpen && (
           <>
             <div className="relative shrink-0">
-              <Search className="w-3 h-3 text-white/30 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3 h-3 text-(color:--text-muted)/70 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={mcVerSearch}
                 onChange={(e) => onMcVerSearchChange(e.target.value)}
                 placeholder={t("searchVersion")}
-                className={`${INPUT_SM} w-full pl-7 pr-6 font-mono`}
+                className={`${SEARCH_INPUT_SM} w-full pl-7 pr-6 font-mono`}
               />
               {mcVerSearch && (
                 <button
                   type="button"
                   onClick={() => onMcVerSearchChange("")}
                   aria-label={t("clear")}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-white/35 hover:text-white cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-(color:--text-muted) hover:text-(color:--text-primary) cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -280,7 +280,7 @@ function ModpackFilterSidebar({
               fadeEdges
             >
               {filteredVersions.length === 0 ? (
-                <div className="py-4 text-center text-[11.5px] text-white/35">
+                <div className="py-4 text-center text-[11.5px] text-(color:--text-muted)">
                   {t("nothingFound")}
                 </div>
               ) : (
@@ -296,8 +296,8 @@ function ModpackFilterSidebar({
                         }
                         className={`w-full h-7 px-2 rounded-lg flex items-center justify-between gap-2 text-[12px] font-mono tabular-nums transition-colors cursor-pointer ${
                           active
-                            ? "bg-white/[0.09] text-white font-medium"
-                            : "text-white/65 hover:text-white hover:bg-white/[0.045]"
+                            ? "bg-ink/[0.09] text-(color:--text-primary) font-medium"
+                            : "text-(color:--text-secondary) hover:text-(color:--text-primary) hover:bg-ink/[0.045]"
                         }`}
                       >
                         <span className="truncate">{ver.id}</span>
@@ -314,7 +314,7 @@ function ModpackFilterSidebar({
             <button
               type="button"
               onClick={onToggleShowAllVersions}
-              className="pt-1 flex items-center gap-2 px-1 text-left text-[11px] text-white/46 hover:text-white/80 transition-colors cursor-pointer shrink-0"
+              className="pt-1 flex items-center gap-2 px-1 text-left text-[11px] text-(color:--text-muted) hover:text-(color:--text-primary) transition-colors cursor-pointer shrink-0"
             >
               <span className={checkboxClass(showAllVersions)}>
                 {showAllVersions && (
@@ -333,7 +333,7 @@ function ModpackFilterSidebar({
         <button
           type="button"
           onClick={onResetFilters}
-          className="shrink-0 h-7 w-full rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.07] text-[11.5px] text-white/75 hover:text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          className="shrink-0 h-7 w-full rounded-lg bg-ink/[0.05] hover:bg-ink/[0.09] border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
         >
           <X className="w-3 h-3" />
           <span>{t("resetFilter")}</span>
@@ -363,26 +363,26 @@ function ModpackIcon({
         alt={alt}
         loading="lazy"
         onError={() => setFailed(true)}
-        className="w-12 h-12 rounded-xl object-cover border border-white/[0.08] shrink-0 bg-black/20"
+        className="w-12 h-12 rounded-xl object-cover border border-(--border-subtle) shrink-0 bg-(--bg-recessed)"
       />
     );
   }
 
   return (
-    <div className="w-12 h-12 rounded-xl bg-white/[0.04] border border-white/[0.06] flex items-center justify-center shrink-0">
-      <Package className="w-5 h-5 text-white/38" />
+    <div className="w-12 h-12 rounded-xl bg-ink/[0.04] border border-(--border-subtle) flex items-center justify-center shrink-0">
+      <Package className="w-5 h-5 text-(color:--text-muted)" />
     </div>
   );
 }
 
 function getPreReleaseTone(vtype: string): string {
   if (vtype === "beta") {
-    return "text-amber-300 bg-amber-400/12 border-amber-400/25";
+    return "text-tone-warn bg-amber-500/12 border-amber-500/30";
   }
   if (vtype === "alpha") {
-    return "text-red-300 bg-red-400/12 border-red-400/25";
+    return "text-tone-danger bg-red-500/12 border-red-500/25";
   }
-  return "text-white/55 bg-white/[0.05] border-white/[0.08]";
+  return "text-(color:--text-muted) bg-ink/[0.05] border-(--border-subtle)";
 }
 
 function extractLoaders(categories: string[]): ModLoader[] {
@@ -895,7 +895,7 @@ export function ModpackCatalogView({
                 className={`${segmentTabClass(!isCurseForge, "sm")} gap-1.5 whitespace-nowrap`}
               >
                 <ModrinthMark
-                  className={`w-3 h-3 shrink-0 ${!isCurseForge ? "text-[#1bd96a]" : "opacity-55"}`}
+                  className={`w-3 h-3 shrink-0 ${!isCurseForge ? "text-[#1bd96a] light:text-[#0f9d4c]" : "opacity-55"}`}
                 />
                 <span>Modrinth</span>
               </button>
@@ -906,7 +906,7 @@ export function ModpackCatalogView({
                 className={`${segmentTabClass(isCurseForge, "sm")} gap-1.5 whitespace-nowrap`}
               >
                 <CurseForgeMark
-                  className={`w-3 h-3 shrink-0 ${isCurseForge ? "text-[#f16436]" : "opacity-55"}`}
+                  className={`w-3 h-3 shrink-0 ${isCurseForge ? "text-[#f16436] light:text-[#d94d20]" : "opacity-55"}`}
                 />
                 <span>CurseForge</span>
               </button>
@@ -929,8 +929,8 @@ export function ModpackCatalogView({
       {isCurseForge && cfKeyStatus && !cfKeyStatus.configured ? (
         <CurseForgeApiKeySetup />
       ) : resolvingUrl ? (
-        <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 text-[12.5px] text-white/48 view-enter">
-          <Loader2 className="w-5 h-5 animate-spin text-white/45" />
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 text-[12.5px] text-(color:--text-muted) view-enter">
+          <Loader2 className="w-5 h-5 animate-spin text-(color:--text-muted)" />
           <span>{t("modpackLoading")}</span>
         </div>
       ) : selectedHit ? (
@@ -982,8 +982,8 @@ export function ModpackCatalogView({
                 onClick={() => setDetailUseFilters((v) => !v)}
                 className={`h-7 px-2.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer ${
                   detailUseFilters
-                    ? "bg-white/[0.08] border-white/[0.14] text-white/85"
-                    : "bg-transparent border-white/[0.07] text-white/48 hover:text-white/80"
+                    ? "bg-ink/[0.08] border-(--border-default) text-(color:--text-primary)"
+                    : "bg-transparent border-(--border-subtle) text-(color:--text-muted) hover:text-(color:--text-primary)"
                 }`}
               >
                 {detailUseFilters
@@ -1000,31 +1000,31 @@ export function ModpackCatalogView({
                 {[1, 2, 3, 4].map((n) => (
                   <div
                     key={n}
-                    className="h-12 rounded-lg bg-white/[0.03]"
+                    className="h-12 rounded-lg bg-ink/[0.03]"
                   />
                 ))}
               </div>
             ) : versionsError ? (
-              <div className="py-10 px-4 text-center text-[12px] text-white/45">
+              <div className="py-10 px-4 text-center text-[12px] text-(color:--text-muted)">
                 {t("catalogError")}
               </div>
             ) : projectVersions.length === 0 ? (
               <div className="py-10 px-4 flex flex-col items-center justify-center gap-2.5 text-center">
-                <span className="text-[12.5px] text-white/48">
+                <span className="text-[12.5px] text-(color:--text-muted)">
                   {t("catalogVersionsEmpty")}
                 </span>
                 {detailUseFilters && hasActiveDetailFilters && (
                   <button
                     type="button"
                     onClick={() => setDetailUseFilters(false)}
-                    className="h-7 px-3 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.09] text-[11.5px] text-white/85 transition-colors cursor-pointer"
+                    className="h-7 px-3 rounded-lg bg-ink/[0.07] hover:bg-ink/[0.12] border border-(--border-subtle) text-[11.5px] text-(color:--text-primary) transition-colors cursor-pointer"
                   >
                     {t("catalogShowAllBuilds")}
                   </button>
                 )}
               </div>
             ) : (
-              <div className="divide-y divide-white/[0.045]">
+              <div className="divide-y divide-(--border-subtle)">
                 {projectVersions.map((ver: ModrinthVersion) => {
                   const primaryFile =
                     ver.files.find(
@@ -1040,7 +1040,7 @@ export function ModpackCatalogView({
                   return (
                     <div
                       key={ver.id}
-                      className="py-2.5 px-1.5 hover:bg-white/[0.025] rounded-lg transition-colors"
+                      className="py-2.5 px-1.5 hover:bg-ink/[0.025] rounded-lg transition-colors"
                     >
                       <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0 flex-1">
@@ -1058,11 +1058,11 @@ export function ModpackCatalogView({
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 mt-1 text-[11px] text-white/38 font-mono tabular-nums">
+                          <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 mt-1 text-[11px] text-(color:--text-muted) font-mono tabular-nums">
                             {verLoaders.map((l) => (
                               <span
                                 key={l}
-                                className="inline-flex items-center gap-1 text-white/55"
+                                className="inline-flex items-center gap-1 text-(color:--text-secondary)"
                               >
                                 <LoaderIcon
                                   loader={l}
@@ -1110,7 +1110,7 @@ export function ModpackCatalogView({
                               ver
                             )
                           }
-                          className="h-7 px-3 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-[11.5px] font-medium text-white/90 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                          className="h-7 px-3 rounded-lg bg-ink/[0.08] hover:bg-ink/[0.15] text-[11.5px] font-medium text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
                         >
                           <Download className="w-3 h-3 shrink-0" />
                           <span>{t("modpackInstall")}</span>
@@ -1142,8 +1142,8 @@ export function ModpackCatalogView({
               />
 
               {/* Unified search command bar with sort embedded on the right */}
-              <div className="flex-1 min-w-0 h-9 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) focus-within:border-(--border-strong) flex items-center transition-colors">
-                <Search className="w-3.5 h-3.5 text-white/35 ml-3 mr-2 shrink-0 pointer-events-none" />
+              <div className="flex-1 min-w-0 h-9 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) flex items-center transition-colors">
+                <Search className="w-3.5 h-3.5 text-(color:--text-muted)/75 ml-3 mr-2 shrink-0 pointer-events-none" />
                 <input
                   ref={searchInputRef}
                   type="text"
@@ -1154,45 +1154,45 @@ export function ModpackCatalogView({
                       ? t("modpackSearchPlaceholderCf")
                       : t("modpackSearchPlaceholder")
                   }
-                  className="flex-1 min-w-0 h-full bg-transparent text-[12.5px] text-(color:--text-primary) placeholder:text-white/30 focus:outline-none focus-visible:outline-none"
+                  className="flex-1 min-w-0 h-full bg-transparent text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus:outline-none focus-visible:outline-none"
                 />
                 {rawQuery && (
                   <button
                     type="button"
                     onClick={() => setRawQuery("")}
                     aria-label={t("clear")}
-                    className="w-6 h-6 mr-1 rounded-md flex items-center justify-center text-white/35 hover:text-white cursor-pointer shrink-0"
+                    className="w-6 h-6 mr-1 rounded-md flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) cursor-pointer shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 )}
 
-                <div className="w-px h-4 bg-white/[0.08] shrink-0" />
+                <div className="w-px h-4 bg-(--border-subtle) shrink-0" />
 
-                <div ref={sortMenuRef} className="relative shrink-0 p-1">
+                <div ref={sortMenuRef} className="relative shrink-0 p-[3px]">
                   <button
                     type="button"
                     onClick={() => setSortMenuOpen((v) => !v)}
                     title={t(currentSortLabel)}
                     className={`h-7 px-2.5 rounded-lg text-[11.5px] flex items-center gap-1.5 transition-colors cursor-pointer ${
                       sortMenuOpen
-                        ? "bg-white/[0.1] text-white"
-                        : "text-white/62 hover:text-white hover:bg-white/[0.06]"
+                        ? "bg-ink/[0.1] text-(color:--text-primary)"
+                        : "text-(color:--text-secondary) hover:text-(color:--text-primary) hover:bg-ink/[0.06]"
                     }`}
                   >
-                    <ArrowDownUp className="w-3 h-3 text-white/45 shrink-0" />
+                    <ArrowDownUp className="w-3 h-3 text-(color:--text-muted) shrink-0" />
                     <span className="hidden @[500px]:inline">
                       {t(currentSortLabel)}
                     </span>
                     <ChevronDown
-                      className={`w-3 h-3 text-white/35 transition-transform ${
+                      className={`w-3 h-3 text-(color:--text-muted)/80 transition-transform ${
                         sortMenuOpen ? "rotate-180" : ""
                       }`}
                     />
                   </button>
 
                   {sortMenuOpen && (
-                    <div className={`absolute right-0 top-full mt-2 z-40 w-[164px] ${POPOVER_SURFACE}`}>
+                    <div className={`absolute right-0 top-full mt-2 z-40 max-w-[calc(100cqw-16px)] ${MENU_SURFACE}`}>
                       {SORT_OPTIONS.map((opt) => (
                         <button
                           key={opt.id}
@@ -1202,7 +1202,7 @@ export function ModpackCatalogView({
                             setSortTouched(true);
                             setSortMenuOpen(false);
                           }}
-                          className={`${MENU_ITEM} justify-between h-7 text-[12px]`}
+                          className={`${MENU_ITEM} justify-between`}
                         >
                           <span>{t(opt.labelKey)}</span>
                           {sort === opt.id && (
@@ -1223,30 +1223,30 @@ export function ModpackCatalogView({
                   <button
                     type="button"
                     onClick={() => setSelectedLoader(null)}
-                    className="h-6 pl-2 pr-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-[11px] text-white/85 flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="h-6 pl-2 pr-1.5 rounded-md bg-ink/[0.06] hover:bg-ink/[0.1] border border-(--border-subtle) text-[11px] text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <LoaderIcon loader={selectedLoader} className="w-3 h-3" />
                     <span>{selectedLoader}</span>
-                    <X className="w-3 h-3 text-white/45" />
+                    <X className="w-3 h-3 text-(color:--text-muted)" />
                   </button>
                 )}
                 {selectedMcVersion && (
                   <button
                     type="button"
                     onClick={() => setSelectedMcVersion(null)}
-                    className="h-6 pl-2 pr-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-[11px] text-white/85 flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="h-6 pl-2 pr-1.5 rounded-md bg-ink/[0.06] hover:bg-ink/[0.1] border border-(--border-subtle) text-[11px] text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <Box className="w-3 h-3 text-white/45" />
+                    <Box className="w-3 h-3 text-(color:--text-muted)" />
                     <span className="font-mono tabular-nums">
                       {selectedMcVersion}
                     </span>
-                    <X className="w-3 h-3 text-white/45" />
+                    <X className="w-3 h-3 text-(color:--text-muted)" />
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={resetSideFilters}
-                  className="text-[11px] text-white/40 hover:text-white/80 px-1 transition-colors cursor-pointer"
+                  className="text-[11px] text-(color:--text-muted) hover:text-(color:--text-primary) px-1 transition-colors cursor-pointer"
                 >
                   {t("resetFilter")}
                 </button>
@@ -1271,24 +1271,24 @@ export function ModpackCatalogView({
                   {[1, 2, 3, 4, 5, 6].map((n) => (
                     <div
                       key={n}
-                      className="h-[64px] rounded-xl bg-white/[0.025] px-2 flex items-center gap-3"
+                      className="h-[64px] rounded-2xl bg-ink/[0.025] px-2 flex items-center gap-3"
                     >
-                      <div className="w-12 h-12 rounded-xl bg-white/[0.04] shrink-0" />
+                      <div className="w-12 h-12 rounded-xl bg-ink/[0.04] shrink-0" />
                       <div className="flex-1 space-y-2">
-                        <div className="h-3.5 w-40 rounded bg-white/[0.05]" />
-                        <div className="h-3 w-72 max-w-full rounded bg-white/[0.03]" />
+                        <div className="h-3.5 w-40 rounded bg-ink/[0.05]" />
+                        <div className="h-3 w-72 max-w-full rounded bg-ink/[0.03]" />
                       </div>
-                      <div className="w-20 h-7 rounded-lg bg-white/[0.04] shrink-0" />
+                      <div className="w-20 h-7 rounded-lg bg-ink/[0.04] shrink-0" />
                     </div>
                   ))}
                 </div>
               ) : isSearchError ? (
                 <div className="flex-1 min-h-[180px] flex flex-col items-center justify-center text-center px-4 py-8 gap-2.5">
-                  <AlertCircle className="w-5 h-5 text-red-400/80" />
-                  <p className="text-[13px] text-white/68">
+                  <AlertCircle className="w-5 h-5 text-tone-danger-icon" />
+                  <p className="text-[13px] text-(color:--text-secondary)">
                     {t("catalogError")}
                   </p>
-                  <p className="text-[11px] text-white/35 max-w-[320px] truncate">
+                  <p className="text-[11px] text-(color:--text-muted) max-w-[320px] truncate">
                     {searchError instanceof Error
                       ? searchError.message
                       : String(searchError)}
@@ -1296,7 +1296,7 @@ export function ModpackCatalogView({
                   <button
                     type="button"
                     onClick={() => void refetchSearch()}
-                    className="mt-1 h-7 px-3 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.09] text-[12px] text-white/85 flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="mt-1 h-7 px-3 rounded-lg bg-ink/[0.07] hover:bg-ink/[0.12] border border-(--border-subtle) text-[12px] text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <RefreshCw className="w-3 h-3" />
                     <span>{t("catalogRetry")}</span>
@@ -1304,10 +1304,10 @@ export function ModpackCatalogView({
                 </div>
               ) : allHits.length === 0 ? (
                 <div className="flex-1 min-h-[180px] flex flex-col items-center justify-center text-center px-4 py-8 gap-2">
-                  <div className="w-9 h-9 rounded-xl bg-white/[0.04] border border-white/[0.06] flex items-center justify-center text-white/32 mb-1">
+                  <div className="w-9 h-9 rounded-xl bg-ink/[0.04] border border-(--border-subtle) flex items-center justify-center text-(color:--text-muted) mb-1">
                     <Package className="w-4 h-4" />
                   </div>
-                  <p className="text-[13px] text-white/58">
+                  <p className="text-[13px] text-(color:--text-secondary)">
                     {t("modpackNoResults")}
                   </p>
                   {(rawQuery ||
@@ -1320,7 +1320,7 @@ export function ModpackCatalogView({
                         setRawQuery("");
                         resetSideFilters();
                       }}
-                      className="mt-1 h-7 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] text-[11.5px] text-white/75 hover:text-white transition-colors cursor-pointer"
+                      className="mt-1 h-7 px-3 rounded-lg bg-ink/[0.06] hover:bg-ink/[0.11] text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
                     >
                       {t("resetFilter")}
                     </button>
@@ -1328,7 +1328,7 @@ export function ModpackCatalogView({
                 </div>
               ) : (
                 <>
-                  <div className="divide-y divide-white/[0.045]">
+                  <div className="divide-y divide-(--border-subtle)">
                     {allHits.map((hit) => {
                       const hitLoaders = extractLoaders(hit.categories);
                       const latestMc = pickLatestMcVersion(hit.versions);
@@ -1358,7 +1358,7 @@ export function ModpackCatalogView({
                               openDetail(hit);
                             }
                           }}
-                          className="group px-2 py-2.5 hover:bg-white/[0.03] rounded-lg flex items-center gap-3 text-left transition-colors cursor-pointer"
+                          className="group px-2 py-2.5 hover:bg-ink/[0.03] rounded-2xl flex items-center gap-3 text-left transition-colors cursor-pointer"
                         >
                           <ModpackIcon
                             src={hit.iconUrl}
@@ -1367,26 +1367,26 @@ export function ModpackCatalogView({
 
                           <div className="min-w-0 flex-1">
                             <div className="flex items-baseline gap-1.5 min-w-0">
-                              <span className="text-[13px] font-medium text-(color:--text-primary) group-hover:text-white truncate">
+                              <span className="text-[13px] font-medium text-(color:--text-primary) truncate">
                                 {hit.title}
                               </span>
-                              <span className="text-[11px] text-white/32 truncate max-w-[40%] shrink">
+                              <span className="text-[11px] text-(color:--text-muted)/80 truncate max-w-[40%] shrink">
                                 {hit.author}
                               </span>
                             </div>
 
-                            <p className="text-[11.5px] text-white/48 truncate mt-0.5">
+                            <p className="text-[11.5px] text-(color:--text-muted) truncate mt-0.5">
                               {hit.description}
                             </p>
 
-                            <div className="flex items-center flex-wrap gap-x-2 gap-y-1 mt-1 text-[10.5px] text-white/38">
-                              <span className="inline-flex items-center gap-1 font-mono tabular-nums text-white/44">
+                            <div className="flex items-center flex-wrap gap-x-2 gap-y-1 mt-1 text-[10.5px] text-(color:--text-muted)">
+                              <span className="inline-flex items-center gap-1 font-mono tabular-nums text-(color:--text-muted)">
                                 <Download className="w-2.5 h-2.5" />
                                 {formatCompactNumber(hit.downloads)}
                               </span>
 
                               {latestMc && (
-                                <span className="font-mono tabular-nums text-white/46">
+                                <span className="font-mono tabular-nums text-(color:--text-muted)">
                                   {latestMc}
                                 </span>
                               )}
@@ -1394,7 +1394,7 @@ export function ModpackCatalogView({
                               {hitLoaders.map((l) => (
                                 <span
                                   key={l}
-                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.05] text-white/50 leading-none"
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-ink/[0.05] text-(color:--text-muted) leading-none"
                                 >
                                   <LoaderIcon
                                     loader={l}
@@ -1407,7 +1407,7 @@ export function ModpackCatalogView({
                               {visibleCats.map((cat) => (
                                 <span
                                   key={cat}
-                                  className="px-1.5 py-0.5 rounded bg-white/[0.035] text-white/38 leading-none"
+                                  className="px-1.5 py-0.5 rounded bg-ink/[0.035] text-(color:--text-muted) leading-none"
                                 >
                                   {cat}
                                 </span>
@@ -1422,7 +1422,7 @@ export function ModpackCatalogView({
                             <button
                               type="button"
                               onClick={() => void startInstall(hit, null)}
-                              className="h-7 px-3 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] active:bg-white/[0.12] text-white/90 hover:text-white text-[11.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+                              className="h-7 px-3 rounded-lg bg-ink/[0.08] hover:bg-ink/[0.15] active:bg-ink/[0.12] text-(color:--text-primary) text-[11.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
                             >
                               <Download className="w-3 h-3 shrink-0" />
                               <span>{t("modpackInstall")}</span>
@@ -1435,7 +1435,7 @@ export function ModpackCatalogView({
 
                   {/* Footer pagination */}
                   <div className="py-3 flex items-center justify-between gap-2 px-2">
-                    <span className="text-[11px] text-white/32 font-mono tabular-nums">
+                    <span className="text-[11px] text-(color:--text-muted)/80 font-mono tabular-nums">
                       {allHits.length} / {formatCompactNumber(totalHits)}{" "}
                       {t("modpackResultsCount")}
                       {isFetchingSearch && !isSearching ? " · …" : ""}
@@ -1446,7 +1446,7 @@ export function ModpackCatalogView({
                         type="button"
                         onClick={() => void handleLoadMore()}
                         disabled={loadingMore}
-                        className="h-7 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] disabled:opacity-45 text-[11.5px] text-white/80 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+                        className="h-7 px-3 rounded-lg bg-ink/[0.06] hover:bg-ink/[0.11] disabled:opacity-45 text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         {loadingMore && (
                           <Loader2 className="w-3 h-3 animate-spin" />

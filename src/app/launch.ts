@@ -97,7 +97,13 @@ export function launchInstanceSession(
         `[${now}] [rift] mods found: ${activeModsCount} active / ${mods.length} total`,
         ...(options?.quickPlaySingleplayer
           ? [`[${now}] [rift] quick play world: ${options.quickPlaySingleplayer}`]
-          : []),
+          : options?.quickPlayMultiplayer || instance.quickPlayServer
+            ? [
+                `[${now}] [rift] quick play server: ${
+                  options?.quickPlayMultiplayer || instance.quickPlayServer
+                }`,
+              ]
+            : []),
         ...(options?.allowOfflineFallback
           ? [`[${now}] [rift] offline fallback enabled`]
           : []),

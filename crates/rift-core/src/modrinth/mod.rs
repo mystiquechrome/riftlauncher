@@ -444,7 +444,8 @@ pub(crate) fn api_client() -> RiftResult<reqwest::Client> {
 pub(crate) fn download_client() -> RiftResult<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .user_agent(USER_AGENT)
-        .timeout(Duration::from_secs(120))
+        .connect_timeout(crate::http_retry::DOWNLOAD_CONNECT_TIMEOUT)
+        .read_timeout(crate::http_retry::DOWNLOAD_IDLE_TIMEOUT)
         .build()?)
 }
 
@@ -992,37 +993,38 @@ async fn download_version_jar(
         &version.project_id,
     );
     on_download_pct(0, &filename);
-    let mut resp = dl_client.get(&file.url).send().await?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        return Err(RiftError::Validation(format!(
-            "failed to download '{}' from Modrinth ({status})",
-            filename
-        )));
-    }
-
-    let total_bytes = resp.content_length().unwrap_or(file.size);
-    let mut bytes = Vec::with_capacity(total_bytes.min(32 * 1024 * 1024) as usize);
-    let mut downloaded: u64 = 0;
-    let mut last_pct: u8 = 0;
-    let mut last_emit = Instant::now();
-
-    while let Some(chunk) = resp.chunk().await? {
-        bytes.extend_from_slice(&chunk);
-        downloaded += chunk.len() as u64;
-        if total_bytes > 0 {
-            let pct = ((downloaded as f64 / total_bytes as f64) * 100.0)
-                .round()
-                .clamp(0.0, 100.0) as u8;
-            if (pct >= last_pct + 2 && last_emit.elapsed() >= Duration::from_millis(45))
-                || (pct == 100 && last_pct != 100)
-            {
-                last_pct = pct;
-                last_emit = Instant::now();
-                on_download_pct(pct, &filename);
+    let progress_state = std::sync::Mutex::new((0u8, Instant::now()));
+    let on_progress = |p: crate::http_retry::DownloadProgress| {
+        if let Some(total) = p.total_bytes {
+            if total > 0 {
+                let pct = ((p.downloaded_bytes as f64 / total as f64) * 100.0)
+                    .round()
+                    .clamp(0.0, 100.0) as u8;
+                if let Ok(mut guard) = progress_state.lock() {
+                    if p.reset {
+                        *guard = (pct, Instant::now());
+                        on_download_pct(pct, &filename);
+                    } else if (pct >= guard.0.saturating_add(2)
+                        && guard.1.elapsed() >= Duration::from_millis(45))
+                        || (pct == 100 && guard.0 != 100)
+                    {
+                        *guard = (pct, Instant::now());
+                        on_download_pct(pct, &filename);
+                    }
+                }
             }
         }
-    }
+    };
+    let bytes = crate::http_retry::download_bytes_resumable(
+        dl_client,
+        &file.url,
+        (file.size > 0).then_some(file.size),
+        None,
+        &filename,
+        false,
+        Some(&on_progress),
+    )
+    .await?;
 
     verify_hash_hex(&bytes, file.sha512.as_deref(), file.sha1.as_deref())?;
 
@@ -1651,34 +1653,37 @@ pub async fn install_content_pack(
     );
 
     emit(14);
-    let mut resp = dl.get(&file.url).send().await?;
-    if !resp.status().is_success() {
-        return Err(RiftError::Validation(format!(
-            "failed to download '{}' from Modrinth ({})",
-            filename,
-            resp.status()
-        )));
-    }
-
-    let total_bytes = resp.content_length().unwrap_or(file.size);
-    let mut bytes = Vec::with_capacity(total_bytes.min(32 * 1024 * 1024) as usize);
-    let mut downloaded: u64 = 0;
-    let mut last_pct: u8 = 14;
-    let mut last_emit = Instant::now();
-
-    while let Some(chunk) = resp.chunk().await? {
-        bytes.extend_from_slice(&chunk);
-        downloaded += chunk.len() as u64;
-        if total_bytes > 0 {
-            let pct = 14 + (((downloaded as f64 / total_bytes as f64) * 80.0).round() as u8);
-            if (pct >= last_pct + 2 && last_emit.elapsed() >= Duration::from_millis(45)) || pct >= 94
-            {
-                last_pct = pct.min(94);
-                last_emit = Instant::now();
-                emit(last_pct);
+    let progress_state = std::sync::Mutex::new((14u8, Instant::now()));
+    let on_progress = |p: crate::http_retry::DownloadProgress| {
+        if let Some(total) = p.total_bytes {
+            if total > 0 {
+                let pct = (14 + (((p.downloaded_bytes as f64 / total as f64) * 80.0).round() as u8))
+                    .min(94);
+                if let Ok(mut guard) = progress_state.lock() {
+                    if p.reset {
+                        *guard = (pct, Instant::now());
+                        emit(pct);
+                    } else if (pct >= guard.0.saturating_add(2)
+                        && guard.1.elapsed() >= Duration::from_millis(45))
+                        || (pct >= 94 && guard.0 < 94)
+                    {
+                        *guard = (pct, Instant::now());
+                        emit(pct);
+                    }
+                }
             }
         }
-    }
+    };
+    let bytes = crate::http_retry::download_bytes_resumable(
+        &dl,
+        &file.url,
+        (file.size > 0).then_some(file.size),
+        None,
+        &filename,
+        false,
+        Some(&on_progress),
+    )
+    .await?;
 
     verify_hash_hex(&bytes, file.sha512.as_deref(), file.sha1.as_deref())?;
 

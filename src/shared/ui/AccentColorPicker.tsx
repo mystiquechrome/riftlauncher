@@ -266,8 +266,8 @@ export function AccentColorPicker({
                 aria-pressed={active}
                 className={`${dotClass} rounded-full transition-opacity cursor-pointer ${
                   active
-                    ? `opacity-100 ring-white ${ringClass} ${ringOffsetClass}`
-                    : "opacity-60 hover:opacity-100"
+                    ? `opacity-100 ring-ink ${ringClass} ${ringOffsetClass}`
+                    : "opacity-65 hover:opacity-100"
                 }`}
                 style={{ backgroundColor: c }}
               />
@@ -286,10 +286,10 @@ export function AccentColorPicker({
               size === "md" ? "rounded-[6px]" : "rounded-[4px]"
             } border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
               !isPreset
-                ? `bg-(--bg-control) border-white/[0.12] text-white ring-white ${ringClass} ${ringOffsetClass}`
+                ? `bg-(--bg-control) border-(--border-default) text-(color:--text-primary) ring-ink ${ringClass} ${ringOffsetClass}`
                 : open
-                  ? "bg-white/[0.11] border-white/[0.24] text-white"
-                  : "bg-white/[0.05] border-white/[0.11] text-white/50 hover:text-white/90 hover:border-white/[0.2]"
+                  ? "bg-ink/[0.11] border-(--border-strong) text-(color:--text-primary)"
+                  : "bg-ink/[0.05] border-(--border-default) text-(color:--text-muted) hover:text-(color:--text-primary) hover:border-(--border-strong)"
             }`}
           >
             {!isPreset ? (
@@ -314,8 +314,9 @@ export function AccentColorPicker({
         createPortal(
           <div
             ref={popoverRef}
+            data-accent-picker-popover="true"
             style={{ top: popoverPos.top, left: popoverPos.left }}
-            className="fixed z-[60] w-[224px] rounded-[12px] bg-(--bg-elevated) border border-white/[0.12] p-3 shadow-[0_14px_36px_rgba(0,0,0,0.6)] space-y-2.5 popover-enter"
+            className="fixed z-[60] w-[224px] rounded-[12px] bg-(--bg-elevated) border border-(--border-default) p-3 shadow-(--shadow-popover) space-y-2.5 popover-enter"
           >
             {/* 2D Saturation / Value square */}
             <div
@@ -332,7 +333,7 @@ export function AccentColorPicker({
                   updateSvFromPointer(e.clientX, e.clientY);
                 }
               }}
-              className="relative h-[118px] w-full rounded-[8px] overflow-hidden cursor-crosshair select-none touch-none border border-white/[0.08]"
+              className="relative h-[118px] w-full rounded-[8px] overflow-hidden cursor-crosshair select-none touch-none border border-(--border-subtle)"
               style={{ backgroundColor: hueColor }}
             >
               <div
@@ -372,7 +373,7 @@ export function AccentColorPicker({
                   updateHueFromPointer(e.clientX);
                 }
               }}
-              className="relative h-2.5 w-full rounded-full cursor-pointer select-none touch-none border border-white/[0.08]"
+              className="relative h-2.5 w-full rounded-full cursor-pointer select-none touch-none border border-(--border-subtle)"
               style={{
                 background:
                   "linear-gradient(to right, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)",
@@ -402,7 +403,7 @@ export function AccentColorPicker({
                     }}
                     className={`w-4 h-4 rounded-full transition-opacity cursor-pointer ${
                       active
-                        ? "opacity-100 ring-[1.5px] ring-white ring-offset-1 ring-offset-(color:--bg-elevated)"
+                        ? "opacity-100 ring-[1.5px] ring-ink ring-offset-1 ring-offset-(color:--bg-elevated)"
                         : "opacity-75 hover:opacity-100"
                     }`}
                     style={{ backgroundColor: swatch }}
@@ -414,7 +415,7 @@ export function AccentColorPicker({
             {/* Hex input + live preview */}
             <div className="flex items-center gap-2">
               <div
-                className="w-7 h-7 rounded-[7px] border border-white/[0.12] shrink-0"
+                className="w-7 h-7 rounded-lg border border-(--border-default) shrink-0"
                 style={{ backgroundColor: value }}
               />
               <input
@@ -432,7 +433,7 @@ export function AccentColorPicker({
                 maxLength={7}
                 spellCheck={false}
                 placeholder={value}
-                className="flex-1 min-w-0 h-7 px-2.5 rounded-[7px] bg-(--bg-recessed) border border-(--border-subtle) text-[12px] font-mono text-(color:--text-primary) placeholder:text-white/25 focus:outline-none focus:border-(--border-strong)"
+                className="flex-1 min-w-0 h-7 px-2.5 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[12px] font-mono text-(color:--text-primary) placeholder:text-(color:--text-muted)/50 focus:outline-none focus:border-(--border-strong)"
               />
             </div>
           </div>,

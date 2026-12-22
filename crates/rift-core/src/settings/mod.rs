@@ -8,6 +8,7 @@ pub const MIN_UI_SCALE: f64 = 0.85;
 pub const MAX_UI_SCALE: f64 = 1.25;
 pub const DEFAULT_UI_SCALE: f64 = 1.1;
 pub const DEFAULT_ACCENT_COLOR: &str = "#cfe391";
+pub const DEFAULT_THEME: &str = "dark";
 
 pub fn clamp_ui_scale(scale: f64) -> f64 {
     if !scale.is_finite() {
@@ -30,6 +31,8 @@ pub struct AppSettings {
     pub ui_scale: f64,
     #[serde(default = "default_accent_color")]
     pub accent_color: String,
+    #[serde(default = "default_theme")]
+    pub theme: String,
     pub data_dir: String,
 }
 
@@ -43,6 +46,19 @@ fn default_ui_scale() -> f64 {
 
 fn default_accent_color() -> String {
     DEFAULT_ACCENT_COLOR.to_owned()
+}
+
+fn default_theme() -> String {
+    DEFAULT_THEME.to_owned()
+}
+
+pub fn normalize_theme(theme: &str) -> Option<String> {
+    match theme.trim().to_ascii_lowercase().as_str() {
+        "dark" => Some("dark".to_owned()),
+        "light" => Some("light".to_owned()),
+        "system" => Some("system".to_owned()),
+        _ => None,
+    }
 }
 
 fn normalize_accent_color(color: &str) -> Option<String> {
@@ -61,6 +77,7 @@ impl AppSettings {
             language: default_language(),
             ui_scale: default_ui_scale(),
             accent_color: default_accent_color(),
+            theme: default_theme(),
             data_dir: paths.root.to_string_lossy().to_string(),
         }
     }
@@ -79,6 +96,8 @@ pub struct UpdateSettingsInput {
     pub ui_scale: Option<f64>,
     #[serde(default)]
     pub accent_color: Option<String>,
+    #[serde(default)]
+    pub theme: Option<String>,
 }
 
 const SETTINGS_KEY: &str = "app_settings";
@@ -101,6 +120,7 @@ fn read_settings(conn: &Connection, paths: &AppPaths) -> RiftResult<AppSettings>
             parsed.ui_scale = clamp_ui_scale(parsed.ui_scale);
             parsed.accent_color =
                 normalize_accent_color(&parsed.accent_color).unwrap_or_else(default_accent_color);
+            parsed.theme = normalize_theme(&parsed.theme).unwrap_or_else(default_theme);
             parsed.data_dir = paths.root.to_string_lossy().to_string();
             return Ok(parsed);
         }
@@ -144,6 +164,9 @@ pub fn save_settings(
         }
         if let Some(color) = input.accent_color.as_deref().and_then(normalize_accent_color) {
             settings.accent_color = color;
+        }
+        if let Some(theme) = input.theme.as_deref().and_then(normalize_theme) {
+            settings.theme = theme;
         }
         persist_settings(conn, &settings)?;
         Ok(settings)
@@ -189,6 +212,7 @@ mod tests {
         let parsed: AppSettings = serde_json::from_str(legacy).expect("valid legacy settings");
         assert_eq!(parsed.ui_scale, DEFAULT_UI_SCALE);
         assert_eq!(parsed.accent_color, DEFAULT_ACCENT_COLOR);
+        assert_eq!(parsed.theme, DEFAULT_THEME);
         assert_eq!(parsed.language, "ru");
     }
 }

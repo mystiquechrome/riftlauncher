@@ -1,35 +1,28 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { BoxIcon } from "@solar-icons/react/linear/box";
+import { MagnifierIcon } from "@solar-icons/react/linear/magnifier";
+import { UsersGroupRoundedIcon } from "@solar-icons/react/linear/users-group-rounded";
+import { VideocameraIcon } from "@solar-icons/react/linear/videocamera";
+import * as MenuIcon from "@/shared/ui/menuIcons";
+import { FixedMenu } from "@/shared/ui/FixedMenu";
 import {
-  Bell,
   BellOff,
   Check,
   CheckCheck,
-  ChevronRight,
   Gamepad2,
-  MessageCircle,
-  Search,
   Star,
-  User,
-  UserMinus,
-  Users,
   X,
 } from "@/shared/ui/icons";
 import type { Account } from "@/shared/types";
-import { getFixedMenuCoords } from "@/shared/zoom";
+import { getFixedPoint } from "@/shared/zoom";
 import { useLauncherStore, useT } from "@/app/store";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
+import { SidebarShell } from "@/shared/ui/SidebarPrimitives";
 import {
-  SidebarIconButton,
-  SidebarShell,
-} from "@/shared/ui/SidebarPrimitives";
-import {
-  MENU_DIVIDER,
   MENU_ITEM,
   MENU_ITEM_DANGER,
-  POPOVER_SURFACE,
-  sidebarItemClass,
 } from "@/shared/ui/ui";
 import { PlayerAvatar } from "@/features/players/PlayerAvatar";
 import { DEMO_HEADS } from "@/features/players/demoArt";
@@ -97,8 +90,8 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
     }
   }, [searchOpen]);
 
-  function closeSearch(restoreFocus: boolean) {
-    restoreSearchFocus.current = restoreFocus;
+  function closeSearch() {
+    restoreSearchFocus.current = true;
     setSearchOpen(false);
     setSearch("");
   }
@@ -211,7 +204,7 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
     if (draft) {
       return (
         <span>
-          <span className="text-rose-400/90 font-medium">
+          <span className="dark:text-rose-400/90 light:text-rose-600 font-medium">
             {lang === "ru" ? "черновик: " : "draft: "}
           </span>
           <span className="text-(color:--text-secondary)">{draft}</span>
@@ -221,23 +214,29 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
     const unread = unreadByPeer[friend.id] ?? 0;
     const lastMsg = lastMessageByPeer[friend.id];
     if (lastMsg) {
-      const prefix =
-        lastMsg.senderId === "me" ? (lang === "ru" ? "вы: " : "you: ") : "";
+      const Receipt = lastMsg.read ? CheckCheck : Check;
+      const Attachment = lastMsg.sharedPackId ? BoxIcon : lastMsg.videoUrl ? VideocameraIcon : null;
       const preview =
         lastMsg.text ||
         (lastMsg.sharedPackId
-          ? `📦 ${packs.find((p) => p.id === lastMsg.sharedPackId)?.name ?? t("playersPacksSection")}`
+          ? packs.find((p) => p.id === lastMsg.sharedPackId)?.name ?? t("playersPacksSection")
           : lastMsg.videoUrl
-            ? `🎬 ${t("playersChatVideoLabel")}`
+            ? t("playersChatVideoLabel")
             : lastMsg.sharedPostId
               ? t("playersWallSharedPost")
               : t("playersWallAttachImage"));
       return (
-        <span className={unread > 0 ? "text-white/85 font-medium" : ""}>
-          {prefix && (
-            <span className="text-(color:--text-secondary)">{prefix}</span>
+        <span className="flex items-center gap-1">
+          {lastMsg.senderId === "me" && (
+            <>
+              <span className="sr-only">{lang === "ru" ? "вы: " : "you: "}</span>
+              <Receipt aria-hidden="true" className={`size-3.5 shrink-0 ${lastMsg.read ? "text-accent-text" : ""}`} />
+            </>
           )}
-          {preview}
+          {Attachment && <Attachment aria-hidden="true" strokeWidth={1.8} className="size-3.5 shrink-0" />}
+          <span className={`truncate ${unread > 0 ? "text-(color:--text-primary) font-medium" : ""}`}>
+            {preview}
+          </span>
         </span>
       );
     }
@@ -260,10 +259,11 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
         <button
           type="button"
           onClick={() => openPlayerProfile("me")}
+          inert={searchOpen}
           aria-current={isMyProfileSelected ? "true" : undefined}
           aria-label={profileLabel}
           title={profileLabel}
-          className="group h-full min-w-0 flex items-center gap-1 rounded-xl pl-1 pr-0.5 text-left cursor-pointer"
+          className="h-full min-w-0 flex items-center gap-2 rounded-xl pl-1.5 pr-0.5 text-left hover:bg-ink/[0.04] transition-colors cursor-pointer"
         >
           <PlayerAvatar
             username={myUsername}
@@ -271,17 +271,13 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
             skinHeadData={DEMO_HEADS.selfFallback}
             customAvatarData={myProfile.customAvatarData}
             size="sm"
-            className="size-9!"
+            className="size-9! border-0"
             presence={myProfile.presence}
             showPresenceDot
           />
           <span className="truncate text-[13px] font-semibold text-(color:--text-primary)">
             {myUsername}
           </span>
-          <ChevronRight
-            aria-hidden="true"
-            className="size-2.5 text-(color:--text-muted) transition-colors group-hover:text-(color:--text-primary)"
-          />
         </button>
 
         <div
@@ -295,11 +291,11 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
             ) {
               event.preventDefault();
               event.stopPropagation();
-              closeSearch(true);
+              closeSearch();
             }
           }}
         >
-          <Search aria-hidden="true" className="players-sidebar-search-icon" />
+          <MagnifierIcon aria-hidden="true" strokeWidth={1.8} className="players-sidebar-search-icon" />
           <button
             ref={searchButtonRef}
             type="button"
@@ -309,7 +305,7 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
             aria-expanded={searchOpen}
             title={searchLabel}
             onClick={() => setSearchOpen(true)}
-            className="absolute inset-0 rounded-[inherit] cursor-pointer"
+            className="absolute inset-0 rounded-[inherit] cursor-pointer focus-visible:outline-none"
           />
           <div id={searchId} inert={!searchOpen} className="players-sidebar-search-body">
             <input
@@ -325,35 +321,32 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
             />
             <button
               type="button"
-              onClick={() => closeSearch(true)}
+              onClick={closeSearch}
               aria-label={t("close")}
               title={t("close")}
-              className="size-6 shrink-0 grid place-items-center rounded-lg hover:bg-(--bg-control) hover:text-(color:--text-primary) transition-colors cursor-pointer"
+              className="size-6 shrink-0 grid place-items-center rounded-[4px] hover:bg-(--bg-control) hover:text-(color:--text-primary) transition-colors cursor-pointer"
             >
               <X aria-hidden="true" className="size-3.5" />
             </button>
           </div>
         </div>
 
-        <SidebarIconButton
-          className="players-sidebar-friends"
-          activeTone={isFriendsSelected ? "selected" : "none"}
-          onClick={() => {
-            closeSearch(false);
-            openFriends();
-          }}
+        <button
+          type="button"
+          inert={searchOpen}
+          className="players-sidebar-friends grid place-items-center cursor-pointer transition-colors"
+          onClick={openFriends}
           aria-current={isFriendsSelected ? "page" : undefined}
           title={t("playersFriends")}
           aria-label={t("playersFriends")}
         >
-          <Users aria-hidden="true" />
-        </SidebarIconButton>
+          <UsersGroupRoundedIcon aria-hidden="true" strokeWidth={1.8} />
+        </button>
       </header>
 
       <ScrollArea
-        className="flex-1 min-h-0"
-        viewportClassName="py-0.5 pr-1"
-        contentClassName="gap-1.5"
+        className="flex-1 min-h-0 -mr-2"
+        viewportClassName="py-0.5 pr-2"
         trackInset={4}
         fadeEdges
       >
@@ -423,7 +416,7 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
                       }}
                       title={t("playersDeclineRequest")}
                       aria-label={t("playersDeclineRequest")}
-                      className="w-5.5 h-5.5 rounded-md bg-white/[0.07] text-white/65 hover:text-white hover:bg-white/[0.14] flex items-center justify-center transition-colors cursor-pointer"
+                      className="w-5.5 h-5.5 rounded-md bg-ink/[0.07] text-(color:--text-secondary) hover:text-(color:--text-primary) hover:bg-ink/[0.14] flex items-center justify-center transition-colors cursor-pointer"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -434,7 +427,7 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
           </div>
         )}
 
-        {/* Unified Telegram-style friends & chats list */}
+        {/* Friends and recent chats */}
         {visibleFriends.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center px-3 py-8">
             <div className="text-[12px] font-medium text-(color:--text-secondary)">
@@ -461,6 +454,7 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
                 role="button"
                 tabIndex={0}
                 data-selected={isSelected}
+                aria-current={isSelected ? "true" : undefined}
                 onClick={() => openPlayerChat(friend.id)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
@@ -470,30 +464,27 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  const { x, y } = getFixedMenuCoords(e, 188, 200);
+                  const { x, y } = getFixedPoint(e);
                   setContextMenu({ player: friend, x, y });
                 }}
-                className={`group relative w-full px-2.5 py-2 text-left flex items-center gap-2.5 ${sidebarItemClass(isSelected)} ${
-                  isSelected
-                    ? "text-(color:--text-primary)"
-                    : "text-(color:--text-secondary) hover:text-(color:--text-primary)"
-                }`}
+                className="players-sidebar-chat relative w-full flex items-center gap-2.5 rounded-xl pl-1.5 pr-2 py-2.5 cursor-pointer transition-colors"
               >
                 <PlayerAvatar
                   username={friend.username}
                   skinHeadData={friend.skinHeadData}
                   customAvatarData={friend.customAvatarData}
                   size="sm"
+                  className="size-9! border-0"
                   presence={friend.presence}
                   showPresenceDot
-                  ringClass="ring-(color:--bg-panel) group-data-[selected=true]:ring-(color:--bg-selected)"
+                  ringClass="ring-(color:--chat-bg)"
                 />
 
                 <div className="min-w-0 flex-1">
                   {/* Top row: username + indicators | message time */}
                   <div className="flex items-center justify-between gap-1.5 min-w-0">
                     <div className="flex items-center gap-1 min-w-0">
-                      <span className="text-[12.5px] font-medium text-(color:--text-primary) truncate leading-tight">
+                      <span className="text-[13px] font-medium text-(color:--text-primary) truncate leading-[17px]">
                         {friend.username}
                       </span>
                       {showGameBadge && (
@@ -505,39 +496,31 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
                         </span>
                       )}
                       {friend.isFavorite && (
-                        <Star className="w-2.5 h-2.5 text-amber-400/80 fill-amber-400/80 shrink-0" />
+                        <Star className="w-2.5 h-2.5 text-tone-warn-icon/85 fill-current shrink-0" />
                       )}
                       {friend.isMuted && (
-                        <BellOff className="w-2.5 h-2.5 text-white/30 shrink-0" />
+                        <BellOff className="w-2.5 h-2.5 text-(color:--text-subtle) shrink-0" />
                       )}
                     </div>
 
                     {lastMsg && (
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        {lastMsg.senderId === "me" &&
-                          (lastMsg.read ? (
-                            <CheckCheck className="w-3 h-3 shrink-0 text-accent-text" />
-                          ) : (
-                            <Check className="w-3 h-3 shrink-0 text-white/40" />
-                          ))}
-                        <span className="text-[10px] tabular-nums text-(color:--text-muted)/75 leading-none">
-                          {formatChatListTime(lastMsg.createdAt, lang)}
-                        </span>
-                      </div>
+                      <span className="shrink-0 text-[10.5px] tabular-nums text-(color:--text-muted) leading-none">
+                        {formatChatListTime(lastMsg.createdAt, lang)}
+                      </span>
                     )}
                   </div>
 
                   {/* Bottom row: last message / status | unread badge */}
                   <div className="flex items-center justify-between gap-2 mt-0.5 min-w-0">
-                    <div className="text-[11px] text-(color:--text-muted) truncate leading-tight min-w-0 flex-1">
+                    <div className="text-[11.5px] text-(color:--text-muted) truncate leading-4 min-w-0 flex-1">
                       {renderFriendSubline(friend)}
                     </div>
 
                     {unread > 0 && (
                       <span
-                        className={`min-w-[17px] h-[17px] px-1 rounded-full text-[10px] font-semibold tabular-nums flex items-center justify-center shrink-0 leading-none ${
+                        className={`min-w-[17px] h-[17px] px-1 rounded-[6px] text-[10px] font-semibold tabular-nums flex items-center justify-center shrink-0 leading-none ${
                           friend.isMuted
-                            ? "bg-white/[0.12] text-white/75"
+                            ? "bg-ink/[0.12] text-(color:--text-secondary)"
                             : "bg-accent text-on-accent"
                         }`}
                       >
@@ -555,13 +538,9 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
       {/* Right-click context menu */}
       {contextMenu &&
         createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            style={{ top: contextMenu.y, left: contextMenu.x }}
-            className={`fixed z-50 w-[188px] ${POPOVER_SURFACE}`}
-          >
+          <FixedMenu ref={menuRef} point={contextMenu}>
             <button
+              role="menuitem"
               type="button"
               onClick={() => {
                 const id = contextMenu.player.id;
@@ -570,10 +549,11 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
               }}
               className={MENU_ITEM}
             >
-              <MessageCircle className="w-3.5 h-3.5 text-accent-text" />
+              <MenuIcon.MessageCircle className="text-(color:--text-muted)" />
               <span>{t("playersMessage")}</span>
             </button>
             <button
+              role="menuitem"
               type="button"
               onClick={() => {
                 const id = contextMenu.player.id;
@@ -582,10 +562,11 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
               }}
               className={MENU_ITEM}
             >
-              <User className="w-3.5 h-3.5 text-(color:--text-muted)" />
+              <MenuIcon.User className="text-(color:--text-muted)" />
               <span>{t("playersOpenProfile")}</span>
             </button>
             <button
+              role="menuitem"
               type="button"
               onClick={() => {
                 const id = contextMenu.player.id;
@@ -595,17 +576,18 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
               className={MENU_ITEM}
             >
               <Star
-                className={`w-3.5 h-3.5 ${
+                className={
                   contextMenu.player.isFavorite
-                    ? "text-amber-400 fill-amber-400"
+                    ? "text-tone-warn-icon fill-current"
                     : "text-(color:--text-muted)"
-                }`}
+                }
               />
-              <span className="truncate">
+              <span>
                 {contextMenu.player.isFavorite ? t("removeFav") : t("addFav")}
               </span>
             </button>
             <button
+              role="menuitem"
               type="button"
               onClick={() => {
                 const id = contextMenu.player.id;
@@ -615,9 +597,9 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
               className={MENU_ITEM}
             >
               {contextMenu.player.isMuted ? (
-                <Bell className="w-3.5 h-3.5 text-(color:--text-muted)" />
+                <MenuIcon.Bell className="text-(color:--text-muted)" />
               ) : (
-                <BellOff className="w-3.5 h-3.5 text-(color:--text-muted)" />
+                <MenuIcon.BellOff className="text-(color:--text-muted)" />
               )}
               <span>
                 {contextMenu.player.isMuted
@@ -625,8 +607,8 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
                   : t("playersMute")}
               </span>
             </button>
-            <div className={MENU_DIVIDER} />
             <ConfirmMorphMenuItem
+              role="menuitem"
               onConfirm={() => {
                 const target = contextMenu.player;
                 setContextMenu(null);
@@ -635,10 +617,10 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
               }}
               label={t("playersRemoveFriend")}
               confirmLabel={lang === "ru" ? "точно удалить?" : "confirm remove?"}
-              icon={<UserMinus className="w-3.5 h-3.5 shrink-0" />}
+              icon={<MenuIcon.UserMinus />}
               className={MENU_ITEM_DANGER}
             />
-          </div>,
+          </FixedMenu>,
           document.body
         )}
     </SidebarShell>

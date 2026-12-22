@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import * as MenuIcon from "@/shared/ui/menuIcons";
+import { FixedMenu } from "@/shared/ui/FixedMenu";
 import {
   Check,
   Download,
@@ -8,7 +10,6 @@ import {
   Plus,
   Shirt,
   Star,
-  Trash2,
   Upload,
 } from "@/shared/ui/icons";
 import { riftApi } from "@/shared/api/rift";
@@ -25,19 +26,11 @@ import {
   SidebarShell,
 } from "@/shared/ui/SidebarPrimitives";
 import {
-  BTN_SECONDARY_SM,
-  INPUT_SM,
-  MENU_DIVIDER,
   MENU_ITEM,
   MENU_ITEM_DANGER,
-  POPOVER_SURFACE,
   sidebarItemClass,
 } from "@/shared/ui/ui";
-import {
-  getFixedAnchorRect,
-  getFixedMenuCoords,
-  getFixedViewportSize,
-} from "@/shared/zoom";
+import { getFixedPoint } from "@/shared/zoom";
 
 interface SkinsSidebarProps {
   activeAccount: Account | null;
@@ -47,11 +40,6 @@ interface ContextMenuState {
   skin: SkinEntry;
   x: number;
   y: number;
-}
-
-interface PopoverCoords {
-  left: number;
-  top: number;
 }
 
 function downloadSkinPng(skin: SkinEntry) {
@@ -77,7 +65,6 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
   const [addOpen, setAddOpen] = useState(false);
-  const [addPos, setAddPos] = useState<PopoverCoords | null>(null);
   const [nickInput, setNickInput] = useState("");
 
   const menuRef = useRef<HTMLDivElement>(null);
@@ -157,22 +144,6 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", onResize);
     };
-  }, [addOpen]);
-
-  const toggleAddPopover = useCallback(() => {
-    if (addOpen) {
-      setAddOpen(false);
-      return;
-    }
-    const btn = addBtnRef.current;
-    if (btn) {
-      const rect = getFixedAnchorRect(btn);
-      const vp = getFixedViewportSize();
-      const popW = 264;
-      const left = Math.max(10, Math.min(rect.right - popW, vp.width - popW - 10));
-      setAddPos({ left, top: rect.bottom + 6 });
-    }
-    setAddOpen(true);
   }, [addOpen]);
 
   const commitProfileState = useCallback(
@@ -293,7 +264,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
               ref={addBtnRef}
               activeTone={addOpen ? "selected" : "none"}
               disabled={!accountId}
-              onClick={toggleAddPopover}
+              onClick={() => setAddOpen((open) => !open)}
               title={t("skinsAddBtn")}
               aria-label={t("skinsAddBtn")}
               aria-expanded={addOpen}
@@ -316,7 +287,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
       {/* Wardrobe grid */}
       {accountId && !profileState ? null : skins.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center px-3 py-6">
-          <div className="w-10 h-10 rounded-xl bg-white/[0.04] flex items-center justify-center text-white/30 mb-2.5">
+          <div className="w-10 h-10 rounded-xl bg-ink/[0.04] flex items-center justify-center text-(color:--text-subtle) mb-2.5">
             <Shirt className="w-4.5 h-4.5" />
           </div>
           <div className="text-[12.5px] font-medium text-(color:--text-secondary)">
@@ -325,8 +296,8 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
           <button
             type="button"
             disabled={!accountId}
-            onClick={toggleAddPopover}
-            className="mt-3.5 h-8 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] text-[12px] leading-none font-medium text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
+            onClick={() => setAddOpen((open) => !open)}
+            className="mt-3.5 h-8 px-3 rounded-xl bg-ink/[0.06] hover:bg-ink/[0.11] text-[12px] leading-none font-medium text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{t("skinsAddBtn")}</span>
@@ -375,7 +346,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
                   }}
                   onContextMenu={(e) => {
                     e.preventDefault();
-                    const { x, y } = getFixedMenuCoords(e, 184, 168);
+                    const { x, y } = getFixedPoint(e);
                     setContextMenu({ skin, x, y });
                   }}
                   onKeyDown={(e) => {
@@ -410,10 +381,10 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
                         ? t("skinsUnfavorite")
                         : t("skinsFavorite")
                     }
-                    className={`w-5 h-5 rounded-md flex items-center justify-center absolute top-1.5 right-1.5 transition-opacity cursor-pointer ${
+                    className={`w-5 h-5 rounded-[5px] flex items-center justify-center absolute top-1.5 right-1.5 transition-opacity cursor-pointer ${
                       skin.isFavorite
-                        ? "opacity-100 text-amber-300"
-                        : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-white/35 hover:text-white/80"
+                        ? "opacity-100 text-tone-warn"
+                        : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-(color:--text-muted)/70 hover:text-(color:--text-primary)"
                     }`}
                   >
                     <Star
@@ -449,13 +420,8 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
 
       {/* Unified "+" Add Skin popover */}
       {addOpen &&
-        addPos &&
         createPortal(
-          <div
-            ref={addPopoverRef}
-            style={{ left: addPos.left, top: addPos.top }}
-            className={`fixed z-50 w-[264px] ${POPOVER_SURFACE}`}
-          >
+          <FixedMenu ref={addPopoverRef} anchorRef={addBtnRef} role="group" className="z-50 min-w-[min(248px,90vw)]">
             <button
               type="button"
               onClick={() => {
@@ -464,14 +430,12 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
               }}
               className={`${MENU_ITEM} h-8.5`}
             >
-              <Upload className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
-              <span className="truncate">{t("skinsChooseFile")}</span>
+              <Upload className="text-(color:--text-muted) shrink-0" />
+              <span>{t("skinsChooseFile")}</span>
               <span className="ml-auto text-[11px] text-(color:--text-muted)/60 shrink-0">
                 {t("skinsOrDrop")}
               </span>
             </button>
-
-            <div className={MENU_DIVIDER} />
 
             <div className="px-2.5 pt-1 pb-1 text-[11px] text-(color:--text-muted)">
               {t("skinsFromPlayerLabel")}
@@ -479,7 +443,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
 
             <form
               onSubmit={handleImportNickSubmit}
-              className="px-1.5 pb-1.5 flex items-center gap-1.5"
+              className="pt-0.5 flex items-center gap-1.5"
             >
               <input
                 type="text"
@@ -487,7 +451,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
                 onChange={(e) => setNickInput(e.target.value)}
                 placeholder={t("skinsImportNickPlaceholder")}
                 maxLength={16}
-                className={`flex-1 min-w-0 ${INPUT_SM}`}
+                className="flex-1 min-w-0 h-8 px-2.5 rounded-[7px] bg-(--bg-recessed) border border-(--border-subtle) hover:border-(--border-default) focus:border-(--border-strong) text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors"
               />
               <button
                 type="submit"
@@ -496,7 +460,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
                   nickInput.trim().length < 3 ||
                   importNickMutation.isPending
                 }
-                className={`${BTN_SECONDARY_SM} shrink-0`}
+                className="h-8 px-2.5 rounded-[7px] bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-secondary) hover:text-(color:--text-primary) text-[12px] leading-none font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none shrink-0"
               >
                 {importNickMutation.isPending ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -505,21 +469,17 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
                 )}
               </button>
             </form>
-          </div>,
+          </FixedMenu>,
           document.body
         )}
 
       {/* Right-click context menu */}
       {contextMenu &&
         createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            style={{ left: contextMenu.x, top: contextMenu.y }}
-            className={`fixed z-50 w-[184px] ${POPOVER_SURFACE}`}
-          >
+          <FixedMenu ref={menuRef} point={contextMenu}>
             {!contextMenu.skin.isActive && (
               <button
+                role="menuitem"
                 type="button"
                 onClick={() => {
                   const s = contextMenu.skin;
@@ -528,11 +488,12 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
                 }}
                 className={MENU_ITEM}
               >
-                <Check className="w-3.5 h-3.5 text-accent-text" />
+                <Check className="text-(color:--text-muted)" />
                 <span>{t("skinsWear")}</span>
               </button>
             )}
             <button
+              role="menuitem"
               type="button"
               onClick={() => {
                 const s = contextMenu.skin;
@@ -542,11 +503,11 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
               className={MENU_ITEM}
             >
               <Star
-                className={`w-3.5 h-3.5 ${
+                className={
                   contextMenu.skin.isFavorite
-                    ? "text-amber-300 fill-amber-300"
+                    ? "text-tone-warn fill-current"
                     : "text-(color:--text-muted)"
-                }`}
+                }
               />
               <span>
                 {contextMenu.skin.isFavorite
@@ -555,6 +516,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
               </span>
             </button>
             <button
+              role="menuitem"
               type="button"
               onClick={() => {
                 const s = contextMenu.skin;
@@ -563,11 +525,11 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
               }}
               className={MENU_ITEM}
             >
-              <Download className="w-3.5 h-3.5 text-(color:--text-muted)" />
+              <Download className="text-(color:--text-muted)" />
               <span>{t("skinsDownloadPng")}</span>
             </button>
-            <div className={MENU_DIVIDER} />
             <ConfirmMorphMenuItem
+              role="menuitem"
               onConfirm={() => {
                 const s = contextMenu.skin;
                 setContextMenu(null);
@@ -576,10 +538,10 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
               disabled={deleteMutation.isPending}
               label={t("skinsDelete")}
               confirmLabel={t("skinsDeleteConfirm")}
-              icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
+              icon={<MenuIcon.Trash2 />}
               className={MENU_ITEM_DANGER}
             />
-          </div>,
+          </FixedMenu>,
           document.body
         )}
     </SidebarShell>

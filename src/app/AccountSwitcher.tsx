@@ -259,7 +259,7 @@ export function AccountSwitcher({
           onClick={() => void handleRefreshAccount(account.id)}
           title={t("msRefreshSession")}
           aria-label={t("msRefreshSession")}
-          className="flex size-6 cursor-pointer items-center justify-center rounded-md text-white/45 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
+          className="flex size-6 cursor-pointer items-center justify-center rounded-[7px] text-(color:--text-muted) transition-colors hover:bg-ink/[0.08] hover:text-(color:--text-primary) disabled:opacity-50"
         >
           <RefreshCw className={`size-3.5 ${refreshingAccountId === account.id ? "animate-spin" : ""}`} />
         </button>
@@ -278,9 +278,9 @@ export function AccountSwitcher({
               : "confirmRemoveAccount"
         )}
         icon={<Trash2 className="size-3.5" />}
-        sizeClass="size-6 rounded-md"
-        className="text-white/40 hover:bg-red-500/12 hover:text-red-400"
-        confirmClassName="bg-red-500/24 border border-red-400/50 text-red-200 hover:bg-red-500/35 scale-[1.04]"
+        sizeClass="size-6 rounded-[7px]"
+        className="text-(color:--text-muted)/80 hover:bg-red-500/12 hover:text-tone-danger-icon"
+        confirmClassName="bg-red-500/20 border border-red-500/45 text-tone-danger-strong hover:bg-red-500/30 scale-[1.04]"
       />
     </div>
   );
@@ -325,7 +325,7 @@ export function AccountSwitcher({
                 account={activeAccount}
                 size="sm"
                 rounded="md"
-                className="!size-[28px] !rounded-[8px]"
+                className="!size-[28px] !rounded-[5px]"
               />
             ) : (
               <SolarUserIcon active={open || addingAccount} size={17} className="text-(color:--text-secondary)" />
@@ -341,14 +341,14 @@ export function AccountSwitcher({
           inert={!open}
           className="account-switcher-content"
         >
-          <div className="flex shrink-0 items-center justify-between border-b border-(--border-subtle) py-1 pl-3 pr-1.5">
+          <div className="flex shrink-0 items-center justify-between border-b border-(--border-subtle) py-1.5 pl-3 pr-1.5">
             <span className="text-[12.5px] font-medium text-(color:--text-primary)">{t("accounts")}</span>
             <button
               type="button"
               onClick={closeMenu}
               aria-label={t("close")}
               title={t("close")}
-              className="flex size-7 cursor-pointer items-center justify-center rounded-lg text-(color:--text-muted) transition-colors hover:bg-(--bg-selected) hover:text-(color:--text-primary)"
+              className="flex size-7 cursor-pointer items-center justify-center rounded-[9px] text-(color:--text-muted) transition-colors hover:bg-(--bg-selected) hover:text-(color:--text-primary)"
             >
               <X className="size-3.5" />
             </button>
@@ -358,7 +358,7 @@ export function AccountSwitcher({
               {displayOtherAccounts.map((account) => (
                 <div key={account.id}>
                   <div
-                    className={`flex items-center gap-1 rounded-[10px] pr-1 transition-colors ${
+                    className={`flex items-center gap-1 rounded-[9px] pr-1 transition-colors ${
                       switchingToId === account.id ? "bg-(--bg-selected)" : "hover:bg-(--bg-selected)"
                     }`}
                   >
@@ -366,7 +366,7 @@ export function AccountSwitcher({
                       type="button"
                       disabled={accountChangePending}
                       onClick={() => handleSelectAccount(account)}
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[10px] px-2 py-1.5 disabled:opacity-60"
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[9px] px-2 py-1.5 disabled:opacity-60"
                     >
                       <span
                         ref={(el) => {
@@ -375,7 +375,7 @@ export function AccountSwitcher({
                         }}
                         className={`shrink-0 ${switchingToId === account.id ? "opacity-0" : ""}`}
                       >
-                        <AccountAvatar account={account} size="sm" rounded="md" className="!size-[28px] !rounded-[8px]" />
+                        <AccountAvatar account={account} size="sm" rounded="md" className="!size-[28px] !rounded-[5px]" />
                       </span>
                       {renderAccountIdentity(account)}
                     </button>
@@ -392,9 +392,9 @@ export function AccountSwitcher({
                 closeMenu();
                 onAddAccount();
               }}
-              className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left text-[12px] text-(color:--text-secondary) transition-colors hover:bg-(--bg-selected) hover:text-(color:--text-primary)"
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-[9px] px-2 py-1.5 text-left text-[12px] text-(color:--text-secondary) transition-colors hover:bg-(--bg-selected) hover:text-(color:--text-primary)"
             >
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-dashed border-(--border-default) bg-white/[0.03] text-accent-text">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-[5px] border border-dashed border-(--border-default) bg-ink/[0.03] text-accent-text">
                 <Plus className="size-3.5" />
               </span>
               <span>{t("addAccount")}</span>
@@ -408,7 +408,7 @@ export function AccountSwitcher({
                     account={displayActiveAccount}
                     size="sm"
                     rounded="md"
-                    className="!size-[28px] !rounded-[8px]"
+                    className="!size-[28px] !rounded-[5px]"
                   />
                 </span>
               )}

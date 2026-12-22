@@ -28,8 +28,10 @@ import {
 } from "@/shared/ui/ui";
 import { isTauriRuntime, riftApi } from "@/shared/api/rift";
 import { DEFAULT_ACCENT_COLOR } from "@/shared/color";
+import { DEFAULT_THEME, normalizeAppTheme } from "@/shared/theme";
 import { formatFileSize, getFileManagerLabel } from "@/shared/i18n";
 import type {
+  AppTheme,
   JavaInstallProgress,
   JavaInstallation,
   Language,
@@ -64,6 +66,8 @@ export function ProfileSettingsView() {
   const openGameSettings = useLauncherStore((s) => s.openGameSettings);
   const setAppLanguage = useLauncherStore((s) => s.setLanguage);
   const storeLanguage = useLauncherStore((s) => s.language);
+  const theme = useLauncherStore((s) => s.theme);
+  const setTheme = useLauncherStore((s) => s.setTheme);
   const accentColor = useLauncherStore((s) => s.accentColor);
   const setAccentColor = useLauncherStore((s) => s.setAccentColor);
   const uiScale = useLauncherStore((s) => s.uiScale);
@@ -153,11 +157,18 @@ export function ProfileSettingsView() {
     }
   };
 
-  const [installingJavaMajor, setInstallingJavaMajor] = useState<number | null>(
-    null
-  );
-  const [javaInstallProgress, setJavaInstallProgress] =
-    useState<JavaInstallProgress | null>(null);
+  const javaInstallProgress = useLauncherStore((s) => s.javaInstallProgress);
+  const installingJavaMajor = javaInstallProgress?.major ?? null;
+  const setJavaInstallProgress = (progress: JavaInstallProgress | null) =>
+    useLauncherStore.setState({ javaInstallProgress: progress });
+  const searchTarget = useLauncherStore((s) => s.searchTarget);
+  useEffect(() => {
+    if (searchTarget?.view !== "settings") return;
+    const label = document.getElementById("setting-" + searchTarget.value);
+    label?.scrollIntoView({ block: "center" });
+    label?.animate([{ color: "var(--accent-text)" }, { color: "inherit" }], 1500);
+    useLauncherStore.setState({ searchTarget: null });
+  }, [searchTarget]);
   const [removingJavaMajor, setRemovingJavaMajor] = useState<number | null>(
     null
   );
@@ -199,6 +210,7 @@ export function ProfileSettingsView() {
   useEffect(() => {
     if (!settings || hydrated) return;
     const initLang = settings.language ?? storeLanguage;
+    const initTheme: AppTheme = normalizeAppTheme(settings.theme) ?? DEFAULT_THEME;
     const initPayload: UpdateSettingsInput = {
       defaultMemoryMb: settings.defaultMemoryMb,
       maxConcurrentDownloads: settings.maxConcurrentDownloads,
@@ -206,6 +218,7 @@ export function ProfileSettingsView() {
       customJavaPath: settings.customJavaPath?.trim() || null,
       language: initLang,
       accentColor: settings.accentColor ?? DEFAULT_ACCENT_COLOR,
+      theme: initTheme,
     };
     setMemoryMb(initPayload.defaultMemoryMb);
     setDownloads(initPayload.maxConcurrentDownloads);
@@ -224,8 +237,9 @@ export function ProfileSettingsView() {
       customJavaPath: javaPath.trim() || null,
       language,
       accentColor,
+      theme,
     }),
-    [memoryMb, downloads, closeOnLaunch, javaPath, language, accentColor]
+    [memoryMb, downloads, closeOnLaunch, javaPath, language, accentColor, theme]
   );
 
   const latestPayloadRef = useRef(currentPayload);
@@ -366,7 +380,6 @@ export function ProfileSettingsView() {
 
   const handleInstallManagedJava = async (major: number) => {
     if (installingJavaMajor !== null) return;
-    setInstallingJavaMajor(major);
     setJavaInstallProgress({
       major,
       stage: t("javaInstalling"),
@@ -383,7 +396,6 @@ export function ProfileSettingsView() {
     } catch (err) {
       pushToast(err, "error");
     } finally {
-      setInstallingJavaMajor(null);
       setJavaInstallProgress(null);
     }
   };
@@ -478,7 +490,7 @@ export function ProfileSettingsView() {
       {
         label: t("storageCache"),
         bytes: storageStats.cacheBytes,
-        color: "rgba(255,255,255,0.32)",
+        color: "var(--storage-cache-color)",
       },
     ].filter((s) => s.bytes > 0);
     const total = Math.max(
@@ -524,7 +536,7 @@ export function ProfileSettingsView() {
           {/* Default RAM */}
           <div className="py-4 space-y-2.5">
             <div className="flex items-center justify-between text-[13px]">
-              <span className="text-(color:--text-secondary)">{t("defaultMemory")}</span>
+              <span id="setting-defaultMemory" className="text-(color:--text-secondary)">{t("defaultMemory")}</span>
               <span className="font-medium tabular-nums text-(color:--text-primary)">
                 {(memoryMb / 1024).toFixed(1)} GB
               </span>
@@ -542,15 +554,13 @@ export function ProfileSettingsView() {
 
           {/* Concurrent downloads */}
           <div className="py-3.5 flex items-center justify-between gap-4">
-            <span className="text-[13px] text-white/70">
-              {t("concurrentDownloads")}
-            </span>
-            <div className="inline-flex items-center rounded-lg bg-(--bg-control) border border-white/[0.07] overflow-hidden">
+            <span id="setting-concurrentDownloads" className="text-[13px] text-(color:--text-secondary)">{t("concurrentDownloads")}</span>
+            <div className="inline-flex items-center rounded-lg bg-(--bg-control) border border-(--border-subtle) overflow-hidden">
               <button
                 type="button"
                 onClick={() => setDownloads((v) => Math.max(1, v - 1))}
                 aria-label="Decrease concurrent downloads"
-                className="w-7 h-7 flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                className="w-7 h-7 flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer"
               >
                 <Minus className="w-3 h-3" />
               </button>
@@ -570,7 +580,7 @@ export function ProfileSettingsView() {
                 type="button"
                 onClick={() => setDownloads((v) => Math.min(32, v + 1))}
                 aria-label="Increase concurrent downloads"
-                className="w-7 h-7 flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                className="w-7 h-7 flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer"
               >
                 <Plus className="w-3 h-3" />
               </button>
@@ -584,10 +594,10 @@ export function ProfileSettingsView() {
                 <SlidersHorizontal className="w-3.5 h-3.5" />
               </div>
               <div className="min-w-0">
-                <div className="text-[13px] text-white/80 truncate">
+                <div className="text-[13px] text-(color:--text-primary) truncate">
                   {t("mcSettingsPresetRowLabel")}
                 </div>
-                <div className="text-[11px] text-white/38 truncate">
+                <div className="text-[11px] text-(color:--text-muted) truncate">
                   {globalMcCount > 0
                     ? `${globalMcCount} ${t("mcSettingsSidebarCount")} · ${
                         globalMcPreset?.defaultMode === "sync"
@@ -603,7 +613,7 @@ export function ProfileSettingsView() {
             <button
               type="button"
               onClick={openGameSettings}
-              className="h-7.5 pl-3 pr-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] text-[12px] leading-none text-white/85 hover:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              className="h-7.5 pl-3 pr-2.5 rounded-lg bg-ink/[0.06] hover:bg-ink/[0.11] text-[12px] leading-none text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
             >
               <span>{t("mcSettingsConfigure")}</span>
               <ArrowUpRight className="w-3.5 h-3.5 opacity-70 shrink-0" />
@@ -612,9 +622,7 @@ export function ProfileSettingsView() {
 
           {/* Hide on launch */}
           <div className="py-3.5 flex items-center justify-between gap-4">
-            <span className="text-[13px] text-white/70">
-              {t("hideOnLaunch")}
-            </span>
+            <span id="setting-hideOnLaunch" className="text-[13px] text-(color:--text-secondary)">{t("hideOnLaunch")}</span>
             <Switch
               checked={closeOnLaunch}
               onChange={setCloseOnLaunch}
@@ -624,9 +632,7 @@ export function ProfileSettingsView() {
 
           {/* Language */}
           <div className="py-3.5 flex items-center justify-between gap-4">
-            <span className="text-[13px] text-(color:--text-secondary)">
-              {t("languageLabel")}
-            </span>
+            <span id="setting-languageLabel" className="text-[13px] text-(color:--text-secondary)">{t("languageLabel")}</span>
             <div className={SEGMENT_TRACK}>
               {(
                 [
@@ -649,30 +655,51 @@ export function ProfileSettingsView() {
             </div>
           </div>
 
+          {/* Appearance theme */}
+          <div className="py-3.5 flex items-center justify-between gap-4">
+            <span id="setting-themeLabel" className="text-[13px] text-(color:--text-secondary)">{t("themeLabel")}</span>
+            <div className={SEGMENT_TRACK}>
+              {(
+                [
+                  { id: "dark", label: t("themeDark") },
+                  { id: "light", label: t("themeLight") },
+                  { id: "system", label: t("themeSystem") },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTheme(opt.id)}
+                  className={segmentTabClass(theme === opt.id, "sm")}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Interface scale */}
           <div className="py-3.5 flex items-center justify-between gap-4">
-            <span className="text-[13px] text-white/70">
-              {t("uiScaleLabel")}
-            </span>
+            <span id="setting-uiScaleLabel" className="text-[13px] text-(color:--text-secondary)">{t("uiScaleLabel")}</span>
             <div className="flex items-center gap-2 shrink-0">
               {uiScale !== DEFAULT_UI_SCALE && (
                 <button
                   type="button"
                   onClick={() => resetUiScale({ showHud: false })}
                   title={t("zoomReset")}
-                  className="text-[11.5px] text-white/45 hover:text-white transition-colors cursor-pointer"
+                  className="text-[11.5px] text-(color:--text-muted) hover:text-(color:--text-primary) transition-colors cursor-pointer"
                 >
                   {formatUiScalePercent(DEFAULT_UI_SCALE)}
                 </button>
               )}
-              <div className="inline-flex items-center rounded-lg bg-(--bg-control) border border-white/[0.07] overflow-hidden">
+              <div className="inline-flex items-center rounded-lg bg-(--bg-control) border border-(--border-subtle) overflow-hidden">
                 <button
                   type="button"
                   disabled={uiScale <= MIN_UI_SCALE}
                   onClick={() => zoomOut({ showHud: false })}
                   title={t("zoomOut")}
                   aria-label={t("zoomOut")}
-                  className="w-7 h-7 flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                  className="w-7 h-7 flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
                 >
                   <Minus className="w-3 h-3" />
                 </button>
@@ -685,7 +712,7 @@ export function ProfileSettingsView() {
                   onClick={() => zoomIn({ showHud: false })}
                   title={t("zoomIn")}
                   aria-label={t("zoomIn")}
-                  className="w-7 h-7 flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                  className="w-7 h-7 flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
                 >
                   <Plus className="w-3 h-3" />
                 </button>
@@ -694,7 +721,7 @@ export function ProfileSettingsView() {
           </div>
 
           <div className="py-3.5 flex items-center justify-between gap-4">
-            <span className="text-[13px] text-white/70">{t("accentColorLabel")}</span>
+            <span id="setting-accentColorLabel" className="text-[13px] text-(color:--text-secondary)">{t("accentColorLabel")}</span>
             <div className="flex items-center gap-3">
               <span className="font-mono text-[11px] text-(color:--text-muted)">
                 {accentColor.toUpperCase()}
@@ -714,11 +741,11 @@ export function ProfileSettingsView() {
           <div className="py-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-[13px] text-white/75 flex items-center gap-2">
-                  <Coffee className="w-3.5 h-3.5 text-white/45 shrink-0" />
-                  <span>{t("javaManagerTitle")}</span>
+                <div className="text-[13px] text-(color:--text-secondary) flex items-center gap-2">
+                  <Coffee className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
+                  <span id="setting-javaManagerTitle">{t("javaManagerTitle")}</span>
                 </div>
-                <div className="text-[11px] text-white/38 mt-0.5">
+                <div className="text-[11px] text-(color:--text-muted) mt-0.5">
                   {t("javaManagerDesc")}
                 </div>
               </div>
@@ -735,8 +762,8 @@ export function ProfileSettingsView() {
                     key={rt.major}
                     className={`rounded-xl border px-3 py-2.5 space-y-2 transition-colors ${
                       rt.installed
-                        ? "bg-white/[0.03] border-white/[0.08]"
-                        : "bg-white/[0.015] border-white/[0.055]"
+                        ? "bg-ink/[0.03] border-(--border-default)"
+                        : "bg-ink/[0.015] border-(--border-subtle)"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -744,17 +771,17 @@ export function ProfileSettingsView() {
                         <div className="flex items-center gap-1.5">
                           <span
                             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                              rt.installed ? "bg-accent-text" : "bg-white/22"
+                              rt.installed ? "bg-accent-text" : "bg-ink/22"
                             }`}
                           />
                           <span className="text-[12.5px] font-medium text-(color:--text-primary)">
                             Java {rt.major}
                           </span>
-                          <span className="text-[10.5px] text-white/36 font-mono">
+                          <span className="text-[10.5px] text-(color:--text-muted)/80 font-mono">
                             {rt.recommendedFor}
                           </span>
                         </div>
-                        <div className="text-[10.5px] text-white/42 font-mono tabular-nums mt-0.5 truncate">
+                        <div className="text-[10.5px] text-(color:--text-muted) font-mono tabular-nums mt-0.5 truncate">
                           {rt.installed
                             ? `${rt.version ?? `Temurin ${rt.major}`} · ${formatFileSize(rt.sizeBytes)}`
                             : t("javaNotInstalledBadge")}
@@ -772,7 +799,7 @@ export function ProfileSettingsView() {
                               }
                               title={t("javaReinstallBtn")}
                               aria-label={t("javaReinstallBtn")}
-                              className="h-6 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.11] text-[10.5px] text-white/70 hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                              className="h-6 px-2 rounded-md bg-ink/[0.05] hover:bg-ink/[0.11] text-[10.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
                             >
                               {isInstallingThis ? (
                                 <Loader2 className="w-3 h-3 animate-spin" />
@@ -795,8 +822,8 @@ export function ProfileSettingsView() {
                                 )
                               }
                               sizeClass="w-6 h-6 rounded-md"
-                              className="bg-white/[0.04] hover:bg-red-500/18 text-white/45 hover:text-red-300"
-                              confirmClassName="bg-red-500/24 border border-red-400/50 text-red-200 hover:bg-red-500/35 scale-[1.04]"
+                              className="bg-ink/[0.04] hover:bg-red-500/18 text-(color:--text-muted) hover:text-tone-danger"
+                              confirmClassName="bg-red-500/20 border border-red-500/45 text-tone-danger-strong hover:bg-red-500/30 scale-[1.04]"
                             />
                           </>
                         ) : (
@@ -806,7 +833,7 @@ export function ProfileSettingsView() {
                             onClick={() =>
                               void handleInstallManagedJava(rt.major)
                             }
-                            className="h-6 px-2.5 rounded-md bg-white/[0.07] hover:bg-white/[0.14] text-[11px] text-white/85 hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                            className="h-6 px-2.5 rounded-md bg-ink/[0.07] hover:bg-ink/[0.14] text-[11px] text-(color:--text-primary) inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
                           >
                             {isInstallingThis ? (
                               <Loader2 className="w-3 h-3 animate-spin" />
@@ -825,7 +852,7 @@ export function ProfileSettingsView() {
 
                     {isInstallingThis && javaInstallProgress && (
                       <div className="space-y-1">
-                        <div className="h-1 rounded-full bg-white/[0.08] overflow-hidden">
+                        <div className="h-1 rounded-full bg-ink/[0.08] overflow-hidden">
                           <div
                             className="h-full rounded-full bg-accent transition-[width] duration-200"
                             style={{
@@ -833,7 +860,7 @@ export function ProfileSettingsView() {
                             }}
                           />
                         </div>
-                        <div className="flex items-center justify-between text-[10px] font-mono text-white/40 tabular-nums">
+                        <div className="flex items-center justify-between text-[10px] font-mono text-(color:--text-muted) tabular-nums">
                           <span className="truncate">
                             {javaInstallProgress.stage}
                           </span>
@@ -850,15 +877,15 @@ export function ProfileSettingsView() {
           {/* Default Java path */}
           <div className="py-3.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-[12.5px] text-white/65">
-                {t("javaPathGlobal")}
+              <label className="text-[12.5px] text-(color:--text-secondary)">
+                <span id="setting-javaPathGlobal">{t("javaPathGlobal")}</span>
               </label>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   disabled={detectingJava}
                   onClick={() => void handleDetectJava()}
-                  className="h-6 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-[11px] text-white/70 hover:text-white transition-colors cursor-pointer disabled:opacity-45"
+                  className="h-6 px-2 rounded-md bg-ink/[0.05] hover:bg-ink/[0.1] text-[11px] text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer disabled:opacity-45"
                 >
                   {detectingJava ? t("detecting") : t("detect")}
                 </button>
@@ -866,7 +893,7 @@ export function ProfileSettingsView() {
                   <button
                     type="button"
                     onClick={() => void handleBrowseJava()}
-                    className="h-6 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-[11px] text-white/70 hover:text-white transition-colors cursor-pointer"
+                    className="h-6 px-2 rounded-md bg-ink/[0.05] hover:bg-ink/[0.1] text-[11px] text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
                   >
                     {t("browse")}
                   </button>
@@ -882,7 +909,7 @@ export function ProfileSettingsView() {
               className={`w-full ${INPUT_SM} font-mono`}
             />
             {detectedJava && detectedJava.length > 0 && (
-              <div className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-1 space-y-0.5">
+              <div className="rounded-xl bg-ink/[0.03] border border-(--border-subtle) p-1 space-y-0.5">
                 {detectedJava.map((j) => (
                   <button
                     key={j.path}
@@ -891,10 +918,10 @@ export function ProfileSettingsView() {
                       setJavaPath(j.path);
                       setDetectedJava(null);
                     }}
-                    className="w-full px-2.5 py-1.5 rounded-md text-left flex items-center justify-between gap-2 text-[11.5px] text-white/75 hover:bg-white/[0.06] hover:text-white transition-colors cursor-pointer"
+                    className="w-full px-2.5 py-1.5 rounded-[7px] text-left flex items-center justify-between gap-2 text-[11.5px] text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary) transition-colors cursor-pointer"
                   >
                     <span className="truncate font-mono">{j.path}</span>
-                    <span className="shrink-0 text-[10.5px] text-white/40 tabular-nums">
+                    <span className="shrink-0 text-[10.5px] text-(color:--text-muted) tabular-nums">
                       {j.vendor} {j.version}
                     </span>
                   </button>
@@ -907,10 +934,10 @@ export function ProfileSettingsView() {
           <div className="py-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
               <div className="min-w-0 flex-1">
-                <div className="text-[13px] text-white/75 flex items-center gap-2">
-                  <span>{t("storageTitle")}</span>
+                <div className="text-[13px] text-(color:--text-secondary) flex items-center gap-2">
+                  <span id="setting-storageTitle">{t("storageTitle")}</span>
                   {storageStats && (
-                    <span className="text-[12px] text-white/40 tabular-nums">
+                    <span className="text-[12px] text-(color:--text-muted) tabular-nums">
                       {formatFileSize(storageStats.totalBytes)}
                     </span>
                   )}
@@ -920,7 +947,7 @@ export function ProfileSettingsView() {
                     </span>
                   )}
                 </div>
-                <div className="text-[11px] font-mono text-white/30 truncate mt-0.5 select-text">
+                <div className="text-[11px] font-mono text-(color:--text-muted)/80 truncate mt-0.5 select-text">
                   {settings?.dataDir ?? "..."}
                 </div>
               </div>
@@ -930,7 +957,7 @@ export function ProfileSettingsView() {
                   type="button"
                   onClick={() => void refetchStorage()}
                   title={t("refresh")}
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-white/38 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                 </button>
@@ -938,14 +965,14 @@ export function ProfileSettingsView() {
                   type="button"
                   disabled={clearCacheMutation.isPending}
                   onClick={() => clearCacheMutation.mutate()}
-                  className="text-white/55 hover:text-white transition-colors cursor-pointer disabled:opacity-45"
+                  className="text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer disabled:opacity-45"
                 >
                   {t("clearCache")}
                 </button>
                 <button
                   type="button"
                   onClick={handleOpenDataDirModal}
-                  className="h-7 px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.11] text-white/75 hover:text-white leading-none inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  className="h-7 px-2.5 rounded-lg bg-ink/[0.05] hover:bg-ink/[0.11] text-(color:--text-secondary) hover:text-(color:--text-primary) leading-none inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <FolderCog className="w-3.5 h-3.5 opacity-75" />
                   <span>{t("dataDirChangeBtn")}</span>
@@ -955,7 +982,7 @@ export function ProfileSettingsView() {
                   onClick={() =>
                     settings && riftApi.openFolder(settings.dataDir)
                   }
-                  className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] text-white/80 hover:text-white transition-colors cursor-pointer"
+                  className="h-7 px-2.5 rounded-lg bg-ink/[0.06] hover:bg-ink/[0.11] text-(color:--text-primary) transition-colors cursor-pointer"
                 >
                   {fileManagerLabel}
                 </button>
@@ -968,7 +995,7 @@ export function ProfileSettingsView() {
                   <div className="text-accent-text font-medium">
                     {t("dataDirRestartBanner")}
                   </div>
-                  <div className="text-[10.5px] font-mono text-white/50 truncate">
+                  <div className="text-[10.5px] font-mono text-(color:--text-muted) truncate">
                     {dataDirInfo.configuredDir}
                   </div>
                 </div>
@@ -984,7 +1011,7 @@ export function ProfileSettingsView() {
 
             {storageStats && storageSegments.length > 0 && (
               <div className="space-y-2">
-                <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden flex gap-0.5">
+                <div className="h-1.5 rounded-full bg-ink/[0.08] overflow-hidden flex gap-0.5">
                   {storageSegments.map((seg) => (
                     <div
                       key={seg.label}
@@ -993,7 +1020,7 @@ export function ProfileSettingsView() {
                     />
                   ))}
                 </div>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-white/40 tabular-nums">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-(color:--text-muted) tabular-nums">
                   {storageSegments.map((seg) => (
                     <span
                       key={seg.label}
@@ -1020,14 +1047,12 @@ export function ProfileSettingsView() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <CurseForgeMark className="w-3.5 h-3.5 text-[#f16436] shrink-0" />
-                  <span className="text-[13px] font-medium text-(color:--text-primary)">
-                    {t("cfApiKeySettingsTitle")}
-                  </span>
+                  <span id="setting-cfApiKeySettingsTitle" className="text-[13px] font-medium text-(color:--text-primary)">{t("cfApiKeySettingsTitle")}</span>
                   <span
                     className={`text-[10.5px] px-1.5 py-0.5 rounded-md border leading-none ${
                       cfKeyStatus?.configured
                         ? "bg-[#f16436]/12 border-[#f16436]/25 text-[#f16436]"
-                        : "bg-white/[0.04] border-white/[0.07] text-(color:--text-muted)"
+                        : "bg-ink/[0.04] border-(--border-subtle) text-(color:--text-muted)"
                     }`}
                   >
                     {cfKeyStatus?.source === "saved"
@@ -1058,7 +1083,7 @@ export function ProfileSettingsView() {
                     type="button"
                     disabled={cfKeySaving}
                     onClick={() => void handleRemoveCfApiKey()}
-                    className="h-7 px-2.5 rounded-lg bg-red-500/10 hover:bg-red-500/18 border border-red-400/20 text-[11.5px] text-red-300 transition-colors cursor-pointer disabled:opacity-45"
+                    className="h-8 px-2.5 rounded-xl bg-red-500/10 hover:bg-red-500/18 border border-red-500/25 text-[11.5px] text-tone-danger transition-colors cursor-pointer disabled:opacity-45"
                   >
                     {t("cfApiKeyRemove")}
                   </button>
@@ -1246,7 +1271,7 @@ export function ProfileSettingsView() {
                   type="button"
                   disabled={changingDataDir}
                   onClick={() => setDataDirModalOpen(false)}
-                  className="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
+                  className="w-7 h-7 rounded-lg hover:bg-ink/[0.08] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1286,7 +1311,7 @@ export function ProfileSettingsView() {
                 />
               </div>
 
-              <div className="rounded-xl bg-white/[0.03] border border-(--border-subtle) p-3 flex items-start justify-between gap-3">
+              <div className="rounded-xl bg-ink/[0.03] border border-(--border-subtle) p-3 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-[12px] text-(color:--text-primary)">
                     {t("dataDirMigrateLabel")}

@@ -15,8 +15,8 @@ use crate::{
     error::{ApiError, ApiResult},
     models::{
         BootstrapResponse, DirectMessage, MeSummary, MediaVideo, MessageReaction,
-        MyProfileSettings, PlayerProfile, SharedModItem, SharedModpack, WallComment, WallPost,
-        WallPostImage, WsServerEvent,
+        MyProfileSettings, PlayerProfile, SharedModItem, SharedModpack, WallComment,
+        WallDrawingStroke, WallPosition, WallPost, WallPostImage, WsServerEvent,
     },
     routes::accessories::fetch_equipped_for_user,
     state::AppState,
@@ -484,6 +484,31 @@ pub async fn bootstrap(
     // 7. Wall posts & comments
     let posts = fetch_wall_posts(&state, &auth.id, None).await?;
 
+    // 8. Wall drawings for self & loaded players
+    let mut drawing_user_ids: Vec<String> = Vec::with_capacity(players.len() + 1);
+    drawing_user_ids.push(auth.id.clone());
+    for p in &players {
+        drawing_user_ids.push(p.id.clone());
+    }
+    let drawing_rows = sqlx::query_as::<_, (String, Value)>(
+        r#"
+        SELECT user_id, strokes
+        FROM wall_drawings
+        WHERE user_id = ANY($1) AND jsonb_array_length(strokes) > 0
+        "#,
+    )
+    .bind(&drawing_user_ids)
+    .fetch_all(&state.db)
+    .await?;
+    let mut wall_drawings: HashMap<String, Vec<WallDrawingStroke>> = HashMap::new();
+    for (uid, raw) in drawing_rows {
+        if let Ok(strokes) = serde_json::from_value::<Vec<WallDrawingStroke>>(raw) {
+            if !strokes.is_empty() {
+                wall_drawings.insert(uid, strokes);
+            }
+        }
+    }
+
     let equipped_accessories = fetch_equipped_for_user(&state, &auth.id).await?;
 
     Ok(Json(BootstrapResponse {
@@ -492,6 +517,7 @@ pub async fn bootstrap(
         players,
         packs,
         posts,
+        wall_drawings,
         messages,
         pinned_message_by_peer,
         equipped_accessories,
@@ -553,6 +579,7 @@ async fn fetch_wall_posts(
             i64,
             bool,
             Option<String>,
+            Option<sqlx::types::Json<WallPosition>>,
         ),
     >(
         r#"
@@ -560,7 +587,7 @@ async fn fetch_wall_posts(
                wp.text, wp.edited, wp.images, wp.videos, wp.attached_pack_id, wp.created_at,
                (SELECT COUNT(*) FROM wall_post_likes l WHERE l.post_id = wp.id) AS likes,
                EXISTS(SELECT 1 FROM wall_post_likes l WHERE l.post_id = wp.id AND l.user_id = $1) AS liked_by_me,
-               wp.formatted_html
+               wp.formatted_html, wp.wall_position
         FROM wall_posts wp
         WHERE $2::text IS NULL OR (
             COALESCE(wp.wall_owner_id, wp.author_id) = $2
@@ -645,6 +672,7 @@ async fn fetch_wall_posts(
                 wall_owner_id: p.2,
                 text: p.3,
                 formatted_html: p.11,
+                position: p.12.map(|value| value.0),
                 edited: if p.4 { Some(true) } else { None },
                 images,
                 videos,
@@ -1770,6 +1798,7 @@ pub async fn publish_pack_revision(
 
         let post = WallPost {
             id: post_id,
+            position: None,
             author_id: auth.id.clone(),
             wall_owner_id: auth.id,
             created_at,
@@ -1916,6 +1945,7 @@ pub async fn create_wall_post(
 
     let post = WallPost {
         id,
+        position: None,
         author_id: auth.id,
         wall_owner_id,
         created_at,
@@ -1938,8 +1968,158 @@ pub async fn create_wall_post(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditPostRequest {
+    #[serde(default)]
     pub text: String,
     pub formatted_html: Option<String>,
+    pub images: Option<Vec<WallPostImage>>,
+    pub videos: Option<Vec<MediaVideo>>,
+}
+
+pub async fn move_wall_post(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(post_id): Path<String>,
+    Json(position): Json<Option<WallPosition>>,
+) -> ApiResult<Json<Value>> {
+    if let Some(point) = &position {
+        let valid_scale = point
+            .scale
+            .map(|s| s.is_finite() && (0.5..=1.5).contains(&s))
+            .unwrap_or(true);
+        let valid_rotate = point
+            .rotate
+            .map(|r| r.is_finite() && (-25.0..=25.0).contains(&r))
+            .unwrap_or(true);
+        if !point.x.is_finite()
+            || !(0.0..=1.0).contains(&point.x)
+            || point.y > 100_000
+            || !valid_scale
+            || !valid_rotate
+        {
+            return Err(ApiError::BadRequest("Invalid wall position".into()));
+        }
+    }
+
+    // Placement belongs to the wall owner, including posts written by guests.
+    let result = sqlx::query(
+        "UPDATE wall_posts SET wall_position = $1
+         WHERE id = $2 AND COALESCE(wall_owner_id, author_id) = $3",
+    )
+    .bind(position.as_ref().map(sqlx::types::Json))
+    .bind(&post_id)
+    .bind(&auth.id)
+    .execute(&state.db)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound("Post not found".into()));
+    }
+    state
+        .hub
+        .broadcast_all(&WsServerEvent::PostMoved { post_id, position });
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+#[sqlx::test]
+#[ignore = "requires a PostgreSQL test DATABASE_URL"]
+async fn wall_owner_can_position_and_restore_guest_posts(db: sqlx::PgPool) {
+    use crate::{
+        config::Config,
+        state::{ClientSession, RealtimeHub},
+    };
+
+    sqlx::query("INSERT INTO users (id, username, uuid) VALUES ('a','guest','a'), ('b','owner','b')")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO wall_posts (id, author_id, wall_owner_id) VALUES ('p','a','b')")
+        .execute(&db)
+        .await
+        .unwrap();
+    let state = AppState {
+        db,
+        config: Config::from_env().unwrap().into(),
+        http: reqwest::Client::new(),
+        hub: RealtimeHub::new().into(),
+        s3: None,
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    state.hub.add_session(
+        "a",
+        ClientSession {
+            session_id: "viewer".into(),
+            tx,
+            subscribed_uuids: Default::default(),
+        },
+    );
+    let update = |id: &str, position| {
+        let auth = AuthUser {
+            id: id.into(),
+            username: id.into(),
+            uuid: id.into(),
+        };
+        move_wall_post(State(state.clone()), auth, Path("p".into()), Json(position))
+    };
+    let position = Some(WallPosition {
+        x: 0.8,
+        y: 120,
+        scale: Some(1.12),
+        rotate: Some(-6.0),
+    });
+    assert!(matches!(
+        update("a", position.clone()).await,
+        Err(ApiError::NotFound(_))
+    ));
+    assert!(matches!(
+        update(
+            "b",
+            Some(WallPosition {
+                x: 1.2,
+                y: 0,
+                scale: None,
+                rotate: None,
+            })
+        )
+        .await,
+        Err(ApiError::BadRequest(_))
+    ));
+    assert!(matches!(
+        update(
+            "b",
+            Some(WallPosition {
+                x: 0.5,
+                y: 0,
+                scale: Some(2.0),
+                rotate: None,
+            })
+        )
+        .await,
+        Err(ApiError::BadRequest(_))
+    ));
+    assert!(matches!(
+        update(
+            "b",
+            Some(WallPosition {
+                x: 0.5,
+                y: 0,
+                scale: None,
+                rotate: Some(45.0),
+            })
+        )
+        .await,
+        Err(ApiError::BadRequest(_))
+    ));
+    assert!(rx.try_recv().is_err());
+    for next in [position, None] {
+        let _ = update("b", next.clone()).await.unwrap();
+        let posts = fetch_wall_posts(&state, "a", None).await.unwrap();
+        assert_eq!(json!(posts[0])["position"], json!(next));
+        let event: Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(
+            event,
+            json!({"type": "post:moved", "payload": {"postId": "p", "position": next}})
+        );
+    }
 }
 
 pub async fn edit_wall_post(
@@ -1948,16 +2128,47 @@ pub async fn edit_wall_post(
     Path(post_id): Path<String>,
     Json(req): Json<EditPostRequest>,
 ) -> ApiResult<Json<Value>> {
+    let existing = sqlx::query_as::<_, (Value, Value, Option<String>)>(
+        "SELECT images, videos, attached_pack_id FROM wall_posts WHERE id = $1 AND author_id = $2",
+    )
+    .bind(&post_id)
+    .bind(&auth.id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| ApiError::NotFound("Post not found".into()))?;
+
+    let existing_images: Vec<WallPostImage> =
+        serde_json::from_value(existing.0).unwrap_or_default();
+    let existing_videos: Vec<MediaVideo> =
+        serde_json::from_value(existing.1).unwrap_or_default();
+    let attached_pack_id = existing.2;
+
     let trimmed = req.text.trim().to_string();
-    if trimmed.is_empty() {
-        return Err(ApiError::BadRequest("Post text cannot be empty".into()));
+    let next_images = req.images.unwrap_or(existing_images);
+    let next_videos = req.videos.unwrap_or(existing_videos);
+    if trimmed.is_empty()
+        && next_images.is_empty()
+        && next_videos.is_empty()
+        && attached_pack_id.is_none()
+    {
+        return Err(ApiError::BadRequest("Post cannot be empty".into()));
     }
 
+    let formatted_html = if trimmed.is_empty() {
+        None
+    } else {
+        req.formatted_html
+    };
+    let images_json = serde_json::to_value(&next_images).unwrap_or_else(|_| json!([]));
+    let videos_json = serde_json::to_value(&next_videos).unwrap_or_else(|_| json!([]));
+
     let res = sqlx::query(
-        "UPDATE wall_posts SET text = $1, formatted_html = $2, edited = TRUE WHERE id = $3 AND author_id = $4",
+        "UPDATE wall_posts SET text = $1, formatted_html = $2, images = $3, videos = $4, edited = TRUE WHERE id = $5 AND author_id = $6",
     )
     .bind(&trimmed)
-    .bind(&req.formatted_html)
+    .bind(&formatted_html)
+    .bind(&images_json)
+    .bind(&videos_json)
     .bind(&post_id)
     .bind(&auth.id)
     .execute(&state.db)
@@ -1970,13 +2181,17 @@ pub async fn edit_wall_post(
     state.hub.broadcast_all(&WsServerEvent::PostUpdated {
         post_id,
         text: trimmed.clone(),
-        formatted_html: req.formatted_html.clone(),
+        formatted_html: formatted_html.clone(),
+        images: Some(next_images.clone()),
+        videos: Some(next_videos.clone()),
     });
 
     Ok(Json(json!({
         "ok": true,
         "text": trimmed,
-        "formattedHtml": req.formatted_html,
+        "formattedHtml": formatted_html,
+        "images": next_images,
+        "videos": next_videos,
     })))
 }
 
@@ -2342,4 +2557,122 @@ pub async fn serve_media(
             (header::CACHE_CONTROL, "no-store".to_string()),
         ],
     ))
+}
+
+const MAX_WALL_DRAWING_STROKES: usize = 400;
+const MAX_WALL_STROKE_POINTS: usize = 1500;
+const MAX_WALL_TOTAL_POINTS: usize = 25_000;
+
+fn is_valid_wall_stroke_color(color: &str) -> bool {
+    if matches!(color, "ink" | "accent") {
+        return true;
+    }
+    let bytes = color.as_bytes();
+    bytes.len() == 7
+        && bytes[0] == b'#'
+        && bytes[1..].iter().all(|b| b.is_ascii_hexdigit())
+}
+
+fn validate_wall_drawing_strokes(strokes: &[WallDrawingStroke]) -> Result<(), ApiError> {
+    if strokes.len() > MAX_WALL_DRAWING_STROKES {
+        return Err(ApiError::BadRequest("Too many wall drawing strokes".into()));
+    }
+    let mut total_points: usize = 0;
+    for stroke in strokes {
+        if stroke.id.is_empty() || stroke.id.len() > 64 {
+            return Err(ApiError::BadRequest("Invalid stroke id".into()));
+        }
+        if !is_valid_wall_stroke_color(&stroke.color) {
+            return Err(ApiError::BadRequest("Invalid stroke color".into()));
+        }
+        if !stroke.size.is_finite() || !(2.0..=32.0).contains(&stroke.size) {
+            return Err(ApiError::BadRequest("Invalid stroke size".into()));
+        }
+        if let Some(opacity) = stroke.opacity {
+            if !opacity.is_finite() || !(0.15..=1.0).contains(&opacity) {
+                return Err(ApiError::BadRequest("Invalid stroke opacity".into()));
+            }
+        }
+        if stroke.points.len() < 2
+            || stroke.points.len() % 2 != 0
+            || stroke.points.len() > MAX_WALL_STROKE_POINTS * 2
+        {
+            return Err(ApiError::BadRequest("Invalid stroke points".into()));
+        }
+        total_points += stroke.points.len() / 2;
+        if total_points > MAX_WALL_TOTAL_POINTS {
+            return Err(ApiError::BadRequest("Wall drawing exceeds point limit".into()));
+        }
+        for pair in stroke.points.chunks_exact(2) {
+            let (x, y) = (pair[0], pair[1]);
+            if !x.is_finite()
+                || !y.is_finite()
+                || !(-2000.0..=2840.0).contains(&x)
+                || !(-64.0..=100_000.0).contains(&y)
+            {
+                return Err(ApiError::BadRequest("Stroke point out of wall bounds".into()));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateWallDrawingRequest {
+    pub strokes: Vec<WallDrawingStroke>,
+}
+
+pub async fn update_my_wall_drawing(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<UpdateWallDrawingRequest>,
+) -> ApiResult<Json<Value>> {
+    validate_wall_drawing_strokes(&req.strokes)?;
+
+    if req.strokes.is_empty() {
+        sqlx::query("DELETE FROM wall_drawings WHERE user_id = $1")
+            .bind(&auth.id)
+            .execute(&state.db)
+            .await?;
+    } else {
+        sqlx::query(
+            r#"
+            INSERT INTO wall_drawings (user_id, strokes, updated_at)
+            VALUES ($1, $2, NOW())
+            ON CONFLICT (user_id)
+            DO UPDATE SET strokes = EXCLUDED.strokes, updated_at = NOW()
+            "#,
+        )
+        .bind(&auth.id)
+        .bind(sqlx::types::Json(&req.strokes))
+        .execute(&state.db)
+        .await?;
+    }
+
+    state.hub.broadcast_all(&WsServerEvent::WallDrawingUpdated {
+        player_id: auth.id,
+        strokes: req.strokes,
+    });
+
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn get_player_wall_drawing(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    Path(player_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let row = sqlx::query_scalar::<_, Value>(
+        "SELECT strokes FROM wall_drawings WHERE user_id = $1",
+    )
+    .bind(&player_id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    let strokes: Vec<WallDrawingStroke> = row
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+
+    Ok(Json(json!({ "strokes": strokes })))
 }

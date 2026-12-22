@@ -18,6 +18,8 @@ interface ScrollAreaProps {
   fadeEdges?: boolean;
   /** Custom top edge fade height (px) when fadeEdges is enabled. Defaults to 12. */
   topFadeHeight?: number;
+  /** Keep the overlay scrollbar visible whenever content overflows, even before hover/scroll. */
+  alwaysShowScrollbar?: boolean;
   /** Optional external ref to the underlying scrollable viewport element. */
   viewportRef?: RefObject<HTMLDivElement | null>;
 }
@@ -30,6 +32,7 @@ export function ScrollArea({
   trackInset = 6,
   fadeEdges = false,
   topFadeHeight = 12,
+  alwaysShowScrollbar = false,
   viewportRef: externalRef,
 }: ScrollAreaProps) {
   const internalRef = useRef<HTMLDivElement>(null);
@@ -180,7 +183,7 @@ export function ScrollArea({
     if (!fadeEdges || (!edgeFade.top && !edgeFade.bottom)) return undefined;
     const topStop =
       topFadeHeight > 12
-        ? `transparent 0px, rgba(0, 0, 0, 0.25) ${Math.round(topFadeHeight * 0.48)}px, black ${topFadeHeight}px`
+        ? `transparent 0px, transparent ${Math.round(topFadeHeight * 0.28)}px, rgba(0, 0, 0, 0.22) ${Math.round(topFadeHeight * 0.58)}px, black ${topFadeHeight}px`
         : `transparent 0px, black ${topFadeHeight}px`;
     if (edgeFade.top && edgeFade.bottom) {
       return `linear-gradient(to bottom, ${topStop}, black calc(100% - 14px), transparent 100%)`;
@@ -192,7 +195,12 @@ export function ScrollArea({
   })();
 
   const isVisible =
-    canScroll && (isDragging || isTrackHovered || isScrolling || isContainerHovered);
+    canScroll &&
+    (alwaysShowScrollbar ||
+      isDragging ||
+      isTrackHovered ||
+      isScrolling ||
+      isContainerHovered);
   const isExpanded = isDragging || isTrackHovered;
 
   return (
@@ -241,12 +249,12 @@ export function ScrollArea({
           onPointerCancel={handleThumbPointerUp}
           className={`absolute right-[2px] top-0 rounded-full transition-[width,background-color] duration-150 will-change-transform ${
             isDragging
-              ? "w-[6px] bg-white/[0.48]"
+              ? "w-[6px] bg-ink/[0.45]"
               : isExpanded
-                ? "w-[6px] bg-white/[0.34]"
+                ? "w-[6px] bg-ink/[0.32]"
                 : isScrolling
-                  ? "w-[4px] bg-white/[0.24]"
-                  : "w-[4px] bg-white/[0.15]"
+                  ? "w-[4px] bg-ink/[0.22]"
+                  : "w-[4px] bg-ink/[0.14]"
           }`}
         />
       </div>

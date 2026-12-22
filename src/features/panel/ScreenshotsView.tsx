@@ -24,10 +24,10 @@ import { useLauncherStore, useT } from "@/app/store";
 import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
 import { ConfirmMorphIconButton } from "@/shared/ui/ConfirmMorphButton";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
+import { InlineSearchMorph } from "@/shared/ui/SearchMorph";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
 import {
   BTN_SECONDARY_SM,
-  INPUT_SM,
   SEGMENT_TRACK,
   segmentTabClass,
 } from "@/shared/ui/ui";
@@ -196,7 +196,7 @@ function ScreenshotCard({
           onOpen();
         }
       }}
-      className="group relative aspect-[16/9] rounded-2xl overflow-hidden bg-(--bg-recessed) border border-white/[0.08] hover:border-white/[0.22] shadow-[0_6px_22px_rgba(0,0,0,0.28)] transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-text/60"
+      className="group relative aspect-[16/9] rounded-2xl overflow-hidden bg-(--bg-recessed) border border-(--border-subtle) hover:border-(--border-strong) shadow-(--shadow-floating) transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-text/60"
     >
       {/* Image or shimmer placeholder */}
       {src ? (
@@ -207,19 +207,19 @@ function ScreenshotCard({
           className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300 ease-out"
         />
       ) : (
-        <div className="w-full h-full flex items-center justify-center bg-white/[0.025] animate-pulse">
+        <div className="w-full h-full flex items-center justify-center bg-ink/[0.025] animate-pulse">
           {isLoading ? (
-            <Loader2 className="w-4 h-4 text-white/25 animate-spin" />
+            <Loader2 className="w-4 h-4 text-(color:--text-subtle) animate-spin" />
           ) : (
-            <Camera className="w-5 h-5 text-white/15" />
+            <Camera className="w-5 h-5 text-(color:--text-subtle)/70" />
           )}
         </div>
       )}
 
       {/* Top row: Instance pill + Favorite star */}
-      <div className="absolute inset-x-2.5 top-2.5 flex items-center justify-between gap-2 pointer-events-none">
+      <div className="absolute inset-x-2 top-2 flex items-center justify-between gap-2 pointer-events-none">
         {showInstancePill ? (
-          <span className="max-w-[70%] h-6 px-2 rounded-lg bg-black/58 backdrop-blur-md border border-white/[0.12] text-[11px] font-medium text-white/90 inline-flex items-center gap-1.5 truncate shadow-sm">
+          <span className="max-w-[70%] h-6 px-2 rounded-[7px] bg-black/58 backdrop-blur-md border border-white/[0.12] text-[11px] font-medium text-white/90 inline-flex items-center gap-1.5 truncate shadow-sm">
             <span
               className="w-2 h-2 rounded-full shrink-0"
               style={{ backgroundColor: item.instanceAccent || "#46c97f" }}
@@ -246,7 +246,7 @@ function ScreenshotCard({
               ? t("screenshotsUnfavorite")
               : t("screenshotsFavorite")
           }
-          className={`pointer-events-auto w-7 h-7 rounded-lg backdrop-blur-md border flex items-center justify-center transition-all cursor-pointer ${
+          className={`pointer-events-auto w-7 h-7 rounded-[7px] backdrop-blur-md border flex items-center justify-center transition-all cursor-pointer ${
             item.isFavorite
               ? "bg-black/62 border-amber-300/35 text-amber-300 opacity-100"
               : "bg-black/52 border-white/[0.12] text-white/75 hover:text-amber-300 hover:bg-black/75 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
@@ -259,7 +259,7 @@ function ScreenshotCard({
       </div>
 
       {/* Bottom hover chrome */}
-      <div className="absolute inset-x-0 bottom-0 pt-8 pb-2.5 px-2.5 bg-gradient-to-t from-black/85 via-black/40 to-transparent opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-[[data-armed]]:opacity-100 transition-opacity duration-150 flex items-end justify-between gap-2">
+      <div className="absolute inset-x-0 bottom-0 pt-8 pb-2 px-2 bg-gradient-to-t from-black/85 via-black/40 to-transparent opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-[[data-armed]]:opacity-100 transition-opacity duration-150 flex items-end justify-between gap-2">
         <div className="min-w-0 text-[11px] font-mono tabular-nums text-white/80 flex items-center gap-1.5 truncate">
           <span>{formatShotTime(item.takenAt, lang)}</span>
           {item.width && item.height && (
@@ -281,7 +281,7 @@ function ScreenshotCard({
             onClick={onCopy}
             title={t("screenshotsCopyImage")}
             aria-label={t("screenshotsCopyImage")}
-            className="w-7 h-7 rounded-lg bg-black/58 hover:bg-white/[0.2] border border-white/[0.12] text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-[7px] bg-black/58 hover:bg-white/[0.2] border border-white/[0.12] text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
           >
             <Copy className="w-3.5 h-3.5" />
           </button>
@@ -291,7 +291,7 @@ function ScreenshotCard({
               onClick={onReveal}
               title={t("screenshotsReveal")}
               aria-label={t("screenshotsReveal")}
-              className="w-7 h-7 rounded-lg bg-black/58 hover:bg-white/[0.2] border border-white/[0.12] text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="w-7 h-7 rounded-[7px] bg-black/58 hover:bg-white/[0.2] border border-white/[0.12] text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
               <FolderOpen className="w-3.5 h-3.5" />
             </button>
@@ -302,7 +302,7 @@ function ScreenshotCard({
             title={t("screenshotsDelete")}
             confirmTitle={t("delete")}
             icon={<Trash2 className="w-3.5 h-3.5" />}
-            sizeClass="w-7 h-7 rounded-lg"
+            sizeClass="w-7 h-7 rounded-[7px]"
             className="bg-black/58 hover:bg-red-500/75 border border-white/[0.12] text-white/80 hover:text-white"
             confirmClassName="bg-red-500/80 border border-red-300/60 text-white hover:bg-red-500 scale-[1.04]"
           />
@@ -339,7 +339,7 @@ function FilmstripThumb({
       className={`relative w-[68px] h-[40px] rounded-lg overflow-hidden shrink-0 border transition-all cursor-pointer ${
         active
           ? "border-accent-text ring-2 ring-accent-text/45 opacity-100 scale-[1.04]"
-          : "border-white/[0.12] opacity-50 hover:opacity-90"
+          : "border-(--border-default) opacity-55 hover:opacity-90"
       }`}
     >
       {src ? (
@@ -349,7 +349,7 @@ function FilmstripThumb({
           className="w-full h-full object-cover"
         />
       ) : (
-        <div className="w-full h-full bg-white/[0.06]" />
+        <div className="w-full h-full bg-ink/[0.06]" />
       )}
     </button>
   );
@@ -455,33 +455,33 @@ function ScreenshotLightbox({
       aria-modal="true"
       aria-label={current.fileName}
       onClick={onClose}
-      className="fixed inset-0 z-[80] bg-(--bg-recessed)/94 backdrop-blur-lg flex flex-col view-enter"
+      className="fixed inset-0 z-[80] pt-[var(--titlebar-height)] bg-(--bg-recessed)/94 backdrop-blur-lg flex flex-col view-enter"
     >
       {/* Top chrome bar */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="shrink-0 px-4 py-3 flex items-center justify-between gap-4 border-b border-white/[0.06]"
+        className="shrink-0 px-4 py-2.5 flex items-center justify-between gap-4 border-y border-(--border-subtle)"
       >
         <div className="min-w-0 flex items-center gap-2.5 flex-wrap">
           {hasMultiple && (
-            <span className="px-2 py-0.5 rounded-md bg-white/[0.08] border border-white/[0.09] text-[11px] font-mono tabular-nums text-white/75 shrink-0">
+            <span className="px-2 py-0.5 rounded-md bg-ink/[0.08] border border-(--border-subtle) text-[11px] font-mono tabular-nums text-(color:--text-secondary) shrink-0">
               {safeIdx + 1} / {items.length}
             </span>
           )}
-          <span className="h-6 px-2 rounded-md bg-white/[0.06] border border-white/[0.08] text-[11.5px] font-medium text-white/88 inline-flex items-center gap-1.5 shrink-0">
+          <span className="h-6 px-2 rounded-md bg-ink/[0.06] border border-(--border-subtle) text-[11.5px] font-medium text-(color:--text-primary) inline-flex items-center gap-1.5 shrink-0">
             <span
               className="w-2 h-2 rounded-full"
               style={{ backgroundColor: current.instanceAccent || "#46c97f" }}
             />
             <span>{current.instanceName}</span>
-            <span className="text-white/40 font-mono text-[10.5px]">
+            <span className="text-(color:--text-muted) font-mono text-[10.5px]">
               {current.mcVersion}
             </span>
           </span>
-          <span className="text-[12px] font-mono text-white/62 truncate max-w-[260px]">
+          <span className="text-[12px] font-mono text-(color:--text-secondary) truncate max-w-[260px]">
             {current.fileName}
           </span>
-          <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-white/38">
+          <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-(color:--text-muted)">
             {current.width && current.height && (
               <>
                 <span>
@@ -503,12 +503,12 @@ function ScreenshotLightbox({
             title={`${current.isFavorite ? t("screenshotsUnfavorite") : t("screenshotsFavorite")} (F)`}
             className={`h-8 px-2.5 rounded-lg border text-[11.5px] flex items-center gap-1.5 transition-colors cursor-pointer ${
               current.isFavorite
-                ? "bg-amber-400/15 border-amber-300/35 text-amber-200"
-                : "bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-white/75 hover:text-white"
+                ? "bg-amber-500/12 border-amber-500/30 text-tone-warn"
+                : "bg-(--bg-control) hover:bg-(--bg-selected) border-(--border-subtle) text-(color:--text-secondary) hover:text-(color:--text-primary)"
             }`}
           >
             <Star
-              className={`w-3.5 h-3.5 ${current.isFavorite ? "fill-amber-300 text-amber-300" : ""}`}
+              className={`w-3.5 h-3.5 ${current.isFavorite ? "fill-current" : ""}`}
             />
           </button>
 
@@ -516,7 +516,7 @@ function ScreenshotLightbox({
             type="button"
             onClick={() => void handleCopyClick()}
             title={t("screenshotsCopyImage")}
-            className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11.5px] text-white/80 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="h-8 px-2.5 rounded-lg bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             {copiedJustNow ? (
               <Check className="w-3.5 h-3.5 text-accent-text" />
@@ -531,7 +531,7 @@ function ScreenshotLightbox({
               type="button"
               onClick={() => onReveal(current)}
               title={t("screenshotsReveal")}
-              className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11.5px] text-white/80 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="h-8 px-2.5 rounded-lg bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <FolderOpen className="w-3.5 h-3.5" />
               <span className="hidden md:inline">{t("screenshotsReveal")}</span>
@@ -546,8 +546,8 @@ function ScreenshotLightbox({
             confirmTitle={t("delete")}
             icon={<Trash2 className="w-3.5 h-3.5" />}
             sizeClass="w-8 h-8 rounded-lg"
-            className="bg-white/[0.06] hover:bg-red-500/25 border border-white/[0.08] text-white/70 hover:text-red-300"
-            confirmClassName="bg-red-500/28 border border-red-400/55 text-red-200 hover:bg-red-500/38 scale-[1.04]"
+            className="bg-(--bg-control) hover:bg-red-500/12 border border-(--border-subtle) hover:border-red-500/25 text-(color:--text-secondary) hover:text-tone-danger"
+            confirmClassName="bg-red-500/18 border border-red-500/45 text-tone-danger-strong hover:bg-red-500/28 scale-[1.04]"
           />
 
           <button
@@ -555,7 +555,7 @@ function ScreenshotLightbox({
             onClick={onClose}
             aria-label={t("close")}
             title={`${t("close")} (Esc)`}
-            className="w-8 h-8 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.08] text-white/75 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-lg bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -572,7 +572,7 @@ function ScreenshotLightbox({
               goPrev();
             }}
             aria-label={t("catalogPrevImage")}
-            className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-xl bg-black/55 hover:bg-white/[0.14] border border-white/[0.12] text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-xl bg-(--bg-elevated)/90 hover:bg-(--bg-selected) border border-(--border-default) text-(color:--text-secondary) hover:text-(color:--text-primary) shadow-(--shadow-floating) flex items-center justify-center transition-colors cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -587,14 +587,14 @@ function ScreenshotLightbox({
               src={src}
               alt={current.fileName}
               draggable={false}
-              className="max-h-full max-w-full rounded-xl object-contain border border-white/[0.1] shadow-[0_24px_80px_rgba(0,0,0,0.75)]"
+              className="max-h-full max-w-full rounded-xl object-contain border border-(--border-default) shadow-(--shadow-modal)"
             />
           ) : (
-            <div className="w-[360px] h-[200px] rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center">
+            <div className="w-[360px] h-[200px] rounded-xl bg-ink/[0.04] border border-(--border-subtle) flex items-center justify-center">
               {isLoading ? (
-                <Loader2 className="w-6 h-6 text-white/40 animate-spin" />
+                <Loader2 className="w-6 h-6 text-(color:--text-muted) animate-spin" />
               ) : (
-                <Camera className="w-6 h-6 text-white/25" />
+                <Camera className="w-6 h-6 text-(color:--text-subtle)" />
               )}
             </div>
           )}
@@ -608,7 +608,7 @@ function ScreenshotLightbox({
               goNext();
             }}
             aria-label={t("catalogNextImage")}
-            className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-xl bg-black/55 hover:bg-white/[0.14] border border-white/[0.12] text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-xl bg-(--bg-elevated)/90 hover:bg-(--bg-selected) border border-(--border-default) text-(color:--text-secondary) hover:text-(color:--text-primary) shadow-(--shadow-floating) flex items-center justify-center transition-colors cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>
@@ -619,7 +619,7 @@ function ScreenshotLightbox({
       {hasMultiple && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="shrink-0 px-4 py-2.5 border-t border-white/[0.06] flex overflow-x-auto rift-scroll-viewport"
+          className="shrink-0 px-4 py-2.5 border-t border-(--border-subtle) flex overflow-x-auto rift-scroll-viewport"
         >
           <div className="mx-auto flex items-center gap-1.5">
             {stripItems.map((item, idx) => {
@@ -652,6 +652,7 @@ export function ScreenshotsView({ instances }: ScreenshotsViewProps) {
   const pushToast = useLauncherStore((s) => s.pushToast);
   const queryClient = useQueryClient();
 
+  const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
   const [density, setDensity] = useState<GridDensity>("comfort");
@@ -672,6 +673,18 @@ export function ScreenshotsView({ instances }: ScreenshotsViewProps) {
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [refetch]);
+
+  useEffect(() => {
+    if (screenshots.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [screenshots.length]);
 
   const favoriteMutation = useMutation({
     mutationFn: (item: ScreenshotItem) =>
@@ -849,26 +862,17 @@ export function ScreenshotsView({ instances }: ScreenshotsViewProps) {
         actions={
           <div className="flex items-center justify-end gap-1.5">
             {screenshots.length > 0 && (
-              <div className="relative w-[126px] @[520px]:w-[168px]">
-                <Search className="w-3.5 h-3.5 text-(color:--text-muted)/60 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t("screenshotsSearchPlaceholder")}
-                  className={`w-full ${INPUT_SM} pl-8 pr-6`}
-                />
-                {search && (
-                  <button
-                    type="button"
-                    onClick={() => setSearch("")}
-                    aria-label={t("clear")}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-(color:--text-muted) hover:text-(color:--text-primary) cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
+              <InlineSearchMorph
+                open={searchOpen}
+                onOpenChange={setSearchOpen}
+                value={search}
+                onChange={setSearch}
+                placeholder={t("screenshotsSearchPlaceholder")}
+                ariaLabel={t("screenshotsSearchPlaceholder")}
+                title={t("screenshotsSearchPlaceholder")}
+                size="sm"
+                expandedWidth="min(220px, 42cqw)"
+              />
             )}
 
             {screenshots.length > 1 && (
@@ -949,35 +953,35 @@ export function ScreenshotsView({ instances }: ScreenshotsViewProps) {
             {[1, 2, 3, 4, 5, 6].map((n) => (
               <div
                 key={n}
-                className="aspect-[16/9] rounded-2xl bg-white/[0.03] border border-white/[0.05] animate-pulse"
+                className="aspect-[16/9] rounded-2xl bg-ink/[0.03] border border-(--border-subtle) animate-pulse"
               />
             ))}
           </div>
         ) : screenshots.length === 0 ? (
           <div className="h-full min-h-[280px] flex flex-col items-center justify-center text-center px-6 py-12">
-            <div className="w-14 h-14 rounded-2xl bg-white/[0.045] border border-white/[0.08] flex items-center justify-center text-white/32 mb-3.5 shadow-[0_10px_28px_rgba(0,0,0,0.35)]">
+            <div className="w-14 h-14 rounded-2xl bg-ink/[0.045] border border-(--border-subtle) flex items-center justify-center text-(color:--text-subtle) mb-3.5 shadow-(--shadow-floating)">
               <Camera className="w-6 h-6" />
             </div>
-            <h2 className="text-[14.5px] font-semibold text-white/82">
+            <h2 className="text-[14.5px] font-semibold text-(color:--text-primary)">
               {t("screenshotsEmptyTitle")}
             </h2>
           </div>
         ) : visibleShots.length === 0 ? (
           <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center px-6 py-10">
-            <div className="w-12 h-12 rounded-2xl bg-white/[0.04] border border-white/[0.07] flex items-center justify-center text-white/30 mb-3">
+            <div className="w-12 h-12 rounded-2xl bg-ink/[0.04] border border-(--border-subtle) flex items-center justify-center text-(color:--text-subtle) mb-3">
               {screenshotsFilter === "favorites" && !search ? (
                 <Star className="w-5 h-5" />
               ) : (
                 <Search className="w-5 h-5" />
               )}
             </div>
-            <h2 className="text-[14px] font-medium text-white/78">
+            <h2 className="text-[14px] font-medium text-(color:--text-primary)">
               {screenshotsFilter === "favorites" && !search
                 ? t("screenshotsEmptyFavTitle")
                 : t("screenshotsEmptyFilter")}
             </h2>
             {screenshotsFilter === "favorites" && !search && (
-              <p className="text-[12px] text-white/40 mt-1 max-w-[340px] leading-relaxed">
+              <p className="text-[12px] text-(color:--text-muted) mt-1 max-w-[340px] leading-relaxed">
                 {t("screenshotsEmptyFavHint")}
               </p>
             )}
@@ -985,9 +989,10 @@ export function ScreenshotsView({ instances }: ScreenshotsViewProps) {
               type="button"
               onClick={() => {
                 setSearch("");
+                setSearchOpen(false);
                 if (screenshotsFilter !== "all") setScreenshotsFilter("all");
               }}
-              className="mt-3.5 h-8 px-3.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.13] text-[12px] text-white/85 transition-colors cursor-pointer"
+              className="mt-3.5 h-8 px-3.5 rounded-xl bg-ink/[0.07] hover:bg-ink/[0.13] text-[12px] text-(color:--text-primary) transition-colors cursor-pointer"
             >
               {t("resetFilter")}
             </button>
@@ -997,13 +1002,13 @@ export function ScreenshotsView({ instances }: ScreenshotsViewProps) {
             {groupedSections.map((section) => (
               <section key={section.key} className="space-y-2.5">
                 <div className="flex items-center gap-2.5">
-                  <span className="text-[11.5px] font-medium uppercase tracking-[0.06em] text-white/44 shrink-0">
+                  <span className="text-[11.5px] font-medium uppercase tracking-[0.06em] text-(color:--text-muted) shrink-0">
                     {section.label}
                   </span>
-                  <span className="text-[11px] font-mono tabular-nums text-white/25 shrink-0">
+                  <span className="text-[11px] font-mono tabular-nums text-(color:--text-subtle) shrink-0">
                     {section.items.length}
                   </span>
-                  <div className="h-px flex-1 bg-white/[0.055]" />
+                  <div className="h-px flex-1 bg-(--border-subtle)" />
                 </div>
 
                 <div className={gridClass}>

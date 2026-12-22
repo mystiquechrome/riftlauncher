@@ -1,0 +1,360 @@
+/* Only positioning lives here. Post content retains its existing theme. */
+.rift-wall-viewport {
+  overflow: clip;
+  overflow-clip-margin: 20px;
+}
+
+.rift-wall-viewport[data-draw-frame] {
+  border-radius: 0 0 16px 16px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, var(--border-subtle));
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--ink) 11%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 20px 20px;
+  background-position: calc(50% + 10px) 10px;
+}
+
+.rift-wall-viewport[data-draw-ready],
+.rift-wall-viewport[data-drawing] {
+  cursor: none;
+  touch-action: none;
+}
+
+.rift-wall-viewport[data-drawing] .rift-wall > [data-wall-id] {
+  pointer-events: none;
+}
+
+.rift-wall {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: 840px;
+  pointer-events: none;
+}
+
+.rift-wall[data-searching] {
+  position: relative;
+  width: 100%;
+  pointer-events: auto;
+}
+
+.rift-wall > [data-wall-id] {
+  position: absolute;
+  z-index: 1;
+  pointer-events: auto;
+  width: fit-content;
+  min-width: min(100%, 320px);
+  max-width: min(100%, 600px);
+  border-radius: 1rem;
+  outline-offset: 3px;
+  transform-origin: center center;
+}
+
+.rift-wall:not([data-searching]) > [data-wall-id] > .wall-post-card {
+  background: color-mix(in srgb, var(--ink) 2.5%, var(--bg-panel));
+}
+
+.rift-wall-drawing {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.rift-wall-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 25;
+  pointer-events: none;
+  border-radius: 9999px;
+  will-change: transform;
+}
+
+.rift-wall > [data-wall-id]:has(> [data-wall-wide]) {
+  width: min(100%, 600px);
+}
+
+.rift-wall[data-searching] > [data-wall-id] {
+  max-width: 100%;
+}
+
+.rift-wall[data-searching] > [data-wall-id]:has(> [data-wall-wide]) {
+  width: 100%;
+}
+
+.rift-wall > [data-movable] {
+  cursor: grab;
+  touch-action: pan-y;
+  transition:
+    box-shadow 140ms ease,
+    transform 280ms cubic-bezier(0.22, 1.16, 0.36, 1);
+}
+
+.rift-wall > [data-movable] [data-wall-heading] {
+  touch-action: none;
+}
+
+.rift-wall > [data-movable] [data-wall-heading]::after {
+  content: "";
+  width: 14px;
+  height: 12px;
+  margin-left: auto;
+  order: 1;
+  flex: none;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.25px) center / 5px 5px;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.rift-wall > [data-movable] [data-wall-heading] > :last-child { order: 2; }
+.rift-wall > [data-movable]:is(:hover, :focus-visible) [data-wall-heading]::after { opacity: .44; }
+.rift-wall > [data-movable] .select-text { cursor: text; }
+.rift-wall [data-wall-static] { cursor: default; }
+.rift-wall > [data-movable]:focus-visible { outline: 2px solid var(--accent); }
+
+.rift-wall > [data-moving] {
+  z-index: 20;
+  background: var(--bg-panel);
+  box-shadow: 0 0 0 1px var(--accent), var(--shadow-floating);
+  cursor: grabbing;
+  will-change: transform;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    box-shadow 140ms ease,
+    transform 150ms cubic-bezier(0.22, 1.08, 0.36, 1);
+}
+
+.rift-wall > [data-moving] > article { pointer-events: none; }
+
+.rift-wall > [data-rotating] {
+  z-index: 20;
+  background: var(--bg-panel);
+  box-shadow: 0 0 0 1px var(--accent), var(--shadow-floating);
+  will-change: transform;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: box-shadow 140ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rift-wall > [data-movable],
+  .rift-wall > [data-moving] {
+    transition: box-shadow 140ms ease;
+  }
+}
+
+.rift-wall > [data-rotating] > article { pointer-events: none; }
+
+.rift-wall-rotate-handle {
+  position: absolute;
+  right: -10px;
+  bottom: -10px;
+  z-index: 22;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  transition:
+    opacity 150ms ease,
+    color 140ms ease,
+    filter 140ms ease;
+}
+
+.rift-wall-rotate-arc {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.rift-wall-rotate-hit {
+  pointer-events: none;
+}
+
+.rift-wall-rotate-line {
+  pointer-events: none;
+  stroke-width: clamp(1.75px, calc(2px / var(--wall-card-scale, 1)), 3px);
+  transition: stroke-width 140ms ease;
+}
+
+.rift-wall > [data-movable]:is(:hover, :focus-visible) > .rift-wall-rotate-handle {
+  opacity: 0.48;
+}
+
+.rift-wall > [data-movable]:is(:hover, :focus-visible) > .rift-wall-rotate-handle .rift-wall-rotate-hit {
+  pointer-events: stroke;
+}
+
+.rift-wall > [data-movable] > .rift-wall-rotate-handle:hover,
+.rift-wall > [data-rotating="true"] > .rift-wall-rotate-handle {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.rift-wall > [data-movable] > .rift-wall-rotate-handle:hover .rift-wall-rotate-line,
+.rift-wall > [data-rotating="true"] > .rift-wall-rotate-handle .rift-wall-rotate-line {
+  stroke-width: clamp(2.2px, calc(2.6px / var(--wall-card-scale, 1)), 3.6px);
+}
+
+.rift-wall > [data-rotating="true"] > .rift-wall-rotate-handle {
+  cursor: grabbing;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 45%, transparent));
+}
+
+.rift-wall > [data-moving="true"] > .rift-wall-rotate-handle,
+.rift-wall > [data-movable]:has(> [data-editing="true"]) > .rift-wall-rotate-handle,
+.rift-wall-viewport[data-drawing] .rift-wall-rotate-handle {
+  opacity: 0 !important;
+}
+
+.rift-wall > [data-moving="true"] > .rift-wall-rotate-handle .rift-wall-rotate-hit,
+.rift-wall > [data-movable]:has(> [data-editing="true"]) > .rift-wall-rotate-handle .rift-wall-rotate-hit,
+.rift-wall-viewport[data-drawing] .rift-wall-rotate-handle .rift-wall-rotate-hit {
+  pointer-events: none !important;
+}
+
+.rift-wall > [data-wall-id]:has(> [data-editing="true"]) {
+  z-index: 15;
+}
+
+.rift-wall > [data-movable]:has(> [data-editing="true"]) {
+  cursor: default;
+}
+
+.rift-wall > [data-movable]:has(> [data-editing="true"]) [data-wall-heading]::after {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Two-ring radial drawing menu */
+@keyframes riftRadialWheelIn {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes riftRadialOuterIn {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.rift-radial-wheel {
+  animation: riftRadialWheelIn 130ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.36));
+}
+
+:root[data-theme="light"] .rift-radial-wheel {
+  filter: drop-shadow(0 10px 24px rgba(34, 32, 28, 0.16));
+}
+
+.rift-radial-outer-ring {
+  transform-origin: 0 0;
+  animation: riftRadialOuterIn 130ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.rift-radial-sector {
+  transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rift-radial-wedge {
+  fill: color-mix(in srgb, var(--bg-elevated) 94%, transparent);
+  stroke: var(--border-default);
+  stroke-width: 1;
+  transition:
+    fill 100ms ease,
+    stroke 100ms ease,
+    stroke-width 100ms ease;
+}
+
+.rift-radial-sector[data-hovered="true"] .rift-radial-wedge {
+  fill: color-mix(in srgb, var(--bg-selected) 96%, var(--ink) 4%);
+  stroke: var(--border-strong);
+}
+
+.rift-radial-sector[data-selected="true"] .rift-radial-wedge {
+  fill: color-mix(in srgb, var(--accent) 16%, var(--bg-elevated));
+  stroke: color-mix(in srgb, var(--accent) 62%, var(--border-strong));
+  stroke-width: 1.35;
+}
+
+.rift-radial-sector[data-selected="true"][data-hovered="true"] .rift-radial-wedge {
+  fill: color-mix(in srgb, var(--accent) 24%, var(--bg-selected));
+  stroke: var(--accent);
+}
+
+.rift-radial-sector[data-danger="true"] .rift-radial-wedge {
+  fill: color-mix(in srgb, var(--danger) 28%, var(--bg-elevated));
+  stroke: var(--tone-danger-icon);
+  stroke-width: 1.35;
+}
+
+@keyframes riftRadialPillIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes riftRadialCardIn {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.rift-radial-pill {
+  animation: riftRadialPillIn 120ms ease both;
+}
+
+.rift-radial-card {
+  animation: riftRadialCardIn 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.rift-radial-hub {
+  fill: color-mix(in srgb, var(--bg-panel) 96%, transparent);
+  stroke: var(--border-default);
+  stroke-width: 1;
+  transition: fill 100ms ease, stroke 100ms ease;
+}
+
+.rift-radial-hub:hover,
+.rift-radial-hub[data-hovered="true"] {
+  fill: var(--bg-selected);
+  stroke: var(--border-strong);
+}

@@ -42,10 +42,10 @@ export function CatalogFiltersButton({
       onClick={onToggle}
       className={`h-9 px-2.5 @[480px]:px-3 rounded-xl border text-[12px] flex items-center gap-2 shrink-0 transition-colors cursor-pointer ${
         open
-          ? "bg-white/[0.1] border-white/[0.18] text-white"
+          ? "bg-ink/[0.1] border-(--border-strong) text-(color:--text-primary)"
           : count > 0
-            ? "bg-white/[0.06] hover:bg-white/[0.09] border-white/[0.14] text-white"
-            : "bg-white/[0.03] hover:bg-white/[0.06] border-white/[0.08] text-white/65 hover:text-white"
+            ? "bg-ink/[0.06] hover:bg-ink/[0.09] border-(--border-default) text-(color:--text-primary)"
+            : "bg-ink/[0.03] hover:bg-ink/[0.06] border-(--border-subtle) text-(color:--text-secondary) hover:text-(color:--text-primary)"
       }`}
     >
       <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
@@ -75,12 +75,12 @@ export function CatalogFilterLayout({
   const { t } = useT();
 
   return (
-    <div className="@container flex-1 min-h-0 border-t border-white/[0.06] relative flex overflow-hidden">
+    <div className="@container flex-1 min-h-0 border-t border-(--border-subtle) relative flex overflow-hidden">
       {open && (
         <div
           aria-hidden="true"
           onClick={onClose}
-          className="absolute inset-0 z-20 bg-black/45 backdrop-blur-[1px] @min-[700px]:hidden"
+          className="absolute inset-0 z-20 bg-(--modal-backdrop) backdrop-blur-[1px] @min-[700px]:hidden"
         />
       )}
       <aside
@@ -94,7 +94,7 @@ export function CatalogFilterLayout({
             : "w-0 mr-0 opacity-0 pointer-events-none"
         }`}
       >
-        <div className="h-full w-[216px] border-r border-white/[0.1] bg-(--bg-elevated)/95 backdrop-blur-md p-3 @min-[700px]:w-[202px] @min-[700px]:border-white/[0.06] @min-[700px]:bg-transparent @min-[700px]:backdrop-blur-none @min-[700px]:pl-0 @min-[700px]:pt-2.5 @min-[700px]:pb-1">
+        <div className="h-full w-[216px] border-r border-(--border-default) bg-(--bg-elevated)/95 backdrop-blur-md p-3 @min-[700px]:w-[202px] @min-[700px]:border-(--border-subtle) @min-[700px]:bg-transparent @min-[700px]:backdrop-blur-none @min-[700px]:pl-0 @min-[700px]:pt-2.5 @min-[700px]:pb-1">
           <ScrollArea className="h-full" viewportClassName="pr-2" trackInset={2} fadeEdges>
             {sidebar}
           </ScrollArea>
@@ -126,7 +126,7 @@ export function CatalogCategoryFilter({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-1.5 px-1 text-[10.5px] font-medium uppercase tracking-wider text-white/42 hover:text-white/75 transition-colors cursor-pointer"
+        className="flex items-center gap-1.5 px-1 text-[10.5px] font-medium uppercase tracking-wider text-(color:--text-muted) hover:text-(color:--text-secondary) transition-colors cursor-pointer"
       >
         <ChevronDown className={`w-3 h-3 transition-transform duration-150 ${open ? "" : "-rotate-90"}`} />
         {t("catalogCategories")}
@@ -144,12 +144,12 @@ export function CatalogCategoryFilter({
                 onClick={() => onSelectCategory(active ? null : id)}
                 className={`w-full h-7 px-2 rounded-lg flex items-center justify-between gap-2 text-[12px] transition-colors cursor-pointer ${
                   active
-                    ? "bg-white/[0.09] text-white font-medium"
-                    : "text-white/62 hover:text-white hover:bg-white/[0.045]"
+                    ? "bg-ink/[0.09] text-(color:--text-primary) font-medium"
+                    : "text-(color:--text-secondary) hover:text-(color:--text-primary) hover:bg-ink/[0.045]"
                 }`}
               >
                 <span className="flex items-center gap-2 min-w-0">
-                  <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? "text-white" : "text-white/50"}`} />
+                  <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? "text-(color:--text-primary)" : "text-(color:--text-muted)"}`} />
                   <span className="truncate">{t(labelKey)}</span>
                 </span>
                 {active && <Check className="w-3.5 h-3.5 text-accent-text shrink-0" />}

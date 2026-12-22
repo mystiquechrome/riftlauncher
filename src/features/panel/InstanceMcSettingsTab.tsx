@@ -375,7 +375,7 @@ export function InstanceMcSettingsTab({ instance }: InstanceMcSettingsTabProps) 
                 void flushUpdates();
                 saveToGlobalMutation.mutate();
               }}
-              className="h-7 px-2.5 rounded-lg bg-white/[0.045] hover:bg-white/[0.095] border border-white/[0.08] text-[11.5px] text-white/75 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              className="h-7 px-2.5 rounded-lg bg-ink/[0.045] hover:bg-ink/[0.095] border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
             >
               <Upload className="w-3 h-3" />
               <span>{t("mcSettingsSaveToGlobal")}</span>
@@ -385,7 +385,7 @@ export function InstanceMcSettingsTab({ instance }: InstanceMcSettingsTabProps) 
           <button
             type="button"
             onClick={openGameSettings}
-            className="h-7 pl-2.5 pr-2 rounded-lg bg-white/[0.045] hover:bg-white/[0.095] border border-white/[0.08] text-[11.5px] leading-none text-white/70 hover:text-white inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+            className="h-7 pl-2.5 pr-2 rounded-lg bg-ink/[0.045] hover:bg-ink/[0.095] border border-(--border-subtle) text-[11.5px] leading-none text-(color:--text-secondary) hover:text-(color:--text-primary) inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
           >
             <span>{t("mcSettingsEditGlobal")}</span>
             {globalCount > 0 && (

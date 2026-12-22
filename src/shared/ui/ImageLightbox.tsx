@@ -76,21 +76,21 @@ export function ImageLightbox({
       aria-modal="true"
       aria-label={current.title || t("catalogScreenshots")}
       onClick={onClose}
-      className="fixed inset-0 z-[80] bg-(--bg-recessed)/90 backdrop-blur-md flex flex-col view-enter"
+      className="fixed inset-0 z-[80] pt-[var(--titlebar-height)] bg-(--bg-recessed)/90 backdrop-blur-md flex flex-col view-enter"
     >
       {/* Top chrome bar */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="shrink-0 px-4 py-3 flex items-center justify-between gap-4"
+        className="shrink-0 px-4 py-2.5 flex items-center justify-between gap-4 border-t border-(--border-subtle)"
       >
         <div className="min-w-0 flex items-center gap-2.5">
           {hasMultiple && (
-            <span className="px-2 py-0.5 rounded-md bg-white/[0.08] border border-white/[0.08] text-[11px] font-mono tabular-nums text-white/75 shrink-0">
+            <span className="px-2 py-0.5 rounded-md bg-ink/[0.08] border border-(--border-subtle) text-[11px] font-mono tabular-nums text-(color:--text-secondary) shrink-0">
               {safeIndex + 1} / {images.length}
             </span>
           )}
           {current.title && (
-            <span className="text-[13px] font-medium text-white/90 truncate">
+            <span className="text-[13px] font-medium text-(color:--text-primary) truncate">
               {current.title}
             </span>
           )}
@@ -102,7 +102,7 @@ export function ImageLightbox({
               type="button"
               onClick={() => void riftApi.openUrl(displaySrc)}
               title={t("catalogOpenImage")}
-              className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11.5px] text-white/75 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="h-8 px-2.5 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{t("catalogOpenImage")}</span>
@@ -113,7 +113,7 @@ export function ImageLightbox({
             onClick={onClose}
             aria-label={t("close")}
             title={`${t("close")} (Esc)`}
-            className="w-8 h-8 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.08] text-white/75 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -131,7 +131,7 @@ export function ImageLightbox({
             }}
             aria-label={t("catalogPrevImage")}
             title={t("catalogPrevImage")}
-            className="absolute left-3.5 top-1/2 -translate-y-1/2 z-10 w-10 h-10 rounded-full bg-(--bg-control)/85 hover:bg-(--bg-selected) border border-white/[0.12] text-white/80 hover:text-white flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.5)] transition-colors cursor-pointer"
+            className="absolute left-3.5 top-1/2 -translate-y-1/2 z-10 w-10 h-10 rounded-full bg-(--bg-elevated)/90 hover:bg-(--bg-selected) border border-(--border-default) text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center justify-center shadow-(--shadow-floating) transition-colors cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -143,7 +143,7 @@ export function ImageLightbox({
         >
           {!isLoaded && !isFailed && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-              <Loader2 className="w-6 h-6 animate-spin text-white/45" />
+              <Loader2 className="w-6 h-6 animate-spin text-(color:--text-muted)" />
             </div>
           )}
           <img
@@ -155,7 +155,7 @@ export function ImageLightbox({
               setFailedSrc(fullSrc);
               setLoadedSrc(fullSrc);
             }}
-            className={`max-w-full max-h-full rounded-xl object-contain border border-white/[0.1] shadow-[0_24px_64px_rgba(0,0,0,0.75)] bg-(--bg-recessed) transition-opacity duration-200 ${
+            className={`max-w-full max-h-full rounded-xl object-contain border border-(--border-default) shadow-(--shadow-modal) bg-(--bg-recessed) transition-opacity duration-200 ${
               isLoaded ? "opacity-100" : "opacity-35"
             }`}
           />
@@ -170,7 +170,7 @@ export function ImageLightbox({
             }}
             aria-label={t("catalogNextImage")}
             title={t("catalogNextImage")}
-            className="absolute right-3.5 top-1/2 -translate-y-1/2 z-10 w-10 h-10 rounded-full bg-(--bg-control)/85 hover:bg-(--bg-selected) border border-white/[0.12] text-white/80 hover:text-white flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.5)] transition-colors cursor-pointer"
+            className="absolute right-3.5 top-1/2 -translate-y-1/2 z-10 w-10 h-10 rounded-full bg-(--bg-elevated)/90 hover:bg-(--bg-selected) border border-(--border-default) text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center justify-center shadow-(--shadow-floating) transition-colors cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>
@@ -183,7 +183,7 @@ export function ImageLightbox({
         className="shrink-0 px-5 pb-4 pt-2 flex flex-col items-center gap-2.5"
       >
         {current.description && (
-          <p className="max-w-[680px] text-center text-[12px] text-white/62 leading-relaxed line-clamp-2">
+          <p className="max-w-[680px] text-center text-[12px] text-(color:--text-secondary) leading-relaxed line-clamp-2">
             {current.description}
           </p>
         )}
@@ -199,8 +199,8 @@ export function ImageLightbox({
                   onClick={() => onIndexChange(i)}
                   className={`relative w-14 h-9 rounded-lg overflow-hidden shrink-0 border transition-all cursor-pointer ${
                     active
-                      ? "border-white/80 ring-1 ring-white/40 opacity-100 scale-[1.03]"
-                      : "border-white/[0.1] opacity-48 hover:opacity-85"
+                      ? "border-ink/80 ring-1 ring-ink/35 opacity-100 scale-[1.03]"
+                      : "border-(--border-default) opacity-55 hover:opacity-90"
                   }`}
                 >
                   <img

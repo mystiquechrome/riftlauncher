@@ -33,8 +33,8 @@ import {
   BTN_DANGER_SM,
   BTN_ICON_SM,
   BTN_SECONDARY_SM,
-  INPUT_SM,
   POPOVER_SURFACE,
+  SEARCH_INPUT_SM,
   SEGMENT_TRACK,
   segmentTabClass,
 } from "@/shared/ui/ui";
@@ -354,7 +354,7 @@ export function ConsoleView() {
         title={t("console")}
         titleBadge={
           !isViewingDisk && !activeSession && lastRun && lastRun.exitCode !== 0 ? (
-            <span className="px-1.5 py-0.5 rounded bg-red-500/15 text-red-300 text-[10.5px] font-mono whitespace-nowrap shrink-0">
+            <span className="px-1.5 py-0.5 rounded bg-red-500/15 text-tone-danger text-[10.5px] font-mono whitespace-nowrap shrink-0">
               exit {lastRun.exitCode}
             </span>
           ) : undefined
@@ -433,20 +433,20 @@ export function ConsoleView() {
             onClick={() => setSourceMenuOpen((v) => !v)}
             className={`h-8 px-2.5 rounded-xl border text-[11.5px] font-medium flex items-center gap-1.5 max-w-[230px] transition-colors cursor-pointer ${
               selectedFileMeta?.kind === "crash"
-                ? "bg-red-500/12 border-red-400/25 text-red-200 hover:bg-red-500/18"
+                ? "bg-red-500/12 border-red-500/25 text-tone-danger hover:bg-red-500/18"
                 : "bg-(--bg-control) border-(--border-subtle) text-(color:--text-primary) hover:bg-(--bg-selected) hover:border-(--border-default)"
             }`}
           >
             {!isViewingDisk ? (
               <Terminal className="w-3 h-3 text-accent-text shrink-0" />
             ) : selectedFileMeta?.kind === "crash" ? (
-              <AlertTriangle className="w-3 h-3 text-red-400 shrink-0" />
+              <AlertTriangle className="w-3 h-3 text-tone-danger-icon shrink-0" />
             ) : (
               <FileText className="w-3 h-3 text-(color:--text-muted) shrink-0" />
             )}
             <span className="truncate font-mono">{currentSourceLabel}</span>
             {crashFiles.length > 0 && selectedFileMeta?.kind !== "crash" && (
-              <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-tone-danger-icon shrink-0" />
             )}
             <ChevronDown
               className={`w-3 h-3 text-(color:--text-muted) shrink-0 transition-transform ${
@@ -456,7 +456,7 @@ export function ConsoleView() {
           </button>
 
           {sourceMenuOpen && (
-            <div className={`absolute left-0 top-full mt-1.5 z-30 w-[min(300px,100cqw)] p-1.5 ${POPOVER_SURFACE}`}>
+            <div className={`absolute left-0 top-full mt-1.5 z-30 w-[min(300px,100cqw)] ${POPOVER_SURFACE}`}>
               <div className="max-h-[min(300px,calc(100vh-190px))] overflow-y-auto rift-scroll-viewport space-y-1">
                 {hasLiveLogs && (
                   <button
@@ -465,10 +465,10 @@ export function ConsoleView() {
                       setSelectedSource(LIVE_SOURCE);
                       setSourceMenuOpen(false);
                     }}
-                    className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[12px] transition-colors cursor-pointer ${
+                    className={`w-full px-2.5 py-1.5 rounded-[7px] text-left flex items-center justify-between gap-2 text-[12px] transition-colors cursor-pointer ${
                       !isViewingDisk
-                        ? "bg-white/[0.11] text-white"
-                        : "text-white/75 hover:bg-white/[0.06] hover:text-white"
+                        ? "bg-(--bg-selected) text-(color:--text-primary)"
+                        : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
@@ -477,13 +477,13 @@ export function ConsoleView() {
                           activeSession
                             ? "bg-accent-text animate-pulse"
                             : lastRun && lastRun.exitCode !== 0
-                              ? "bg-red-400"
-                              : "bg-white/40"
+                              ? "bg-tone-danger-icon"
+                              : "bg-ink/40"
                         }`}
                       />
                       <span className="truncate">{t("logsSourceLive")}</span>
                     </span>
-                    <span className="text-[10.5px] font-mono text-white/40 tabular-nums shrink-0">
+                    <span className="text-[10.5px] font-mono text-(color:--text-muted) tabular-nums shrink-0">
                       {liveLogs.length}
                     </span>
                   </button>
@@ -496,19 +496,19 @@ export function ConsoleView() {
                       setSelectedSource(latestFile.relativePath);
                       setSourceMenuOpen(false);
                     }}
-                    className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[12px] transition-colors cursor-pointer ${
+                    className={`w-full px-2.5 py-1.5 rounded-[7px] text-left flex items-center justify-between gap-2 text-[12px] transition-colors cursor-pointer ${
                       selectedSource === latestFile.relativePath
-                        ? "bg-white/[0.11] text-white"
-                        : "text-white/75 hover:bg-white/[0.06] hover:text-white"
+                        ? "bg-(--bg-selected) text-(color:--text-primary)"
+                        : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <FileText className="w-3.5 h-3.5 text-white/45 shrink-0" />
+                      <FileText className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
                       <span className="truncate font-mono">
                         {latestFile.fileName}
                       </span>
                     </span>
-                    <span className="text-[10.5px] text-white/38 tabular-nums shrink-0">
+                    <span className="text-[10.5px] text-(color:--text-muted) tabular-nums shrink-0">
                       {formatFileSize(latestFile.sizeBytes)}
                     </span>
                   </button>
@@ -516,7 +516,7 @@ export function ConsoleView() {
 
                 {crashFiles.length > 0 && (
                   <div className="pt-1">
-                    <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-red-300/75 flex items-center justify-between">
+                    <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-tone-danger/85 flex items-center justify-between">
                       <span>{t("logsSourceCrashReports")}</span>
                       <span className="tabular-nums">{crashFiles.length}</span>
                     </div>
@@ -529,16 +529,16 @@ export function ConsoleView() {
                             setSelectedSource(f.relativePath);
                             setSourceMenuOpen(false);
                           }}
-                          className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[11.5px] transition-colors cursor-pointer ${
+                          className={`w-full px-2.5 py-1.5 rounded-[7px] text-left flex items-center justify-between gap-2 text-[11.5px] transition-colors cursor-pointer ${
                             selectedSource === f.relativePath
-                              ? "bg-red-500/18 text-red-100"
-                              : "text-red-200/80 hover:bg-red-500/10 hover:text-red-100"
+                              ? "bg-red-500/18 text-tone-danger-strong"
+                              : "text-tone-danger hover:bg-red-500/10 hover:text-tone-danger-strong"
                           }`}
                         >
                           <span className="truncate font-mono">
                             {f.fileName}
                           </span>
-                          <span className="text-[10px] text-red-200/45 tabular-nums shrink-0">
+                          <span className="text-[10px] text-tone-danger/70 tabular-nums shrink-0">
                             {formatRelativeDate(f.modifiedAt, lang)}
                           </span>
                         </button>
@@ -549,7 +549,7 @@ export function ConsoleView() {
 
                 {otherDiskFiles.length > 0 && (
                   <div className="pt-1">
-                    <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-white/35">
+                    <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-(color:--text-muted)/80">
                       {t("logsSourceArchived")}
                     </div>
                     <div className="space-y-0.5">
@@ -561,16 +561,16 @@ export function ConsoleView() {
                             setSelectedSource(f.relativePath);
                             setSourceMenuOpen(false);
                           }}
-                          className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[11.5px] transition-colors cursor-pointer ${
+                          className={`w-full px-2.5 py-1.5 rounded-[7px] text-left flex items-center justify-between gap-2 text-[11.5px] transition-colors cursor-pointer ${
                             selectedSource === f.relativePath
-                              ? "bg-white/[0.11] text-white"
-                              : "text-white/65 hover:bg-white/[0.06] hover:text-white"
+                              ? "bg-(--bg-selected) text-(color:--text-primary)"
+                              : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
                           }`}
                         >
                           <span className="truncate font-mono">
                             {f.fileName}
                           </span>
-                          <span className="text-[10px] text-white/35 tabular-nums shrink-0">
+                          <span className="text-[10px] text-(color:--text-muted) tabular-nums shrink-0">
                             {formatFileSize(f.sizeBytes)}
                           </span>
                         </button>
@@ -580,7 +580,7 @@ export function ConsoleView() {
                 )}
 
                 {!hasLiveLogs && diskFiles.length === 0 && (
-                  <div className="px-2.5 py-4 text-center text-[11.5px] text-white/40">
+                  <div className="px-2.5 py-4 text-center text-[11.5px] text-(color:--text-muted)">
                     {t("logsNoDiskFiles")}
                   </div>
                 )}
@@ -611,7 +611,7 @@ export function ConsoleView() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t("searchLogsPlaceholder")}
-            className={`w-full ${INPUT_SM} pl-8 pr-7`}
+            className={`w-full ${SEARCH_INPUT_SM} pl-8 pr-7`}
           />
           {search && (
             <button
@@ -636,9 +636,9 @@ export function ConsoleView() {
             const active = levelFilter === lvl.id;
             const customTone =
               active && lvl.id === "error"
-                ? "!bg-red-500/20 !text-red-200 !shadow-none"
+                ? "!bg-red-500/18 !text-tone-danger-strong !shadow-none"
                 : active && lvl.id === "warn"
-                  ? "!bg-amber-500/20 !text-amber-200 !shadow-none"
+                  ? "!bg-amber-500/18 !text-tone-warn-strong !shadow-none"
                   : "";
             return (
               <button
@@ -656,30 +656,30 @@ export function ConsoleView() {
 
       {/* Automatic Crash & Error Diagnostics Card */}
       {diagnostics.length > 0 && (
-        <div className="mt-2.5 rounded-xl bg-red-500/[0.08] border border-red-400/25 overflow-hidden shrink-0 view-enter">
+        <div className="mt-2.5 rounded-xl bg-red-500/[0.08] border border-red-500/25 overflow-hidden shrink-0 view-enter">
           <button
             type="button"
             onClick={() => setDiagExpanded((v) => !v)}
-            className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
+            className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-ink/[0.025] transition-colors cursor-pointer"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <ShieldAlert className="w-4 h-4 text-red-400 shrink-0" />
-              <span className="text-[12px] font-semibold text-red-200">
+              <ShieldAlert className="w-4 h-4 text-tone-danger-icon shrink-0" />
+              <span className="text-[12px] font-semibold text-tone-danger-strong">
                 {t("diagHeading")}
               </span>
-              <span className="px-1.5 py-0.5 rounded-md bg-red-500/20 text-red-200 text-[10.5px] font-mono tabular-nums">
+              <span className="px-1.5 py-0.5 rounded-md bg-red-500/18 text-tone-danger-strong text-[10.5px] font-mono tabular-nums">
                 {diagnostics.length}
               </span>
             </div>
             {diagExpanded ? (
-              <ChevronUp className="w-3.5 h-3.5 text-red-200/55 shrink-0" />
+              <ChevronUp className="w-3.5 h-3.5 text-tone-danger/70 shrink-0" />
             ) : (
-              <ChevronDown className="w-3.5 h-3.5 text-red-200/55 shrink-0" />
+              <ChevronDown className="w-3.5 h-3.5 text-tone-danger/70 shrink-0" />
             )}
           </button>
 
           {diagExpanded && (
-            <div className="px-3.5 pb-3 pt-0.5 space-y-2 border-t border-red-400/12 max-h-[min(220px,34vh)] overflow-y-auto rift-scroll-viewport">
+            <div className="px-3.5 pb-3 pt-0.5 space-y-2 border-t border-red-500/15 max-h-[min(220px,34vh)] overflow-y-auto rift-scroll-viewport">
               {diagnostics.map((diag, idx) => (
                 <div
                   key={`${diag.code}-${idx}`}
@@ -690,8 +690,8 @@ export function ConsoleView() {
                       <span
                         className={`text-[12.5px] font-medium ${
                           diag.severity === "warning"
-                            ? "text-amber-200"
-                            : "text-red-100"
+                            ? "text-tone-warn-strong"
+                            : "text-tone-danger-strong"
                         }`}
                       >
                         {t(getDiagnosisTitleKey(diag.code))}
@@ -701,7 +701,7 @@ export function ConsoleView() {
                           {diag.suspects.map((s) => (
                             <span
                               key={s}
-                              className="px-1.5 py-0.5 rounded bg-white/[0.08] border border-white/[0.08] text-[10.5px] font-mono text-white/90"
+                              className="px-1.5 py-0.5 rounded bg-ink/[0.08] border border-(--border-subtle) text-[10.5px] font-mono text-(color:--text-primary)"
                             >
                               {s}
                             </span>
@@ -709,11 +709,11 @@ export function ConsoleView() {
                         </div>
                       )}
                     </div>
-                    <p className="text-[11.5px] text-white/62 leading-relaxed">
+                    <p className="text-[11.5px] text-(color:--text-secondary) leading-relaxed">
                       {t(getDiagnosisHintKey(diag.code))}
                     </p>
                     {diag.detail && (
-                      <div className="text-[11px] font-mono text-red-200/75 bg-black/25 rounded-lg px-2.5 py-1 truncate select-text">
+                      <div className="text-[11px] font-mono text-tone-danger bg-(--bg-recessed) border border-(--border-subtle) rounded-lg px-2.5 py-1 truncate select-text">
                         {diag.detail}
                       </div>
                     )}
@@ -725,7 +725,7 @@ export function ConsoleView() {
                       onClick={() =>
                         handleDiagnosisAction(diag.suggestedAction!)
                       }
-                      className="h-7 px-2.5 rounded-lg bg-white/[0.09] hover:bg-white/[0.16] text-[11.5px] font-medium text-white/92 inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                      className="h-7 px-2.5 rounded-lg bg-ink/[0.08] hover:bg-ink/[0.14] text-[11.5px] font-medium text-(color:--text-primary) inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
                     >
                       <Wrench className="w-3 h-3 text-accent-text" />
                       <span>{t(getActionLabelKey(diag.suggestedAction))}</span>
@@ -740,10 +740,10 @@ export function ConsoleView() {
 
       {/* Truncation info banner for very large disk logs */}
       {isViewingDisk && diskLogContent?.truncated && (
-        <div className="mt-2 px-2.5 py-1 rounded-lg bg-white/[0.03] border border-white/[0.06] text-[11px] text-white/45 flex items-center justify-between gap-2 shrink-0">
+        <div className="mt-2 px-2.5 py-1 rounded-lg bg-ink/[0.03] border border-(--border-subtle) text-[11px] text-(color:--text-muted) flex items-center justify-between gap-2 shrink-0">
           <span>
             {t("logsTruncatedNotice")}{" "}
-            <span className="font-mono tabular-nums text-white/65">
+            <span className="font-mono tabular-nums text-(color:--text-secondary)">
               {diskLogContent.totalLines}
             </span>{" "}
             {t("logsLinesUnit")}
@@ -764,27 +764,27 @@ export function ConsoleView() {
         >
           <div className="font-mono text-[12px] leading-relaxed select-text">
             {isViewingDisk && loadingDiskContent && logs.length === 0 ? (
-              <div className="flex items-center gap-2 text-white/45 py-4">
+              <div className="flex items-center gap-2 text-(color:--text-muted) py-4">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 <span>{t("logsLoadingFile")}</span>
               </div>
             ) : filteredLogs.length === 0 ? (
-              <div className="text-white/30">{t("logsEmpty")}</div>
+              <div className="text-(color:--text-muted)/60">{t("logsEmpty")}</div>
             ) : (
               filteredLogs.map((line, i) => {
                 const match = line.match(/^(\[\d{2}:\d{2}:\d{2}\])\s*(.*)$/);
                 const level = classifyLogLine(line);
                 const textColor =
                   level === "error"
-                    ? "text-red-300"
+                    ? "text-tone-danger"
                     : level === "warn"
-                      ? "text-amber-300"
-                      : "text-white/75";
+                      ? "text-tone-warn"
+                      : "text-(color:--text-secondary)";
                 const rowBg =
                   level === "error"
-                    ? "bg-red-500/[0.06] px-1.5 -mx-1.5 rounded"
+                    ? "bg-red-500/[0.07] px-1.5 -mx-1.5 rounded"
                     : level === "warn"
-                      ? "bg-amber-500/[0.05] px-1.5 -mx-1.5 rounded"
+                      ? "bg-amber-500/[0.06] px-1.5 -mx-1.5 rounded"
                       : "";
 
                 return (
@@ -794,7 +794,7 @@ export function ConsoleView() {
                   >
                     {match ? (
                       <>
-                        <span className="text-white/30 tabular-nums mr-2">
+                        <span className="text-(color:--text-muted)/65 tabular-nums mr-2">
                           {match[1]}
                         </span>
                         <span className={textColor}>{match[2]}</span>
@@ -818,7 +818,7 @@ export function ConsoleView() {
             <button
               type="button"
               onClick={scrollToBottom}
-              className="bottom-pill-enter console-bottom-pill group pointer-events-auto relative h-8 px-3.5 rounded-full text-[11.5px] font-medium text-white/92 flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="bottom-pill-enter console-bottom-pill group pointer-events-auto relative h-8 px-3.5 rounded-full text-[11.5px] font-medium text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <ArrowDown className="w-3.5 h-3.5 transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-y-0.5" />
               <span>{t("scrollToBottom")}</span>

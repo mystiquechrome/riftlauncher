@@ -85,8 +85,35 @@ pub struct WallPostImage {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WallPosition {
+    /// Fraction of horizontal space left after subtracting the visual card width.
+    pub x: f64,
+    /// Offset from the start of the wall, in canonical stage pixels.
+    pub y: u32,
+    /// Optional per-card scale multiplier (0.5..=1.5, default 1.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    /// Optional per-card tilt angle in degrees (-25.0..=25.0, default 0.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotate: Option<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WallDrawingStroke {
+    pub id: String,
+    pub color: String,
+    pub size: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+    pub points: Vec<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WallPost {
     pub id: String,
+    pub position: Option<WallPosition>,
     pub author_id: String,
     pub wall_owner_id: String,
     pub created_at: DateTime<Utc>,
@@ -231,6 +258,8 @@ pub struct BootstrapResponse {
     pub players: Vec<PlayerProfile>,
     pub packs: Vec<SharedModpack>,
     pub posts: Vec<WallPost>,
+    #[serde(default)]
+    pub wall_drawings: std::collections::HashMap<String, Vec<WallDrawingStroke>>,
     pub messages: Vec<DirectMessage>,
     pub pinned_message_by_peer: std::collections::HashMap<String, String>,
     pub equipped_accessories: Vec<EquippedAccessory>,
@@ -324,6 +353,18 @@ pub enum WsServerEvent {
     PackShared(SharedModpack),
     #[serde(rename = "post:created")]
     PostCreated(WallPost),
+    #[serde(rename = "post:moved")]
+    PostMoved {
+        #[serde(rename = "postId")]
+        post_id: String,
+        position: Option<WallPosition>,
+    },
+    #[serde(rename = "wall:drawing_updated")]
+    WallDrawingUpdated {
+        #[serde(rename = "playerId")]
+        player_id: String,
+        strokes: Vec<WallDrawingStroke>,
+    },
     #[serde(rename = "post:updated")]
     PostUpdated {
         #[serde(rename = "postId")]
@@ -331,6 +372,10 @@ pub enum WsServerEvent {
         text: String,
         #[serde(rename = "formattedHtml")]
         formatted_html: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        images: Option<Vec<WallPostImage>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        videos: Option<Vec<MediaVideo>>,
     },
     #[serde(rename = "post:deleted")]
     PostDeleted {

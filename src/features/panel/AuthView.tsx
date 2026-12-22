@@ -360,9 +360,9 @@ export function AuthView({
                 <button
                   type="button"
                   onClick={() => setStep("offline")}
-                  className="w-full h-11 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] border border-(--border-subtle) text-(color:--text-primary) text-[13.5px] font-medium flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+                  className="w-full h-11 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-primary) text-[13.5px] font-medium flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
                 >
-                  <WifiOff className="w-4 h-4 text-white/55 shrink-0" />
+                  <WifiOff className="w-4 h-4 text-(color:--text-muted) shrink-0" />
                   <span>{t("offline")}</span>
                 </button>
               </div>
@@ -399,8 +399,8 @@ export function AuthView({
               </div>
 
               {!showClientIdForm && msStatus === "starting" && (
-                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-6 flex flex-col items-center justify-center gap-2.5 text-white/60">
-                  <Loader2 className="w-5 h-5 animate-spin text-white/75" />
+                <div className="rounded-xl bg-ink/[0.03] border border-(--border-subtle) p-6 flex flex-col items-center justify-center gap-2.5 text-(color:--text-secondary)">
+                  <Loader2 className="w-5 h-5 animate-spin text-(color:--text-primary)" />
                   <span className="text-[12.5px]">
                     {t("msRequestingCode")}
                   </span>
@@ -408,9 +408,9 @@ export function AuthView({
               )}
 
               {!showClientIdForm && msStatus === "browser_waiting" && (
-                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-6 flex flex-col items-center justify-center gap-3 text-center">
-                  <div className="w-10 h-10 rounded-full bg-white/[0.06] flex items-center justify-center">
-                    <Globe className="w-5 h-5 text-white/75 animate-pulse" />
+                <div className="rounded-xl bg-ink/[0.03] border border-(--border-subtle) p-6 flex flex-col items-center justify-center gap-3 text-center">
+                  <div className="w-10 h-10 rounded-full bg-ink/[0.06] flex items-center justify-center">
+                    <Globe className="w-5 h-5 text-(color:--text-primary) animate-pulse" />
                   </div>
                   <div className="text-[13px] font-medium text-(color:--text-primary)">
                     {t("msWaitingBrowser")}
@@ -487,9 +487,9 @@ export function AuthView({
                   msStatus === "expired" ||
                   msStatus === "declined") && (
                   <div className="space-y-3.5">
-                    <div className="rounded-xl bg-(--bg-recessed) border border-white/[0.08] p-4 flex items-center justify-between gap-3">
+                    <div className="rounded-xl bg-(--bg-recessed) border border-(--border-default) p-4 flex items-center justify-between gap-3">
                       <div>
-                        <div className="text-[11px] text-white/40 mb-1">
+                        <div className="text-[11px] text-(color:--text-muted) mb-1">
                           {t("msEnterCodeHint")}
                         </div>
                         <div className="text-[22px] font-mono font-semibold tracking-[0.14em] text-(color:--text-primary) select-text">
@@ -529,7 +529,7 @@ export function AuthView({
                     </button>
 
                     {msStatus === "polling" && (
-                      <div className="flex items-center justify-center gap-2 text-[12px] text-white/45 pt-0.5">
+                      <div className="flex items-center justify-center gap-2 text-[12px] text-(color:--text-muted) pt-0.5">
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         <span>{t("msWaitingAuth")}</span>
                       </div>
@@ -539,12 +539,12 @@ export function AuthView({
 
               {showClientIdForm && (
                 <div className="space-y-3">
-                  <div className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3.5 space-y-1.5">
-                    <div className="flex items-center gap-2 text-[12.5px] font-medium text-white/85">
-                      <KeyRound className="w-3.5 h-3.5 text-white/55" />
+                  <div className="rounded-xl bg-ink/[0.03] border border-(--border-subtle) p-3.5 space-y-1.5">
+                    <div className="flex items-center gap-2 text-[12.5px] font-medium text-(color:--text-primary)">
+                      <KeyRound className="w-3.5 h-3.5 text-(color:--text-muted)" />
                       <span>{t("msClientIdRequired")}</span>
                     </div>
-                    <p className="text-[12px] text-white/45 leading-relaxed">
+                    <p className="text-[12px] text-(color:--text-muted) leading-relaxed">
                       {t("msClientIdHint")}
                     </p>
                   </div>
@@ -594,10 +594,10 @@ export function AuthView({
               )}
 
               {msError && (
-                <div className="rounded-xl bg-red-500/10 border border-red-400/25 px-3.5 py-2.5 space-y-1.5">
+                <div className="rounded-xl bg-red-500/10 border border-red-500/25 px-3.5 py-2.5 space-y-1.5">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-2 text-[12px] text-red-200 leading-relaxed min-w-0 break-words">
-                      <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                    <div className="flex items-start gap-2 text-[12px] text-tone-danger leading-relaxed min-w-0 break-words">
+                      <AlertCircle className="w-3.5 h-3.5 text-tone-danger-icon shrink-0 mt-0.5" />
                       <span>{msError}</span>
                     </div>
                     <button
@@ -605,7 +605,7 @@ export function AuthView({
                       onClick={() =>
                         beginSelectedMicrosoftFlow(msMethod, activeClientId)
                       }
-                      className="h-7 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-[11.5px] text-white/90 flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
+                      className="h-7 px-2.5 rounded-lg bg-ink/[0.08] hover:bg-ink/[0.14] text-[11.5px] text-(color:--text-primary) flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
                     >
                       <RefreshCw className="w-3 h-3" />
                       <span>{t("msRetry")}</span>
@@ -613,7 +613,7 @@ export function AuthView({
                   </div>
                   {(msError.includes("AADSTS50011") ||
                     msError.toLowerCase().includes("redirect")) && (
-                    <p className="text-[11px] text-red-200/75 pl-5.5 leading-relaxed">
+                    <p className="text-[11px] text-tone-danger/80 pl-5.5 leading-relaxed">
                       {t("msBrowserRedirectHint")}
                     </p>
                   )}
@@ -631,7 +631,7 @@ export function AuthView({
                         setMsError(null);
                         setEditingClientId(true);
                       }}
-                      className="text-[11px] text-white/32 hover:text-white/70 transition-colors cursor-pointer"
+                      className="text-[11px] text-(color:--text-muted)/80 hover:text-(color:--text-primary) transition-colors cursor-pointer"
                     >
                       {t("msChangeClientId")}
                     </button>
@@ -646,11 +646,11 @@ export function AuthView({
               className="w-full max-w-[340px] mx-auto space-y-5"
             >
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-white/[0.07] border border-(--border-default) flex items-center justify-center text-[13px] font-semibold text-(color:--text-primary) shrink-0">
+                <div className="w-10 h-10 rounded-full bg-ink/[0.07] border border-(--border-default) flex items-center justify-center text-[13px] font-semibold text-(color:--text-primary) shrink-0">
                   {trimmedUsername ? (
                     trimmedUsername.slice(0, 2).toUpperCase()
                   ) : (
-                    <User className="w-4 h-4 text-white/50" />
+                    <User className="w-4 h-4 text-(color:--text-muted)" />
                   )}
                 </div>
                 <h2 className="text-[15px] font-medium text-(color:--text-primary)">
@@ -666,19 +666,19 @@ export function AuthView({
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="Steve"
                   maxLength={16}
-                  className="w-full h-10 px-3.5 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) text-[13.5px] text-(color:--text-primary) placeholder:text-white/25 focus:outline-none focus:border-(--border-strong) transition-colors"
+                  className="w-full h-10 px-3.5 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) text-[13.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/55 focus:outline-none focus:border-(--border-strong) transition-colors"
                 />
                 <div className="flex items-center justify-between text-[11px] pt-0.5">
                   <span
                     className={
-                      !isUsernameCharsOk ? "text-red-400" : "text-white/32"
+                      !isUsernameCharsOk ? "text-tone-danger-icon" : "text-(color:--text-muted)"
                     }
                   >
                     {!isUsernameCharsOk
                       ? t("usernameCharsError")
                       : t("usernameHint")}
                   </span>
-                  <span className="font-mono tabular-nums text-white/30">
+                  <span className="font-mono tabular-nums text-(color:--text-muted)/75">
                     {trimmedUsername.length}/16
                   </span>
                 </div>
@@ -688,7 +688,7 @@ export function AuthView({
                 <button
                   type="button"
                   onClick={openMicrosoftStep}
-                  className="text-[12px] text-white/42 hover:text-white/80 transition-colors cursor-pointer"
+                  className="text-[12px] text-(color:--text-muted) hover:text-(color:--text-primary) transition-colors cursor-pointer"
                 >
                   {t("haveLicense")}
                 </button>

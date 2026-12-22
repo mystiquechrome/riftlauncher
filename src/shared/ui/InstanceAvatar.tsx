@@ -1,6 +1,11 @@
 import { useState } from "react";
 import type { Instance, ModLoader } from "@/shared/types";
-import { LoaderIcon } from "@/shared/ui/LoaderIcon";
+import {
+  LOADER_VISUALS,
+  LoaderIcon,
+  isLegacyDefaultAccent,
+  resolveLoaderAccent,
+} from "@/shared/ui/LoaderIcon";
 
 interface InstanceAvatarProps {
   instance: Pick<Instance, "name" | "iconAccent" | "iconData"> & {
@@ -29,23 +34,23 @@ export function InstanceAvatar({
 
   const glyphClass =
     size === "xl"
-      ? "w-11 h-11"
-      : size === "lg"
-        ? "w-7 h-7"
-        : size === "md"
-          ? "w-5 h-5"
-          : "w-4 h-4";
+      ? "w-[70%] h-[70%] [image-rendering:pixelated]"
+      : "w-[70%] h-[70%]";
 
-  const accent = instance.iconAccent || "#46c97f";
   const loader: ModLoader = instance.loader ?? "vanilla";
+  const visual = LOADER_VISUALS[loader] ?? LOADER_VISUALS.vanilla;
+  const accent = resolveLoaderAccent(loader, instance.iconAccent);
+  const bg = isLegacyDefaultAccent(instance.iconAccent)
+    ? visual.bg
+    : `${instance.iconAccent}24`;
   const showRing =
     typeof progress === "number" && progress >= 0 && progress < 100;
   const clampedProgress = Math.min(100, Math.max(0, progress ?? 0));
 
   const ringBox =
-    size === "xl" ? 102 : size === "lg" ? 76 : size === "md" ? 52 : 38;
+    size === "xl" ? 102 : size === "lg" ? 74 : size === "md" ? 50 : 38;
   const ringRadius =
-    size === "xl" ? 22 : size === "lg" ? 18 : size === "md" ? 14 : 11;
+    size === "xl" ? 21.5 : size === "lg" ? 17.5 : size === "md" ? 13.5 : 10.5;
 
   const showImage = Boolean(instance.iconData && failedSrc !== instance.iconData);
 
@@ -54,13 +59,13 @@ export function InstanceAvatar({
       src={instance.iconData!}
       alt={instance.name}
       onError={() => setFailedSrc(instance.iconData)}
-      className={`${boxClass} object-cover border border-white/[0.1] shrink-0`}
+      className={`${boxClass} object-cover border border-(--border-default) shrink-0`}
     />
   ) : (
     <div
-      className={`${boxClass} flex items-center justify-center shrink-0 select-none`}
+      className={`${boxClass} overflow-hidden flex items-center justify-center shrink-0 select-none`}
       style={{
-        backgroundColor: `${accent}1a`,
+        backgroundColor: bg,
         color: accent,
       }}
     >
@@ -87,7 +92,7 @@ export function InstanceAvatar({
           height={ringBox - 3}
           rx={ringRadius}
           fill="none"
-          stroke="rgba(255,255,255,0.1)"
+          stroke="var(--border-default)"
           strokeWidth={1.75}
         />
         <rect

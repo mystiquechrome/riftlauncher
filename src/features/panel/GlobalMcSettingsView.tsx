@@ -461,7 +461,7 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
               }`}
             >
               {saveState === "saving" && (
-                <span className="w-1.5 h-1.5 rounded-full bg-white/45 animate-pulse" />
+                <span className="w-1.5 h-1.5 rounded-full bg-ink/45 animate-pulse" />
               )}
               {saveState === "saved" && (
                 <span className="w-1.5 h-1.5 rounded-full bg-accent-text" />
@@ -493,12 +493,12 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
 
               {importMenuOpen && (
                 <div
-                  className={`absolute left-0 @[500px]:left-auto @[500px]:right-0 top-full mt-1.5 z-40 w-[250px] max-w-[calc(100cqw-16px)] p-1.5 space-y-1 ${POPOVER_SURFACE}`}
+                  className={`absolute left-0 @[500px]:left-auto @[500px]:right-0 top-full mt-1.5 z-40 w-[250px] max-w-[calc(100cqw-16px)] space-y-1 ${POPOVER_SURFACE}`}
                 >
                   <button
                     type="button"
                     onClick={() => void handleImportFromFile()}
-                    className="w-full px-2.5 py-2 rounded-lg text-left hover:bg-(--bg-selected) text-[12px] text-(color:--text-primary) flex items-center gap-2 transition-colors cursor-pointer"
+                    className="w-full px-2.5 py-2 rounded-[7px] text-left hover:bg-(--bg-selected) text-[12px] text-(color:--text-primary) flex items-center gap-2 transition-colors cursor-pointer"
                   >
                     <FileText className="w-3.5 h-3.5 text-accent-text shrink-0" />
                     <span className="truncate">{t("mcSettingsImportFromFile")}</span>
@@ -521,7 +521,7 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
                               type="button"
                               disabled={importInstanceMutation.isPending}
                               onClick={() => importInstanceMutation.mutate(inst.id)}
-                              className="w-full px-2 py-1.5 rounded-lg text-left hover:bg-(--bg-selected) flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-45"
+                              className="w-full px-2 py-1.5 rounded-[7px] text-left hover:bg-(--bg-selected) flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-45"
                             >
                               <InstanceAvatar instance={inst} size="sm" />
                               <div className="min-w-0 flex-1">
@@ -556,14 +556,14 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
 
                 {applyMenuOpen && (
                   <div
-                    className={`absolute right-0 top-full mt-1.5 z-40 w-[278px] max-w-[calc(100cqw-16px)] p-2 space-y-2 ${POPOVER_SURFACE}`}
+                    className={`absolute right-0 top-full mt-1.5 z-40 w-[278px] max-w-[calc(100cqw-16px)] space-y-1.5 ${POPOVER_SURFACE}`}
                   >
                     {syncedInstancesCount > 0 && (
                       <button
                         type="button"
                         disabled={applyToInstancesMutation.isPending}
                         onClick={() => applyToInstancesMutation.mutate(null)}
-                        className="w-full h-8 px-2.5 rounded-lg bg-accent/15 hover:bg-accent/25 border border-accent/30 text-[12px] font-medium text-accent-text flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                        className="w-full h-8 px-2.5 rounded-[7px] bg-accent/15 hover:bg-accent/25 border border-accent/30 text-[12px] font-medium text-accent-text flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50"
                       >
                         <span className="flex items-center gap-1.5">
                           <RefreshCw className="w-3.5 h-3.5" />
@@ -591,10 +591,10 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
                                   return next;
                                 });
                               }}
-                              className={`w-full px-2 py-1.5 rounded-lg flex items-center gap-2 text-left transition-colors cursor-pointer ${
+                              className={`w-full px-2 py-1.5 rounded-[7px] flex items-center gap-2 text-left transition-colors cursor-pointer ${
                                 checked
-                                  ? "bg-white/[0.06] text-(color:--text-primary)"
-                                  : "hover:bg-white/[0.04] text-(color:--text-secondary)"
+                                  ? "bg-ink/[0.06] text-(color:--text-primary)"
+                                  : "hover:bg-ink/[0.04] text-(color:--text-secondary)"
                               }`}
                             >
                               <span className={checkboxClass(checked)}>
@@ -606,7 +606,7 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
                               <span className="text-[12px] truncate flex-1">
                                 {inst.name}
                               </span>
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.05] text-(color:--text-muted) shrink-0">
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-ink/[0.05] text-(color:--text-muted) shrink-0">
                                 {modeBadgeLabel(inst.mcOptionsMode)}
                               </span>
                             </button>
@@ -627,7 +627,7 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
                             Array.from(selectedApplyIds)
                           )
                         }
-                        className={`flex-1 ${BTN_PRIMARY_SM} h-7.5 text-[11.5px]`}
+                        className="flex-1 h-7.5 px-3 rounded-[7px] bg-accent hover:bg-accent-hover active:bg-accent-active text-on-accent text-[11.5px] leading-none font-semibold inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.985] cursor-pointer btn-bevel disabled:opacity-45 disabled:pointer-events-none"
                       >
                         {t("mcSettingsApplySelectedBtn")} ({selectedApplyIds.size})
                       </button>
@@ -639,7 +639,7 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
                             instances.map((i) => i.id)
                           )
                         }
-                        className={`${BTN_SECONDARY_SM} h-7.5 text-[11.5px] shrink-0`}
+                        className="h-7.5 px-2.5 rounded-[7px] bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-secondary) hover:text-(color:--text-primary) text-[11.5px] leading-none font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none shrink-0"
                       >
                         {t("mcSettingsApplyAllBtn")}
                       </button>
@@ -657,8 +657,8 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
                 confirmTitle={t("confirm")}
                 icon={<Trash2 className="w-3.5 h-3.5" />}
                 sizeClass="w-8 h-8 rounded-xl border"
-                className="bg-(--bg-control) hover:bg-red-500/15 border-(--border-subtle) hover:border-red-400/25 text-(color:--text-muted) hover:text-red-300"
-                confirmClassName="bg-red-500/22 border-red-400/45 text-red-200 hover:bg-red-500/32 scale-[1.04]"
+                className="bg-(--bg-control) hover:bg-red-500/12 border-(--border-subtle) hover:border-red-500/25 text-(color:--text-muted) hover:text-tone-danger"
+                confirmClassName="bg-red-500/18 border-red-500/40 text-tone-danger-strong hover:bg-red-500/26 scale-[1.04]"
               />
             )}
           </div>

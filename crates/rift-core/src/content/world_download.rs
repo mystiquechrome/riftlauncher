@@ -2,13 +2,11 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::Builder;
-use tokio::io::AsyncWriteExt;
 use zip::ZipArchive;
 
 use super::{parse_level_dat_bytes, strip_mc_formatting};
@@ -49,50 +47,46 @@ pub async fn download_instance_world(instance_dir: &Path, map_id: &str) -> RiftR
         return Ok(());
     }
 
-    let mut response = reqwest::Client::builder()
+    let client = reqwest::Client::builder()
         .https_only(true)
-        .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(30))
-        .build()?
-        .get(url)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(reqwest::Error::without_url)?;
-
-    if response
-        .content_length()
-        .is_some_and(|size| size > MAX_DOWNLOAD_BYTES)
-    {
-        return Err(RiftError::Validation("Map ZIP exceeds 2 GiB".into()));
-    }
+        .connect_timeout(crate::http_retry::DOWNLOAD_CONNECT_TIMEOUT)
+        .read_timeout(crate::http_retry::DOWNLOAD_IDLE_TIMEOUT)
+        .build()?;
 
     let staging = Builder::new().prefix(".rift-map-").tempdir_in(&saves)?;
     let archive_path = staging.path().join("map.zip");
-    let mut file = tokio::fs::File::create(&archive_path).await?;
-    let mut received = 0u64;
-    let mut sha256 = map.sha256.as_ref().map(|_| Sha256::new());
-    while let Some(chunk) = response.chunk().await.map_err(reqwest::Error::without_url)? {
-        received += chunk.len() as u64;
-        if received > MAX_DOWNLOAD_BYTES {
-            return Err(RiftError::Validation("Map ZIP exceeds 2 GiB".into()));
-        }
-        if let Some(hash) = &mut sha256 {
-            hash.update(&chunk);
-        }
-        file.write_all(&chunk).await?;
-    }
-    if let Some((hash, expected)) = sha256.zip(map.sha256) {
-        if format!("{:x}", hash.finalize()) != expected {
-            return Err(RiftError::Validation(
-                "Map ZIP failed checksum verification".into(),
-            ));
-        }
-    }
-    file.flush().await?;
-    drop(file);
+    crate::http_retry::download_to_file_resumable(
+        &client,
+        url.as_str(),
+        &archive_path,
+        None,
+        Some(MAX_DOWNLOAD_BYTES),
+        None,
+        &map.title,
+        true,
+        None,
+    )
+    .await?;
 
+    let expected_sha256 = map.sha256;
     tokio::task::spawn_blocking(move || {
+        if let Some(expected) = expected_sha256 {
+            let mut file = File::open(&archive_path)?;
+            let mut hasher = Sha256::new();
+            let mut buf = [0u8; 64 * 1024];
+            loop {
+                let n = file.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+            }
+            if format!("{:x}", hasher.finalize()) != expected {
+                return Err(RiftError::Validation(
+                    "Map ZIP failed checksum verification".into(),
+                ));
+            }
+        }
         let extracted = staging.path().join("world");
         let level_name = extract_world(&archive_path, &extracted)?;
         let source = WorldCatalogSource { id: map.id, level_name };

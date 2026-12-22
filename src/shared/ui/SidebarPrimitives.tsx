@@ -22,7 +22,7 @@ export function SidebarShell({
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
-      className={`w-full h-full rounded-2xl bg-(--bg-panel) flex flex-col p-2.5 select-none overflow-hidden ${className}`}
+      className={`w-full h-full rounded-2xl bg-(--bg-panel) panel-surface flex flex-col p-2.5 select-none overflow-hidden ${className}`}
     >
       {children}
     </aside>
@@ -74,7 +74,7 @@ const TONE_CLASS: Record<SidebarIconTone, string> = {
   none: "bg-(--bg-control) border-(--border-subtle) text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-(--bg-selected) hover:border-(--border-default)",
   selected: "bg-(--bg-selected) border-(--border-default) text-(color:--text-primary)",
   accent: "bg-accent/15 border-accent/35 text-accent-text",
-  amber: "bg-amber-400/15 border-amber-400/30 text-amber-300",
+  amber: "bg-amber-500/15 border-amber-500/30 text-tone-warn",
 };
 
 /** Compact 24x24 bordered icon button used in sidebar headers. */
@@ -111,7 +111,7 @@ export function SidebarSearchInput({
 }: SidebarSearchInputProps) {
   return (
     <div
-      className={`h-8 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) focus-within:border-(--border-strong) px-2.5 flex items-center gap-1.5 transition-colors mb-2 shrink-0 ${className}`}
+      className={`h-8 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) px-2.5 flex items-center gap-1.5 transition-colors mb-2 shrink-0 ${className}`}
     >
       <Search className="w-3.5 h-3.5 text-(color:--text-muted)/65 shrink-0" />
       <input

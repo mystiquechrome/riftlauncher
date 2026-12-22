@@ -740,7 +740,7 @@ function MarkdownImage({
           ? "inline-block h-6 max-h-7 w-auto rounded-[5px] align-middle"
           : `block max-w-full ${
               compact ? "max-h-[220px]" : "max-h-[340px]"
-            } rounded-xl border border-white/[0.08] bg-black/25 object-contain transition-opacity hover:opacity-95`
+            } rounded-xl border border-(--border-subtle) bg-(--bg-recessed) object-contain transition-opacity hover:opacity-95`
       }
     />
   );
@@ -790,14 +790,14 @@ function CollapsibleDetails({
   const [open, setOpen] = useState(false);
 
   return (
-    <div className="my-2.5 rounded-xl bg-white/[0.025] border border-white/[0.07] overflow-hidden">
+    <div className="my-2.5 rounded-xl bg-ink/[0.025] border border-(--border-subtle) overflow-hidden">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-full px-3 py-2 flex items-center gap-2 text-left text-[12.5px] font-medium text-white/85 hover:text-white hover:bg-white/[0.03] transition-colors cursor-pointer"
+        className="w-full px-3 py-2 flex items-center gap-2 text-left text-[12.5px] font-medium text-(color:--text-primary) hover:bg-ink/[0.03] transition-colors cursor-pointer"
       >
         <ChevronRight
-          className={`w-3.5 h-3.5 text-white/45 shrink-0 transition-transform duration-150 ${
+          className={`w-3.5 h-3.5 text-(color:--text-muted) shrink-0 transition-transform duration-150 ${
             open ? "rotate-90" : ""
           }`}
         />
@@ -806,7 +806,7 @@ function CollapsibleDetails({
         </span>
       </button>
       {open && (
-        <div className="px-3.5 pb-3 pt-1.5 border-t border-white/[0.055] space-y-2">
+        <div className="px-3.5 pb-3 pt-1.5 border-t border-(--border-subtle) space-y-2">
           {renderBlockNodes(blocks, compact, onImageClick)}
         </div>
       )}
@@ -829,7 +829,7 @@ function renderInlineNodes(
         return (
           <code
             key={idx}
-            className="px-1.5 py-0.5 rounded-[5px] bg-white/[0.07] border border-white/[0.06] font-mono text-[0.88em] text-(color:--text-primary)"
+            className="px-1.5 py-0.5 rounded-[5px] bg-ink/[0.07] border border-(--border-subtle) font-mono text-[0.88em] text-(color:--text-primary)"
           >
             {node.value}
           </code>
@@ -842,13 +842,13 @@ function renderInlineNodes(
         );
       case "em":
         return (
-          <em key={idx} className="italic text-white/82">
+          <em key={idx} className="italic text-(color:--text-primary)/85">
             {renderInlineNodes(node.children, compact, onImageClick)}
           </em>
         );
       case "del":
         return (
-          <del key={idx} className="line-through text-white/42">
+          <del key={idx} className="line-through text-(color:--text-muted)/70">
             {renderInlineNodes(node.children, compact, onImageClick)}
           </del>
         );
@@ -859,7 +859,7 @@ function renderInlineNodes(
             type="button"
             onClick={() => void riftApi.openUrl(node.href)}
             title={node.href}
-            className="inline-flex items-baseline gap-0.5 text-[#7ab7ff] hover:text-[#9ecbff] underline decoration-[#7ab7ff]/35 hover:decoration-[#9ecbff]/70 underline-offset-2 transition-colors cursor-pointer text-left"
+            className="inline-flex items-baseline gap-0.5 text-link hover:text-link-hover underline decoration-link/35 hover:decoration-link-hover/70 underline-offset-2 transition-colors cursor-pointer text-left"
           >
             <span>{renderInlineNodes(node.children, compact, onImageClick)}</span>
             <ExternalLink className="w-2.5 h-2.5 inline shrink-0 opacity-65 self-center" />
@@ -893,13 +893,13 @@ function renderBlockNodes(
         const cls =
           block.level === 1
             ? compact
-              ? "text-[14px] font-semibold text-(color:--text-primary) mt-3 first:mt-0 pb-1 border-b border-white/[0.06]"
-              : "text-[16px] font-semibold text-(color:--text-primary) tracking-tight mt-5 first:mt-0 pb-1.5 border-b border-white/[0.065]"
+              ? "text-[14px] font-semibold text-(color:--text-primary) mt-3 first:mt-0 pb-1 border-b border-(--border-subtle)"
+              : "text-[16px] font-semibold text-(color:--text-primary) tracking-tight mt-5 first:mt-0 pb-1.5 border-b border-(--border-subtle)"
             : block.level === 2
               ? compact
                 ? "text-[13px] font-semibold text-(color:--text-primary) mt-3 first:mt-0"
                 : "text-[14.5px] font-semibold text-(color:--text-primary) tracking-tight mt-4 first:mt-0"
-              : "text-[13px] font-semibold text-white/90 mt-3 first:mt-0";
+              : "text-[13px] font-semibold text-(color:--text-primary)/90 mt-3 first:mt-0";
         return (
           <h3 key={idx} className={cls}>
             {renderInlineNodes(block.children, compact, onImageClick)}
@@ -923,7 +923,7 @@ function renderBlockNodes(
             key={idx}
             className={`${
               compact ? "text-[12px] leading-[1.6]" : "text-[12.5px] leading-[1.7]"
-            } text-white/70 whitespace-pre-line break-words`}
+            } text-(color:--text-secondary) whitespace-pre-line break-words`}
           >
             {renderInlineNodes(block.children, compact, onImageClick)}
           </p>
@@ -934,20 +934,20 @@ function renderBlockNodes(
         return (
           <pre
             key={idx}
-            className="my-2.5 p-3 rounded-xl bg-(--bg-recessed) border border-white/[0.07] overflow-x-auto text-[11.5px] leading-relaxed font-mono text-white/82 select-text"
+            className="my-2.5 p-3 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) overflow-x-auto text-[11.5px] leading-relaxed font-mono text-(color:--text-primary)/85 select-text"
           >
             <code>{block.value}</code>
           </pre>
         );
 
       case "hr":
-        return <hr key={idx} className="my-3.5 border-0 border-t border-white/[0.07]" />;
+        return <hr key={idx} className="my-3.5 border-0 border-t border-(--border-subtle)" />;
 
       case "blockquote":
         return (
           <blockquote
             key={idx}
-            className="my-2.5 pl-3.5 pr-3 py-2 rounded-r-xl border-l-2 border-white/25 bg-white/[0.025] space-y-1.5 text-white/65"
+            className="my-2.5 pl-3.5 pr-3 py-2 rounded-r-xl border-l-2 border-(--border-strong) bg-ink/[0.025] space-y-1.5 text-(color:--text-secondary)"
           >
             {renderBlockNodes(block.blocks, compact, onImageClick)}
           </blockquote>
@@ -960,12 +960,12 @@ function renderBlockNodes(
             key={idx}
             className={`my-2 pl-5 space-y-1 ${
               block.ordered ? "list-decimal" : "list-disc"
-            } marker:text-white/32`}
+            } marker:text-(color:--text-muted)/65`}
           >
             {block.items.map((itemBlocks, itemIdx) => (
               <li
                 key={itemIdx}
-                className="text-[12.5px] leading-[1.65] text-white/70 pl-0.5 space-y-1"
+                className="text-[12.5px] leading-[1.65] text-(color:--text-secondary) pl-0.5 space-y-1"
               >
                 {renderBlockNodes(itemBlocks, compact, onImageClick)}
               </li>
@@ -978,26 +978,26 @@ function renderBlockNodes(
         return (
           <div
             key={idx}
-            className="my-3 rounded-xl border border-white/[0.075] overflow-x-auto bg-(--bg-recessed)"
+            className="my-3 rounded-xl border border-(--border-subtle) overflow-x-auto bg-(--bg-recessed)"
           >
             <table className="w-full text-left border-collapse text-[12px]">
               <thead>
-                <tr className="border-b border-white/[0.075] bg-white/[0.03]">
+                <tr className="border-b border-(--border-subtle) bg-ink/[0.03]">
                   {block.headers.map((cell, ci) => (
                     <th
                       key={ci}
-                      className="px-3 py-2 font-medium text-white/85 whitespace-nowrap"
+                      className="px-3 py-2 font-medium text-(color:--text-primary) whitespace-nowrap"
                     >
                       {renderInlineNodes(cell, compact, onImageClick)}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.045]">
+              <tbody className="divide-y divide-(--border-subtle)">
                 {block.rows.map((row, ri) => (
-                  <tr key={ri} className="hover:bg-white/[0.02]">
+                  <tr key={ri} className="hover:bg-ink/[0.025]">
                     {row.map((cell, ci) => (
-                      <td key={ci} className="px-3 py-1.5 text-white/68">
+                      <td key={ci} className="px-3 py-1.5 text-(color:--text-secondary)">
                         {renderInlineNodes(cell, compact, onImageClick)}
                       </td>
                     ))}

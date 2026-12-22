@@ -63,9 +63,14 @@ pub struct Instance {
     pub pre_launch_hook: Option<String>,
     pub post_exit_hook: Option<String>,
     pub env_vars: Option<String>,
+    pub quick_play_server: Option<String>,
+    pub close_on_launch: Option<bool>,
     pub icon_accent: String,
     pub icon_data: Option<String>,
+    pub banner_preset: Option<String>,
+    pub banner_data: Option<String>,
     pub description: Option<String>,
+    pub description_html: Option<String>,
     pub is_favorite: bool,
     /// Reserved for the upcoming Rift Companion Mod integration.
     pub companion_enabled: bool,
@@ -123,9 +128,19 @@ pub struct UpdateInstanceInput {
     pub post_exit_hook: Option<String>,
     #[serde(default)]
     pub env_vars: Option<String>,
+    #[serde(default)]
+    pub quick_play_server: Option<String>,
+    #[serde(default)]
+    pub close_on_launch: Option<bool>,
     pub icon_accent: String,
     pub icon_data: Option<String>,
+    #[serde(default)]
+    pub banner_preset: Option<String>,
+    #[serde(default)]
+    pub banner_data: Option<String>,
     pub description: Option<String>,
+    #[serde(default)]
+    pub description_html: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -191,6 +206,7 @@ fn row_to_instance(row: &rusqlite::Row<'_>, paths: &AppPaths) -> rusqlite::Resul
     let companion_int: i64 = row.get(18)?;
     let mc_options_mode_str: String = row.get(23)?;
     let mc_options_applied_int: i64 = row.get(24)?;
+    let close_on_launch = row.get::<_, Option<i64>>(33)?.map(|v| v != 0);
     let instance_path = paths.instance_dir(&id).to_string_lossy().to_string();
 
     Ok(Instance {
@@ -208,9 +224,14 @@ fn row_to_instance(row: &rusqlite::Row<'_>, paths: &AppPaths) -> rusqlite::Resul
         pre_launch_hook: row.get(11)?,
         post_exit_hook: row.get(12)?,
         env_vars: row.get(13)?,
+        quick_play_server: row.get(32)?,
+        close_on_launch,
         icon_accent: row.get(14)?,
         icon_data: row.get(15)?,
+        banner_preset: row.get(29)?,
+        banner_data: row.get(30)?,
         description: row.get(16)?,
+        description_html: row.get(31)?,
         is_favorite: is_favorite_int != 0,
         companion_enabled: companion_int != 0,
         mc_options_mode: McOptionsMode::parse(&mc_options_mode_str),
@@ -231,7 +252,8 @@ const INSTANCE_SELECT: &str = "SELECT id, name, mc_version, loader, loader_versi
         java_path, window_width, window_height, fullscreen, pre_launch_hook, post_exit_hook, env_vars,
         icon_accent, icon_data, description, is_favorite, companion_enabled, playtime_seconds,
         last_played_at, created_at, updated_at, mc_options_mode, mc_options_applied,
-        modpack_project_id, modpack_version_id, modpack_version_name, modpack_source
+        modpack_project_id, modpack_version_id, modpack_version_name, modpack_source,
+        banner_preset, banner_data, description_html, quick_play_server, close_on_launch
  FROM instances";
 
 pub fn list_instances(db: &Database, paths: &AppPaths) -> RiftResult<Vec<Instance>> {
@@ -422,8 +444,17 @@ pub fn update_instance(
     let pre_launch_hook = opt_trimmed(input.pre_launch_hook);
     let post_exit_hook = opt_trimmed(input.post_exit_hook);
     let env_vars = opt_trimmed(input.env_vars);
+    let quick_play_server = opt_trimmed(input.quick_play_server);
+    let close_on_launch = input.close_on_launch.map(|v| if v { 1i64 } else { 0i64 });
     let icon_data = input.icon_data.filter(|s| !s.trim().is_empty());
+    let banner_preset = opt_trimmed(input.banner_preset);
+    let banner_data = input.banner_data.filter(|s| !s.trim().is_empty());
     let description = opt_trimmed(input.description);
+    let description_html = if description.is_some() {
+        opt_trimmed(input.description_html)
+    } else {
+        None
+    };
     let fullscreen = input.fullscreen.unwrap_or(existing.fullscreen);
     let window_width = input.window_width.filter(|&v| v >= 320 && v <= 7680);
     let window_height = input.window_height.filter(|&v| v >= 240 && v <= 4320);
@@ -435,8 +466,10 @@ pub fn update_instance(
              SET name = ?1, mc_version = ?2, loader = ?3, loader_version = ?4, memory_mb = ?5,
                  jvm_args = ?6, java_path = ?7, window_width = ?8, window_height = ?9, fullscreen = ?10,
                  pre_launch_hook = ?11, post_exit_hook = ?12, env_vars = ?13,
-                 icon_accent = ?14, icon_data = ?15, description = ?16, updated_at = ?17
-             WHERE id = ?18",
+                 quick_play_server = ?14, close_on_launch = ?15,
+                 icon_accent = ?16, icon_data = ?17, banner_preset = ?18, banner_data = ?19,
+                 description = ?20, description_html = ?21, updated_at = ?22
+             WHERE id = ?23",
             params![
                 name,
                 mc_version,
@@ -451,9 +484,14 @@ pub fn update_instance(
                 pre_launch_hook,
                 post_exit_hook,
                 env_vars,
+                quick_play_server,
+                close_on_launch,
                 input.icon_accent,
                 icon_data,
+                banner_preset,
+                banner_data,
                 description,
+                description_html,
                 now,
                 input.id
             ],
@@ -523,11 +561,13 @@ pub fn duplicate_instance(
             "INSERT INTO instances (
                 id, name, mc_version, loader, loader_version, memory_mb, jvm_args,
                 java_path, window_width, window_height, fullscreen, pre_launch_hook, post_exit_hook, env_vars,
-                icon_accent, icon_data, description, is_favorite, companion_enabled,
+                quick_play_server, close_on_launch,
+                icon_accent, icon_data, banner_preset, banner_data, description, description_html,
+                is_favorite, companion_enabled,
                 mc_options_mode, mc_options_applied,
                 modpack_source, modpack_project_id, modpack_version_id, modpack_version_name,
                 playtime_seconds, last_played_at, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 0, ?18, ?19, ?20, ?21, ?22, ?23, ?24, 0, NULL, ?25, ?26)",
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, 0, ?23, ?24, ?25, ?26, ?27, ?28, ?29, 0, NULL, ?30, ?31)",
             params![
                 new_id,
                 candidate,
@@ -543,9 +583,14 @@ pub fn duplicate_instance(
                 source.pre_launch_hook,
                 source.post_exit_hook,
                 source.env_vars,
+                source.quick_play_server,
+                source.close_on_launch.map(|v| if v { 1i64 } else { 0i64 }),
                 source.icon_accent,
                 source.icon_data,
+                source.banner_preset,
+                source.banner_data,
                 source.description,
+                source.description_html,
                 if source.companion_enabled { 1 } else { 0 },
                 source.mc_options_mode.as_str(),
                 if source.mc_options_applied { 1 } else { 0 },
@@ -1363,6 +1408,126 @@ mod tests {
             std::fs::read(mods_dir.join("blocked.jar.disabled")).unwrap(),
             b"disabled version"
         );
+
+        std::fs::remove_dir_all(root).expect("clean up test files");
+    }
+
+    #[test]
+    fn instance_banner_and_formatted_description_persist_and_duplicate() {
+        let root = std::env::temp_dir().join(format!("rift-inst-banner-{}", Uuid::new_v4()));
+        let paths = AppPaths::new(root.clone()).expect("create app paths");
+        let db = Database::open(&paths.db_path).expect("open db");
+
+        let created = create_instance(
+            &db,
+            &paths,
+            CreateInstanceInput {
+                name: "Cozyland".to_string(),
+                mc_version: "1.21.4".to_string(),
+                loader: ModLoader::Fabric,
+                loader_version: Some("0.16.10".to_string()),
+                memory_mb: Some(4096),
+                icon_accent: Some("#46c97f".to_string()),
+                icon_data: None,
+                description: None,
+                companion_enabled: Some(false),
+                mc_options_mode: None,
+            },
+        )
+        .expect("create instance");
+        assert_eq!(created.banner_preset, None);
+        assert_eq!(created.banner_data, None);
+        assert_eq!(created.description_html, None);
+
+        let updated = update_instance(
+            &db,
+            &paths,
+            UpdateInstanceInput {
+                id: created.id.clone(),
+                name: "Cozyland".to_string(),
+                mc_version: "1.21.4".to_string(),
+                loader: ModLoader::Fabric,
+                loader_version: Some("0.16.10".to_string()),
+                memory_mb: Some(6144),
+                jvm_args: None,
+                java_path: None,
+                window_width: None,
+                window_height: None,
+                fullscreen: Some(false),
+                pre_launch_hook: None,
+                post_exit_hook: None,
+                env_vars: None,
+                quick_play_server: Some("play.example.net:25565".to_string()),
+                close_on_launch: Some(true),
+                icon_accent: "#5b9cf5".to_string(),
+                icon_data: None,
+                banner_preset: Some("none".to_string()),
+                banner_data: None,
+                description: Some("Hello world".to_string()),
+                description_html: Some("<b>Hello</b> world".to_string()),
+            },
+        )
+        .expect("update instance");
+
+        assert_eq!(updated.banner_preset.as_deref(), Some("none"));
+        assert_eq!(updated.description.as_deref(), Some("Hello world"));
+        assert_eq!(
+            updated.description_html.as_deref(),
+            Some("<b>Hello</b> world")
+        );
+        assert_eq!(
+            updated.quick_play_server.as_deref(),
+            Some("play.example.net:25565")
+        );
+        assert_eq!(updated.close_on_launch, Some(true));
+
+        let copy = duplicate_instance(&db, &paths, &created.id).expect("duplicate instance");
+        assert_eq!(copy.banner_preset.as_deref(), Some("none"));
+        assert_eq!(copy.description_html.as_deref(), Some("<b>Hello</b> world"));
+        assert_eq!(
+            copy.quick_play_server.as_deref(),
+            Some("play.example.net:25565")
+        );
+        assert_eq!(copy.close_on_launch, Some(true));
+
+        let cleared = update_instance(
+            &db,
+            &paths,
+            UpdateInstanceInput {
+                id: created.id.clone(),
+                name: "Cozyland".to_string(),
+                mc_version: "1.21.4".to_string(),
+                loader: ModLoader::Fabric,
+                loader_version: Some("0.16.10".to_string()),
+                memory_mb: None,
+                jvm_args: None,
+                java_path: None,
+                window_width: None,
+                window_height: None,
+                fullscreen: Some(false),
+                pre_launch_hook: None,
+                post_exit_hook: None,
+                env_vars: None,
+                quick_play_server: None,
+                close_on_launch: None,
+                icon_accent: "#5b9cf5".to_string(),
+                icon_data: None,
+                banner_preset: None,
+                banner_data: Some("data:image/jpeg;base64,abc".to_string()),
+                description: None,
+                description_html: Some("<b>orphaned</b>".to_string()),
+            },
+        )
+        .expect("clear description and set banner_data");
+        assert_eq!(cleared.banner_preset, None);
+        assert_eq!(
+            cleared.banner_data.as_deref(),
+            Some("data:image/jpeg;base64,abc")
+        );
+        assert_eq!(cleared.description, None);
+        assert_eq!(cleared.description_html, None);
+        assert_eq!(cleared.quick_play_server, None);
+        assert_eq!(cleared.close_on_launch, None);
 
         std::fs::remove_dir_all(root).expect("clean up test files");
     }

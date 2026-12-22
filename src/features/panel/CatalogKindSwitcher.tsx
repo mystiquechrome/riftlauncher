@@ -21,8 +21,8 @@ export function CatalogKindSwitcher({ vanilla }: { vanilla: boolean }) {
   const openContentCatalog = useLauncherStore((s) => s.openContentCatalog);
   const activeIconColor =
     catalogKind !== "world" && catalogSource === "curseforge"
-      ? "text-[#f16436]"
-      : "text-[#1bd96a]";
+      ? "text-[#f16436] light:text-[#d94d20]"
+      : "text-[#1bd96a] light:text-[#0f9d4c]";
 
   return (
     <div className={`${SEGMENT_TRACK} max-w-full flex-wrap`}>

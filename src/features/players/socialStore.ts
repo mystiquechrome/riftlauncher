@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { useLauncherStore } from "@/app/store";
 import { translate } from "@/shared/i18n";
+import { validPosition } from "./wallLayout";
+import { sanitizeWallDrawing, validWallDrawing } from "./wallDrawing";
 import type { Account, Instance, Language } from "@/shared/types";
 import { renderSkinHeadDataUrl } from "@/shared/ui/AccountAvatar";
 import {
@@ -22,6 +24,8 @@ import type {
   PlayersSubView,
   SharedModpack,
   WallCursor,
+  WallDrawingStroke,
+  WallPosition,
   WallPost,
   WallPostImage,
 } from "@/features/players/types";
@@ -42,7 +46,7 @@ const DEFAULT_MY_PROFILE: MyProfileSettings = {
   avatarPresetId: null,
   avatarColor: "#cfe391",
   bannerData: null,
-  bannerPreset: "pine",
+  bannerPreset: "auto",
   presence: "online",
   allowMessagesFrom: "friends",
 };
@@ -141,11 +145,51 @@ function normalizeOwner(id: string, myUserId: string | null): string {
   return myUserId && id === myUserId ? "me" : id;
 }
 
+function localPositionKey(owner: string, id: string) {
+  return `rift.wall.position.${owner}.${id}`;
+}
+
+function localDrawingKey(owner: string) {
+  return `rift.wall.drawing.${owner}`;
+}
+
+function loadLocalWallDrawing(owner: string): WallDrawingStroke[] {
+  try {
+    const raw = localStorage.getItem(localDrawingKey(owner));
+    if (!raw) return [];
+    return sanitizeWallDrawing(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalWallDrawing(owner: string, strokes: WallDrawingStroke[]) {
+  try {
+    const key = localDrawingKey(owner);
+    if (strokes.length === 0) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(strokes));
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
+
 function normalizeWallPost(post: WallPost, myId: string): WallPost {
+  const wallOwnerId = normalizeOwner(post.wallOwnerId ?? post.authorId, myId);
+  // Updated servers explicitly send null for automatic layout.
+  const localPositionOnly = wallOwnerId === "me" && post.position === undefined;
+  let position = post.position;
+  if (localPositionOnly) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(localPositionKey(myId, post.id)) ?? "null");
+      if (validPosition(saved)) position = saved;
+    } catch { /* Corrupt or unavailable storage leaves the post in flow. */ }
+  }
   return {
     ...post,
+    localPositionOnly,
+    position,
     authorId: normalizeOwner(post.authorId, myId),
-    wallOwnerId: normalizeOwner(post.wallOwnerId ?? post.authorId, myId),
+    wallOwnerId,
     videos: post.videos ?? [],
     comments: post.comments.map((c) => ({
       ...c,
@@ -162,6 +206,8 @@ function normalizeBootstrap(data: BootstrapResponse): {
   players: PlayerProfile[];
   packs: SharedModpack[];
   posts: WallPost[];
+  wallDrawingsByOwner: Record<string, WallDrawingStroke[]>;
+  wallDrawingLocalOnly: boolean;
   wallHistoryBefore: WallCursor | null;
   messages: DirectMessage[];
   pinnedMessageByPeer: Record<string, string>;
@@ -170,6 +216,21 @@ function normalizeBootstrap(data: BootstrapResponse): {
   const myId = data.me.id;
   // A full bootstrap page may have older posts on the server.
   const last = data.posts.length >= 250 ? data.posts.at(-1) : null;
+  const wallDrawingLocalOnly = data.wallDrawings === undefined;
+  const wallDrawingsByOwner: Record<string, WallDrawingStroke[]> = {};
+  if (wallDrawingLocalOnly) {
+    const localOwn = loadLocalWallDrawing(myId);
+    if (localOwn.length > 0) wallDrawingsByOwner.me = localOwn;
+  } else {
+    for (const [ownerId, rawStrokes] of Object.entries(data.wallDrawings ?? {})) {
+      const normalizedOwner = normalizeOwner(ownerId, myId);
+      const clean = sanitizeWallDrawing(rawStrokes);
+      if (clean.length > 0) wallDrawingsByOwner[normalizedOwner] = clean;
+    }
+    if (wallDrawingsByOwner.me) {
+      writeLocalWallDrawing(myId, wallDrawingsByOwner.me);
+    }
+  }
   return {
     myUserId: myId,
     myProfile: data.myProfile,
@@ -179,6 +240,8 @@ function normalizeBootstrap(data: BootstrapResponse): {
       ownerId: normalizeOwner(p.ownerId, myId),
     })),
     posts: data.posts.map((post) => normalizeWallPost(post, myId)),
+    wallDrawingsByOwner,
+    wallDrawingLocalOnly,
     wallHistoryBefore: last ? { id: last.id, createdAt: last.createdAt } : null,
     messages: data.messages.map((m) => ({
       ...m,
@@ -277,6 +340,8 @@ interface SocialStoreState {
   players: PlayerProfile[];
   packs: SharedModpack[];
   posts: WallPost[];
+  wallDrawingsByOwner: Record<string, WallDrawingStroke[]>;
+  wallDrawingLocalOnly: boolean;
   wallHistoryBefore: WallCursor | null;
   messages: DirectMessage[];
   pinnedMessageByPeer: Record<string, string>;
@@ -378,8 +443,17 @@ interface SocialStoreState {
     attachedPackId?: string | null;
     wallOwnerId?: string | null;
   }) => void;
-  editWallPost: (postId: string, nextText: string, formattedHtml?: string | null) => void;
+  editWallPost: (
+    postId: string,
+    nextText: string,
+    formattedHtml?: string | null,
+    images?: WallPostImage[],
+    videos?: MediaVideo[]
+  ) => void;
   deleteWallPost: (postId: string) => void;
+  moveWallPost: (postId: string, position: WallPosition | null) => void;
+  saveMyWallDrawing: (strokes: WallDrawingStroke[]) => void;
+  fetchPlayerWallDrawing: (playerId: string) => Promise<void>;
   togglePostLike: (postId: string) => void;
   addPostComment: (
     postId: string,
@@ -423,6 +497,19 @@ interface SocialStoreState {
 }
 
 export const useSocialStore = create<SocialStoreState>((set, get) => {
+  // At most one request in flight per post. Coalesce successive moves and undo.
+  const moves = new Map<string, { target: WallPosition | null; token: string }>();
+  let localNoticeShown = false;
+  let drawingLocalNoticeShown = false;
+  let drawingSyncTimer: number | null = null;
+  let drawingSyncJob: {
+    token: string;
+    target: WallDrawingStroke[];
+    inFlight: boolean;
+  } | null = null;
+  const fetchedRemoteDrawings = new Set<string>();
+  const applyPosition = (id: string, position: WallPosition | null) =>
+    set(s => ({ posts: s.posts.map(p => p.id === id ? { ...p, position } : p) }));
   // Serialize delivery within each conversation. Other conversations send independently.
   let nextLocalId = 0;
   const sendQueues = new Map<string, Promise<void>>();
@@ -1034,8 +1121,30 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             });
             break;
           }
+          case "post:moved": {
+            const { postId, position } = event.payload;
+            if (!moves.has(postId)) applyPosition(postId, position);
+            break;
+          }
+          case "wall:drawing_updated": {
+            const owner = normalizeOwner(event.payload.playerId, myId);
+            if (owner === "me" && (drawingSyncJob !== null || drawingSyncTimer !== null)) {
+              break;
+            }
+            const clean = sanitizeWallDrawing(event.payload.strokes);
+            set((s) => {
+              const next = { ...s.wallDrawingsByOwner };
+              if (clean.length > 0) next[owner] = clean;
+              else delete next[owner];
+              return { wallDrawingsByOwner: next };
+            });
+            if (owner === "me" && myId) {
+              writeLocalWallDrawing(myId, clean);
+            }
+            break;
+          }
           case "post:updated": {
-            const { postId, text, formattedHtml } = event.payload;
+            const { postId, text, formattedHtml, images, videos } = event.payload;
             set((s) => ({
               posts: s.posts.map((p) =>
                 p.id === postId
@@ -1045,6 +1154,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
                       formattedHtml: formattedHtml === undefined && p.text === text
                         ? p.formattedHtml
                         : formattedHtml,
+                      images: images === undefined ? p.images : images,
+                      videos: videos === undefined ? p.videos : videos,
                       edited: true,
                     }
                   : p
@@ -1200,6 +1311,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     players: [],
     packs: [],
     posts: [],
+    wallDrawingsByOwner: {},
+    wallDrawingLocalOnly: false,
     wallHistoryBefore: null,
     messages: [],
     pinnedMessageByPeer: {},
@@ -1237,9 +1350,19 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       wsConsecutiveFailures = 0;
 
       if (switchedAccount) {
+        if (drawingSyncTimer !== null) {
+          window.clearTimeout(drawingSyncTimer);
+          drawingSyncTimer = null;
+        }
+        drawingSyncJob = null;
+        fetchedRemoteDrawings.clear();
         activeSends.clear();
         sendQueues.clear();
-        set({ hasConnectedOnce: false });
+        set({
+          hasConnectedOnce: false,
+          wallDrawingsByOwner: {},
+          wallDrawingLocalOnly: false,
+        });
       }
 
       ensureLifecycleWatchers();
@@ -1281,9 +1404,33 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
           const currentPosts = new Map(state.posts.map((post) => [post.id, post]));
           const recentIds = new Set(hydrated.posts.map((post) => post.id));
           const searchHits = state.posts.filter((post) => post.searchOnly && !recentIds.has(post.id));
+          const mergedDrawings: Record<string, WallDrawingStroke[]> = {
+            ...hydrated.wallDrawingsByOwner,
+          };
+          for (const fetchedId of fetchedRemoteDrawings) {
+            if (!(fetchedId in mergedDrawings) && state.wallDrawingsByOwner[fetchedId]) {
+              mergedDrawings[fetchedId] = state.wallDrawingsByOwner[fetchedId];
+            }
+          }
+          if (
+            hydrated.wallDrawingLocalOnly ||
+            state.wallDrawingLocalOnly ||
+            drawingSyncJob !== null ||
+            drawingSyncTimer !== null
+          ) {
+            if (state.wallDrawingsByOwner.me) {
+              mergedDrawings.me = state.wallDrawingsByOwner.me;
+            } else {
+              delete mergedDrawings.me;
+            }
+          }
           return {
             ...hydrated,
+            wallDrawingsByOwner: mergedDrawings,
+            wallDrawingLocalOnly: hydrated.wallDrawingLocalOnly || state.wallDrawingLocalOnly,
             posts: hydrated.posts.map((post) => {
+              const move = moves.get(post.id);
+              if (move?.token === token) post.position = move.target;
               const current = currentPosts.get(post.id);
               if (post.formattedHtml === undefined && current?.formattedHtml && current.text === post.text) {
                 return { ...post, formattedHtml: current.formattedHtml };
@@ -1355,6 +1502,12 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
 
     disconnect: () => {
       stopAllConnectionWork();
+      if (drawingSyncTimer !== null) {
+        window.clearTimeout(drawingSyncTimer);
+        drawingSyncTimer = null;
+      }
+      drawingSyncJob = null;
+      fetchedRemoteDrawings.clear();
       activeSends.clear();
       sendQueues.clear();
       set({
@@ -1369,6 +1522,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         players: [],
         packs: [],
         posts: [],
+        wallDrawingsByOwner: {},
+        wallDrawingLocalOnly: false,
         wallHistoryBefore: null,
         messages: [],
         pinnedMessageByPeer: {},
@@ -2020,17 +2175,186 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       }
     },
 
-    editWallPost: (postId, nextText, formattedHtml) => {
+    moveWallPost: async (postId, position) => {
+      const { authToken: token, myUserId, posts } = get();
+      const post = posts.find(p => p.id === postId);
+      if (!post || post.wallOwnerId !== "me" || post.searchOnly || (position && !validPosition(position))) return;
+      if (token && postId.startsWith("post_tmp_")) return;
+      const launcher = useLauncherStore.getState();
+      const reportError = () => launcher.pushToast(translate(launcher.language, "playersWallMoveError"), "error");
+      if (!token || post.localPositionOnly || post.position === undefined) {
+        try {
+          if (myUserId) {
+            const key = localPositionKey(myUserId, postId);
+            if (position) localStorage.setItem(key, JSON.stringify(position));
+            else localStorage.removeItem(key);
+          }
+          if (token && !localNoticeShown) {
+            launcher.pushToast(translate(launcher.language, "playersWallLocalOnly"));
+            localNoticeShown = true;
+          }
+          set(s => ({ posts: s.posts.map(p => p.id === postId ? { ...p, position, localPositionOnly: true } : p) }));
+        } catch { reportError(); }
+        return;
+      }
+
+      applyPosition(postId, position);
+      const pending = moves.get(postId);
+      if (pending?.token === token) {
+        pending.target = position;
+        return;
+      }
+      const move = { token, target: position };
+      moves.set(postId, move);
+      let confirmed = post.position;
+      try {
+        while (get().authToken === token) {
+          const target = move.target;
+          try {
+            await riftBackendApi.moveWallPost(token, postId, target);
+            confirmed = target;
+          } catch {
+            if (get().authToken === token && move.target === target) {
+              applyPosition(postId, confirmed);
+              reportError();
+            }
+          }
+          if (move.target === target) break;
+        }
+      } finally {
+        if (moves.get(postId) === move) moves.delete(postId);
+      }
+    },
+
+    saveMyWallDrawing: (rawStrokes) => {
+      const strokes = validWallDrawing(rawStrokes)
+        ? rawStrokes
+        : sanitizeWallDrawing(rawStrokes);
+      const { authToken: token, myUserId, connectedAccountId, wallDrawingLocalOnly } = get();
+      const storageOwner = myUserId ?? connectedAccountId ?? "local";
+      writeLocalWallDrawing(storageOwner, strokes);
+
+      set((s) => {
+        const next = { ...s.wallDrawingsByOwner };
+        if (strokes.length > 0) next.me = strokes;
+        else delete next.me;
+        return { wallDrawingsByOwner: next };
+      });
+
+      const launcher = useLauncherStore.getState();
+      if (!token || wallDrawingLocalOnly) {
+        if (token && wallDrawingLocalOnly && !drawingLocalNoticeShown) {
+          launcher.pushToast(translate(launcher.language, "playersWallDrawingLocalOnly"));
+          drawingLocalNoticeShown = true;
+        }
+        return;
+      }
+
+      const flush = async () => {
+        if (!drawingSyncJob || drawingSyncJob.inFlight) return;
+        const job = drawingSyncJob;
+        job.inFlight = true;
+        try {
+          while (get().authToken === job.token && !get().wallDrawingLocalOnly) {
+            const target = job.target;
+            try {
+              await riftBackendApi.updateMyWallDrawing(job.token, target);
+            } catch (err) {
+              if (err instanceof RiftApiError && (err.status === 404 || err.status === 405)) {
+                set({ wallDrawingLocalOnly: true });
+                if (!drawingLocalNoticeShown) {
+                  const currentLauncher = useLauncherStore.getState();
+                  currentLauncher.pushToast(
+                    translate(currentLauncher.language, "playersWallDrawingLocalOnly")
+                  );
+                  drawingLocalNoticeShown = true;
+                }
+                break;
+              }
+              if (get().authToken === job.token && job.target === target) {
+                const currentLauncher = useLauncherStore.getState();
+                currentLauncher.pushToast(
+                  translate(currentLauncher.language, "playersWallDrawingSaveError"),
+                  "error"
+                );
+              }
+            }
+            if (job.target === target) break;
+          }
+        } finally {
+          job.inFlight = false;
+          if (drawingSyncJob === job && drawingSyncTimer === null) {
+            drawingSyncJob = null;
+          }
+        }
+      };
+
+      if (drawingSyncJob && drawingSyncJob.token === token) {
+        drawingSyncJob.target = strokes;
+      } else {
+        drawingSyncJob = { token, target: strokes, inFlight: false };
+      }
+
+      if (drawingSyncTimer !== null) {
+        window.clearTimeout(drawingSyncTimer);
+      }
+      drawingSyncTimer = window.setTimeout(() => {
+        drawingSyncTimer = null;
+        void flush();
+      }, 320);
+    },
+
+    fetchPlayerWallDrawing: async (playerId) => {
+      const { authToken: token, wallDrawingLocalOnly } = get();
+      if (!token || wallDrawingLocalOnly || playerId === "me") return;
+      if (fetchedRemoteDrawings.has(playerId)) return;
+      fetchedRemoteDrawings.add(playerId);
+      try {
+        const res = await riftBackendApi.getPlayerWallDrawing(token, playerId);
+        if (get().authToken !== token) return;
+        const clean = sanitizeWallDrawing(res.strokes);
+        set((s) => {
+          const next = { ...s.wallDrawingsByOwner };
+          if (clean.length > 0) next[playerId] = clean;
+          else delete next[playerId];
+          return { wallDrawingsByOwner: next };
+        });
+      } catch {
+        // Older servers or transient errors simply show no drawing.
+      }
+    },
+
+    editWallPost: (postId, nextText, formattedHtml, images, videos) => {
+      const target = get().posts.find((p) => p.id === postId);
       const trimmed = nextText.trim();
-      if (!trimmed) return;
+      const nextImages = images ?? target?.images ?? [];
+      const nextVideos = videos ?? target?.videos ?? [];
+      const hasContent =
+        Boolean(trimmed) ||
+        nextImages.length > 0 ||
+        nextVideos.length > 0 ||
+        Boolean(target?.attachedPackId);
+      if (!hasContent) return;
+      const nextFormattedHtml = trimmed ? formattedHtml : null;
       set((state) => ({
         posts: state.posts.map((p) =>
-          p.id === postId ? { ...p, text: trimmed, formattedHtml, edited: true } : p
+          p.id === postId
+            ? {
+                ...p,
+                text: trimmed,
+                formattedHtml: nextFormattedHtml,
+                images: images === undefined ? p.images : images,
+                videos: videos === undefined ? p.videos : videos,
+                edited: true,
+              }
+            : p
         ),
       }));
       const token = get().authToken;
       if (token && !postId.startsWith("post_tmp_")) {
-        void riftBackendApi.editWallPost(token, postId, trimmed, formattedHtml).catch(() => {});
+        void riftBackendApi
+          .editWallPost(token, postId, trimmed, nextFormattedHtml, images, videos)
+          .catch(() => {});
       }
     },
 

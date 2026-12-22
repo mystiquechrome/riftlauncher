@@ -1,15 +1,33 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CpuIcon } from "@solar-icons/react/linear/cpu";
+import { CupHotIcon } from "@solar-icons/react/linear/cup-hot";
+import { MonitorIcon } from "@solar-icons/react/linear/monitor";
+import * as MenuIcon from "@/shared/ui/menuIcons";
+import { FixedMenu } from "@/shared/ui/FixedMenu";
 import {
+  AlertTriangle,
   Archive,
+  ArrowLeft,
   ArrowUpCircle,
+  Camera,
   Check,
   ChevronDown,
-  Copy,
   FolderOpen,
   Loader2,
-  Plus,
+  MoreHorizontal,
+  Pipette,
+  RefreshCw,
+  Search,
+  Server,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -18,14 +36,15 @@ import {
   Wrench,
   X,
 } from "@/shared/ui/icons";
-import { PanelHeader } from "@/shared/ui/PanelHeader";
 import {
   BTN_PRIMARY_SM,
   BTN_SECONDARY_SM,
+  INPUT_BASE,
   INPUT_SM,
+  MENU_ITEM,
+  MENU_ITEM_DANGER,
   MODAL_BACKDROP,
   MODAL_CARD,
-  POPOVER_SURFACE,
   SEGMENT_TRACK,
   SURFACE_CARD,
   checkboxClass,
@@ -35,11 +54,14 @@ import { isTauriRuntime, riftApi } from "@/shared/api/rift";
 import {
   formatFileSize,
   getFileManagerLabel,
+  isLoaderCompatible,
 } from "@/shared/i18n";
 import type {
   ExportMrpackResult,
   Instance,
   JavaInstallation,
+  MinecraftVersionSummary,
+  ModLoader,
   RepairInstanceResult,
   RepairProgress,
   UpdateInstanceInput,
@@ -50,10 +72,19 @@ import {
   InstanceAvatar,
   resizeImageToDataUrl,
 } from "@/shared/ui/InstanceAvatar";
+import {
+  LOADER_VISUALS,
+  LoaderIcon,
+  resolveLoaderAccent,
+} from "@/shared/ui/LoaderIcon";
 import { RangeSlider } from "@/shared/ui/RangeSlider";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
-import { Switch } from "@/shared/ui/Switch";
 import { InstanceMcSettingsTab } from "@/features/panel/InstanceMcSettingsTab";
+import { InstanceDescriptionComposer } from "@/features/panel/InstanceDescriptionComposer";
+import {
+  InstancePickerDialog,
+  pickerIconButton,
+} from "@/features/panel/InstancePickerDialog";
 import {
   ConfirmMorphIconButton,
   ConfirmMorphMenuItem,
@@ -63,10 +94,41 @@ import {
   useCompanionMutations,
   useInstanceCompanionStatus,
 } from "@/features/panel/useCompanionStatus";
+import {
+  BANNER_PRESETS,
+  processUploadedImage,
+  resolveBannerBackground,
+  resolveBannerColor,
+} from "@/features/players/demoArt";
+import {
+  sanitizeWallPostHtml,
+  type WallPostText,
+} from "@/features/players/wallPostText";
+import {
+  INSTANCE_BANNER_ART_PRESETS,
+  defaultInstanceArtPreset,
+  isCustomInstanceBannerColor,
+  resolveInstanceBanner,
+} from "@/shared/ui/instanceBanner";
 
 interface InstanceSettingsViewProps {
   instance: Instance;
 }
+
+const LOADER_ITEMS: { value: ModLoader; label: string }[] = [
+  { value: "vanilla", label: "Vanilla" },
+  { value: "fabric", label: "Fabric" },
+  { value: "neoforge", label: "NeoForge" },
+  { value: "forge", label: "Forge" },
+  { value: "quilt", label: "Quilt" },
+];
+
+const VERSION_TYPES = [
+  { id: "release", label: "versionRelease" },
+  { id: "snapshot", label: "versionSnapshot" },
+  { id: "old_beta", label: "versionBeta" },
+  { id: "old_alpha", label: "versionAlpha" },
+] as const;
 
 const JVM_PRESETS = [
   {
@@ -83,41 +145,88 @@ const JVM_PRESETS = [
   },
 ];
 
-const WINDOW_PRESETS = [
-  { label: "720p", width: "1280", height: "720" },
-  { label: "1080p", width: "1920", height: "1080" },
-];
+function isInsideAccentPickerPopover(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    Boolean(target.closest('[data-accent-picker-popover="true"]'))
+  );
+}
 
-function parseOptionalInt(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const n = Number(trimmed);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  return Math.round(n);
+function summarizeJavaLabel(
+  path: string,
+  managedJavas: {
+    major: number;
+    version: string | null;
+    path: string | null;
+    installed: boolean;
+  }[],
+  detectedJavas: JavaInstallation[] | null,
+  globalJavaPath: string | null | undefined,
+  automaticLabel: string
+): string {
+  const effective = path.trim() || globalJavaPath?.trim() || "";
+  if (!effective) return automaticLabel;
+  const managed = managedJavas.find((j) => j.installed && j.path === effective);
+  if (managed) return `Java ${managed.major} · Temurin`;
+  const detected = detectedJavas?.find((j) => j.path === effective);
+  if (detected)
+    return `Java ${detected.major ?? detected.version} · ${detected.vendor}`;
+  const parts = effective.split(/[\\/]/).filter(Boolean);
+  return parts.at(-1) ?? effective;
 }
 
 export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const setPanelMode = useLauncherStore((s) => s.setPanelMode);
+  const selectInstance = useLauncherStore((s) => s.selectInstance);
   const activeTab = useLauncherStore((s) => s.instanceSettingsTab);
   const setActiveTab = useLauncherStore((s) => s.setInstanceSettingsTab);
   const pushToast = useLauncherStore((s) => s.pushToast);
   const queryClient = useQueryClient();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const loaderVersionMenuRef = useRef<HTMLDivElement>(null);
+  const bannerInputRef = useRef<HTMLInputElement>(null);
+
+  const moreMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const moreMenuPortalRef = useRef<HTMLDivElement>(null);
+  const bannerBtnRef = useRef<HTMLButtonElement>(null);
+  const bannerPopoverRef = useRef<HTMLDivElement>(null);
+  const avatarBtnRef = useRef<HTMLButtonElement>(null);
+  const avatarPopoverRef = useRef<HTMLDivElement>(null);
+  const loaderVersionBtnRef = useRef<HTMLButtonElement>(null);
+  const loaderVersionPortalRef = useRef<HTMLDivElement>(null);
+  const javaMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const javaMenuPortalRef = useRef<HTMLDivElement>(null);
 
   // Core editable fields
   const [name, setName] = useState(instance.name);
-  const [description, setDescription] = useState(instance.description ?? "");
+  const [descValue, setDescValue] = useState<WallPostText>(() => ({
+    text: instance.description ?? "",
+    formattedHtml: sanitizeWallPostHtml(instance.descriptionHtml),
+  }));
   const [iconAccent, setIconAccent] = useState(instance.iconAccent);
   const [iconData, setIconData] = useState<string | null>(instance.iconData);
-  const mcVersion = instance.mcVersion;
-  const loader = instance.loader;
+  const [bannerPreset, setBannerPreset] = useState<string | null>(
+    instance.bannerPreset ?? null
+  );
+  const [bannerData, setBannerData] = useState<string | null>(
+    instance.bannerData ?? null
+  );
+  const [mcVersion, setMcVersion] = useState(instance.mcVersion);
+  const [loader, setLoader] = useState<ModLoader>(instance.loader);
   const [loaderVersion, setLoaderVersion] = useState(
     instance.loaderVersion ?? ""
   );
+
+  // Popovers & disclosure states
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [bannerMenuOpen, setBannerMenuOpen] = useState(false);
+  const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
+  const [mcVersionDialogOpen, setMcVersionDialogOpen] = useState(false);
   const [loaderVersionMenuOpen, setLoaderVersionMenuOpen] = useState(false);
+  const [javaMenuOpen, setJavaMenuOpen] = useState(false);
+  const [descComposerOpen, setDescComposerOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   // Export .mrpack modal state
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -150,20 +259,19 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
     instance.memoryMb
   );
 
-  // Runtime & launch fields (directly visible in the right column)
+  // Launch & runtime fields
+  const [quickPlayServer, setQuickPlayServer] = useState(
+    instance.quickPlayServer ?? ""
+  );
+  const [closeOnLaunch, setCloseOnLaunch] = useState<boolean | null>(
+    instance.closeOnLaunch ?? null
+  );
   const [jvmArgs, setJvmArgs] = useState(instance.jvmArgs ?? "");
   const [javaPath, setJavaPath] = useState(instance.javaPath ?? "");
   const [detectedJavas, setDetectedJavas] = useState<JavaInstallation[] | null>(
     null
   );
   const [detectingJava, setDetectingJava] = useState(false);
-  const [windowWidth, setWindowWidth] = useState(
-    instance.windowWidth !== null ? String(instance.windowWidth) : ""
-  );
-  const [windowHeight, setWindowHeight] = useState(
-    instance.windowHeight !== null ? String(instance.windowHeight) : ""
-  );
-  const [fullscreen, setFullscreen] = useState(instance.fullscreen);
   const [preLaunchHook, setPreLaunchHook] = useState(
     instance.preLaunchHook ?? ""
   );
@@ -184,6 +292,24 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
     queryFn: riftApi.getPlatformInfo,
   });
 
+  const { data: managedJavas = [] } = useQuery({
+    queryKey: ["managed-javas"],
+    queryFn: riftApi.listManagedJavas,
+    staleTime: 30_000,
+  });
+
+  const { data: mcVersions = [], isFetching: loadingMcVersions } = useQuery({
+    queryKey: ["minecraft-versions"],
+    queryFn: () => riftApi.getMinecraftVersions(false),
+    staleTime: 1000 * 60 * 15,
+  });
+
+  const { data: installedMods = [] } = useQuery({
+    queryKey: ["instance-mods", instance.id],
+    queryFn: () => riftApi.listInstanceMods(instance.id),
+    staleTime: 15_000,
+  });
+
   const { status: companionStatus } = useInstanceCompanionStatus(instance.id);
   const {
     installOrUpdateMutation: companionInstallMutation,
@@ -197,6 +323,46 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
       enabled: loader !== "vanilla",
       staleTime: 1000 * 60 * 15,
     });
+
+  const installedManagedJavas = useMemo(
+    () => managedJavas.filter((j) => j.installed && j.path),
+    [managedJavas]
+  );
+
+  const selectedMcVersionMeta = useMemo(
+    () => mcVersions.find((v) => v.id === mcVersion),
+    [mcVersions, mcVersion]
+  );
+
+  const handleRefreshMcVersions = useCallback(async () => {
+    const fresh = await riftApi.getMinecraftVersions(true);
+    queryClient.setQueryData(["minecraft-versions"], fresh);
+  }, [queryClient]);
+
+  const handleSelectMcVersion = useCallback(
+    (nextVersion: string) => {
+      if (nextVersion === mcVersion) return;
+      const nextMeta = mcVersions.find((v) => v.id === nextVersion);
+      setMcVersion(nextVersion);
+      setLoaderVersion("");
+      const compat = isLoaderCompatible(loader, nextVersion, nextMeta, lang);
+      if (!compat.compatible) {
+        const fabricOk = isLoaderCompatible("fabric", nextVersion, nextMeta, lang);
+        setLoader(fabricOk.compatible ? "fabric" : "vanilla");
+      }
+    },
+    [mcVersion, mcVersions, loader, lang]
+  );
+
+  const handleSelectLoader = useCallback(
+    (nextLoader: ModLoader) => {
+      if (nextLoader === loader) return;
+      setLoader(nextLoader);
+      setLoaderVersion("");
+      setLoaderVersionMenuOpen(false);
+    },
+    [loader]
+  );
 
   const globalMemoryMb = settings?.defaultMemoryMb ?? 4096;
   const displayedMemoryMb = customMemoryMb ?? globalMemoryMb;
@@ -221,6 +387,14 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
     [maxRamMb, systemRamMb]
   );
 
+  const memoryUnit = lang === "ru" ? "ГБ" : "GB";
+  const memoryLabel = (displayedMemoryMb / 1024).toLocaleString(lang);
+
+  const normalizedDescText = descValue.text.trim() || null;
+  const normalizedDescHtml = normalizedDescText
+    ? sanitizeWallPostHtml(descValue.formattedHtml)
+    : null;
+
   // Build normalized payload for autosave diffing
   const currentPayload = useMemo<UpdateInstanceInput>(
     () => ({
@@ -232,15 +406,20 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
       memoryMb: customMemoryMb,
       jvmArgs: jvmArgs.trim() || null,
       javaPath: javaPath.trim() || null,
-      windowWidth: parseOptionalInt(windowWidth),
-      windowHeight: parseOptionalInt(windowHeight),
-      fullscreen,
+      windowWidth: null,
+      windowHeight: null,
+      fullscreen: false,
       preLaunchHook: preLaunchHook.trim() || null,
       postExitHook: postExitHook.trim() || null,
       envVars: envVars.trim() || null,
+      quickPlayServer: quickPlayServer.trim() || null,
+      closeOnLaunch,
       iconAccent,
       iconData,
-      description: description.trim() || null,
+      bannerPreset: bannerPreset?.trim() || null,
+      bannerData,
+      description: normalizedDescText,
+      descriptionHtml: normalizedDescHtml,
     }),
     [
       instance.id,
@@ -252,44 +431,52 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
       customMemoryMb,
       jvmArgs,
       javaPath,
-      windowWidth,
-      windowHeight,
-      fullscreen,
       preLaunchHook,
       postExitHook,
       envVars,
+      quickPlayServer,
+      closeOnLaunch,
       iconAccent,
       iconData,
-      description,
+      bannerPreset,
+      bannerData,
+      normalizedDescText,
+      normalizedDescHtml,
     ]
   );
 
-  const initialPayloadJson = useMemo(
-    () =>
-      JSON.stringify({
-        id: instance.id,
-        name: instance.name,
-        mcVersion: instance.mcVersion,
-        loader: instance.loader,
-        loaderVersion:
-          instance.loader === "vanilla"
-            ? ""
-            : (instance.loaderVersion ?? "").trim(),
-        memoryMb: instance.memoryMb,
-        jvmArgs: instance.jvmArgs?.trim() || null,
-        javaPath: instance.javaPath?.trim() || null,
-        windowWidth: instance.windowWidth,
-        windowHeight: instance.windowHeight,
-        fullscreen: instance.fullscreen,
-        preLaunchHook: instance.preLaunchHook?.trim() || null,
-        postExitHook: instance.postExitHook?.trim() || null,
-        envVars: instance.envVars?.trim() || null,
-        iconAccent: instance.iconAccent,
-        iconData: instance.iconData,
-        description: instance.description?.trim() || null,
-      }),
-    [instance]
-  );
+  const initialPayloadJson = useMemo(() => {
+    const initDesc = instance.description?.trim() || null;
+    return JSON.stringify({
+      id: instance.id,
+      name: instance.name,
+      mcVersion: instance.mcVersion,
+      loader: instance.loader,
+      loaderVersion:
+        instance.loader === "vanilla"
+          ? ""
+          : (instance.loaderVersion ?? "").trim(),
+      memoryMb: instance.memoryMb,
+      jvmArgs: instance.jvmArgs?.trim() || null,
+      javaPath: instance.javaPath?.trim() || null,
+      windowWidth: null,
+      windowHeight: null,
+      fullscreen: false,
+      preLaunchHook: instance.preLaunchHook?.trim() || null,
+      postExitHook: instance.postExitHook?.trim() || null,
+      envVars: instance.envVars?.trim() || null,
+      quickPlayServer: instance.quickPlayServer?.trim() || null,
+      closeOnLaunch: instance.closeOnLaunch ?? null,
+      iconAccent: instance.iconAccent,
+      iconData: instance.iconData,
+      bannerPreset: instance.bannerPreset?.trim() || null,
+      bannerData: instance.bannerData ?? null,
+      description: initDesc,
+      descriptionHtml: initDesc
+        ? sanitizeWallPostHtml(instance.descriptionHtml)
+        : null,
+    });
+  }, [instance]);
 
   const lastSavedJsonRef = useRef<string>(initialPayloadJson);
   const lastQueuedJsonRef = useRef<string>(initialPayloadJson);
@@ -308,7 +495,8 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
     (payload: UpdateInstanceInput, payloadJson: string) => {
       lastQueuedJsonRef.current = payloadJson;
       const save = saveQueueRef.current.then(async () => {
-        if (deletedRef.current || payloadJson === lastSavedJsonRef.current) return;
+        if (deletedRef.current || payloadJson === lastSavedJsonRef.current)
+          return;
         if (mountedRef.current) setSaveState("saving");
         try {
           await riftApi.updateInstance(payload);
@@ -347,7 +535,8 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
     if (
       nextJson === lastSavedJsonRef.current &&
       nextJson === lastQueuedJsonRef.current
-    ) return;
+    )
+      return;
 
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
@@ -383,27 +572,175 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
     };
   }, [enqueueSave]);
 
-  // Close loader version dropdown on outside pointerdown or Escape
+  // Dismiss tab-local popovers when switching to Minecraft tab
   useEffect(() => {
-    if (!loaderVersionMenuOpen) return;
-    const handlePointerDown = (e: PointerEvent) => {
-      if (!loaderVersionMenuRef.current?.contains(e.target as Node)) {
-        setLoaderVersionMenuOpen(false);
+    if (activeTab !== "general") {
+      setBannerMenuOpen(false);
+      setAvatarMenuOpen(false);
+      setLoaderVersionMenuOpen(false);
+      setJavaMenuOpen(false);
+      setMcVersionDialogOpen(false);
+    }
+  }, [activeTab]);
+
+  // Close more menu on outside pointerdown / Escape
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        !moreMenuBtnRef.current?.contains(target) &&
+        !moreMenuPortalRef.current?.contains(target)
+      ) {
+        setMoreMenuOpen(false);
       }
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        setLoaderVersionMenuOpen(false);
+        setMoreMenuOpen(false);
+        moreMenuBtnRef.current?.focus();
       }
     };
-    window.addEventListener("pointerdown", handlePointerDown);
-    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey, true);
     return () => {
-      window.removeEventListener("pointerdown", handlePointerDown);
-      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [moreMenuOpen]);
+
+  // Close banner popover on outside pointerdown / Escape
+  useEffect(() => {
+    if (!bannerMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        bannerBtnRef.current?.contains(target) ||
+        bannerPopoverRef.current?.contains(target) ||
+        isInsideAccentPickerPopover(target)
+      ) {
+        return;
+      }
+      setBannerMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        setBannerMenuOpen(false);
+        bannerBtnRef.current?.focus();
+      }
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [bannerMenuOpen]);
+
+  // Close avatar popover on outside pointerdown / Escape
+  useEffect(() => {
+    if (!avatarMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        avatarBtnRef.current?.contains(target) ||
+        avatarPopoverRef.current?.contains(target) ||
+        isInsideAccentPickerPopover(target)
+      ) {
+        return;
+      }
+      setAvatarMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        setAvatarMenuOpen(false);
+        avatarBtnRef.current?.focus();
+      }
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [avatarMenuOpen]);
+
+  // Close loader version menu on outside pointerdown / Escape
+  useEffect(() => {
+    if (!loaderVersionMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        loaderVersionBtnRef.current?.contains(target) ||
+        loaderVersionPortalRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setLoaderVersionMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        setLoaderVersionMenuOpen(false);
+        loaderVersionBtnRef.current?.focus();
+      }
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey, true);
     };
   }, [loaderVersionMenuOpen]);
+
+  // Close unified Java picker popover on outside pointerdown / Escape
+  useEffect(() => {
+    if (!javaMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        javaMenuBtnRef.current?.contains(target) ||
+        javaMenuPortalRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setJavaMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        setJavaMenuOpen(false);
+        javaMenuBtnRef.current?.focus();
+      }
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [javaMenuOpen]);
+
+  // Close Export / Repair modals on Escape
+  useEffect(() => {
+    if (!exportModalOpen && !repairModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        if (exportModalOpen && !exporting) {
+          e.preventDefault();
+          setExportModalOpen(false);
+        } else if (repairModalOpen && !repairing) {
+          e.preventDefault();
+          setRepairModalOpen(false);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [exportModalOpen, exporting, repairModalOpen, repairing]);
 
   const deleteMutation = useMutation({
     mutationFn: () => riftApi.deleteInstance(instance.id),
@@ -418,9 +755,11 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
 
   const duplicateMutation = useMutation({
     mutationFn: () => riftApi.duplicateInstance(instance.id),
-    onSuccess: (copy) => {
+    onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ["instances"] });
-      pushToast(`${t("duplicatedToast")} ${copy.name}`);
+      pushToast(`${t("duplicatedToast")} ${created.name}`);
+      selectInstance(created.id);
+      setPanelMode("overview");
     },
     onError: (err) => pushToast(err, "error"),
   });
@@ -431,19 +770,41 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
     try {
       const dataUrl = await resizeImageToDataUrl(file);
       setIconData(dataUrl);
+      setAvatarMenuOpen(false);
     } catch (err) {
       pushToast(err, "error");
     }
     e.target.value = "";
   };
 
-  const handleDetectJava = async () => {
+  const handleBannerPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await processUploadedImage(file, {
+        width: 960,
+        height: 300,
+        fit: "cover",
+      });
+      setBannerData(dataUrl);
+      setBannerPreset(null);
+      setBannerMenuOpen(false);
+    } catch (err) {
+      pushToast(err, "error");
+    }
+    e.target.value = "";
+  };
+
+  const handleScanSystemJava = async () => {
+    if (detectingJava) return;
     setDetectingJava(true);
     try {
       const found = await riftApi.detectJavaInstallations();
-      setDetectedJavas(found);
       if (found.length === 0) {
+        setDetectedJavas([]);
         pushToast(t("noJavaFound"));
+      } else {
+        setDetectedJavas(found);
       }
     } catch (err) {
       pushToast(err, "error");
@@ -457,7 +818,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
       const picked = await riftApi.pickJavaBinary();
       if (picked) {
         setJavaPath(picked);
-        setDetectedJavas(null);
+        setJavaMenuOpen(false);
       }
     } catch (err) {
       pushToast(err, "error");
@@ -465,8 +826,9 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
   };
 
   const handleOpenExportModal = () => {
+    setMoreMenuOpen(false);
     setExportName(name.trim() || instance.name);
-    setExportSummary(description.trim());
+    setExportSummary(descValue.text.trim());
     setLastExportResult(null);
     setExportModalOpen(true);
   };
@@ -506,6 +868,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
   };
 
   const handleOpenRepairModal = () => {
+    setMoreMenuOpen(false);
     setRepairProgress(null);
     setRepairResult(null);
     setRepairModalOpen(true);
@@ -536,525 +899,461 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
     }
   };
 
-  // Close export / repair modals on Escape
-  useEffect(() => {
-    if (!exportModalOpen && !repairModalOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (exportModalOpen && !exporting) {
-          e.preventDefault();
-          setExportModalOpen(false);
-        } else if (repairModalOpen && !repairing) {
-          e.preventDefault();
-          setRepairModalOpen(false);
-        }
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [exportModalOpen, exporting, repairModalOpen, repairing]);
-
   const displayName = name.trim() || instance.name;
   const fileManagerLabel = getFileManagerLabel(platform?.os);
-  const accentColor = iconAccent || "#46c97f";
+  const accentColor = resolveLoaderAccent(loader, iconAccent);
 
-  const tabSwitcher = (
-    <div className={SEGMENT_TRACK}>
-      <button
-        type="button"
-        onClick={() => setActiveTab("general")}
-        className={segmentTabClass(activeTab === "general")}
-      >
-        {t("mcSettingsTabInstance")}
-      </button>
-      <button
-        type="button"
-        onClick={() => setActiveTab("minecraft")}
-        className={segmentTabClass(activeTab === "minecraft")}
-      >
-        <SlidersHorizontal
-          className={`w-3 h-3 shrink-0 ${
-            activeTab === "minecraft" ? "text-accent-text" : "opacity-65"
-          }`}
-        />
-        <span>{t("mcSettingsTabGame")}</span>
-      </button>
-    </div>
+  const resolvedBanner = useMemo(
+    () =>
+      resolveInstanceBanner({
+        loader,
+        bannerPreset,
+        bannerData,
+      }),
+    [loader, bannerPreset, bannerData]
   );
+  const hasBanner = resolvedBanner.kind !== "none";
+
+  const activeArtPresetId = useMemo<"dusk" | "sunset" | null>(() => {
+    if (bannerData) return null;
+    const raw = (bannerPreset ?? "").trim().toLowerCase();
+    if (raw === "none") return null;
+    if (raw === "" || raw === "auto") return defaultInstanceArtPreset(loader);
+    if (raw === "dusk" || raw === "sunset") return raw;
+    return null;
+  }, [bannerData, bannerPreset, loader]);
+
+  const javaSummary = useMemo(
+    () =>
+      summarizeJavaLabel(
+        javaPath,
+        managedJavas,
+        detectedJavas,
+        settings?.customJavaPath,
+        t("automatic")
+      ),
+    [javaPath, managedJavas, detectedJavas, settings?.customJavaPath, t]
+  );
+
+  const advancedSummary = useMemo(() => {
+    const parts: string[] = [];
+    const trimmedJvm = jvmArgs.trim();
+    if (trimmedJvm) {
+      const preset = JVM_PRESETS.find((p) => p.args === trimmedJvm);
+      parts.push(preset ? preset.label : "JVM");
+    }
+    const hooksCount =
+      (preLaunchHook.trim() ? 1 : 0) + (postExitHook.trim() ? 1 : 0);
+    if (hooksCount > 0) {
+      parts.push(
+        lang === "ru"
+          ? `${hooksCount} ${hooksCount === 1 ? "хук" : "хука"}`
+          : `${hooksCount} ${hooksCount === 1 ? "hook" : "hooks"}`
+      );
+    }
+    const envLines = envVars
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean).length;
+    if (envLines > 0) {
+      parts.push(`${envLines} env`);
+    }
+    return parts.length > 0 ? parts.join(" · ") : t("instanceAdvancedDefault");
+  }, [jvmArgs, preLaunchHook, postExitHook, envVars, lang, t]);
+
+  const versionOrLoaderChanged =
+    mcVersion !== instance.mcVersion || loader !== instance.loader;
+
+  const modpackBadge = useMemo(() => {
+    if (!instance.modpackSource) return null;
+    const src =
+      instance.modpackSource.toLowerCase() === "curseforge"
+        ? "CurseForge"
+        : "Modrinth";
+    return instance.modpackVersionName
+      ? `${src} · ${instance.modpackVersionName}`
+      : src;
+  }, [instance.modpackSource, instance.modpackVersionName]);
+
+  const selectedLoaderVersionMeta = useMemo(
+    () =>
+      loaderVersion.trim()
+        ? loaderVersions.find((v) => v.version === loaderVersion.trim())
+        : null,
+    [loaderVersion, loaderVersions]
+  );
+
+  const loaderVersionButtonLabel = loaderVersion.trim()
+    ? loaderVersion.trim()
+    : loadingLoaderVersions
+      ? t("loaderLoading")
+      : t("loaderLatest");
 
   return (
     <div className="h-full flex flex-col">
-      {/* Minimal top header with clean centered 2-tab switcher */}
-      <PanelHeader
-        onBack={() => setPanelMode("overview")}
-        backTitle={`${t("back")} (Esc)`}
-        leading={
-          <InstanceAvatar
-            instance={{
-              name: displayName,
-              loader,
-              iconAccent: accentColor,
-              iconData,
-            }}
-            size="sm"
-          />
-        }
-        title={displayName}
-        subtitle={t("settingsTitle")}
-        center={tabSwitcher}
-        bottom={<div className="flex justify-center">{tabSwitcher}</div>}
-        bottomClassName="@xl:hidden"
-        actions={
-          activeTab === "general" ? (
-            <span
-              className={`hidden @[380px]:inline-flex items-center gap-1.5 text-[11.5px] shrink-0 transition-colors ${
-                saveState === "saved"
-                  ? "text-accent-text/90"
-                  : saveState === "saving"
-                    ? "text-(color:--text-secondary)"
-                    : "text-(color:--text-muted)/60"
-              }`}
+      {/* Hidden file pickers for avatar & banner */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        onChange={(e) => void handleIconPick(e)}
+        className="hidden"
+      />
+      <input
+        ref={bannerInputRef}
+        type="file"
+        accept="image/*"
+        onChange={(e) => void handleBannerPick(e)}
+        className="hidden"
+      />
+
+      {/* Anchored Settings Header */}
+      <header className="relative pb-3.5 border-b border-(--border-subtle) shrink-0">
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 min-h-[36px]">
+          <div className="justify-self-start flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setPanelMode("overview")}
+              title={`${t("back")} (Esc)`}
+              aria-label={t("back")}
+              className="w-8 h-8 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
-              {saveState === "saving" && (
-                <span className="w-1.5 h-1.5 rounded-full bg-white/45 animate-pulse" />
-              )}
-              {saveState === "saved" && (
-                <span className="w-1.5 h-1.5 rounded-full bg-accent-text" />
-              )}
-              <span>
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <h1 className="text-[16px] font-semibold tracking-tight text-(color:--text-primary) truncate leading-tight">
+              {t("settingsTitle")}
+            </h1>
+          </div>
+
+          <div className="justify-self-center">
+            <div className={SEGMENT_TRACK}>
+              <button
+                type="button"
+                onClick={() => setActiveTab("general")}
+                className={segmentTabClass(activeTab === "general")}
+              >
+                {t("mcSettingsTabInstance")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("minecraft")}
+                className={segmentTabClass(activeTab === "minecraft")}
+              >
+                <SlidersHorizontal
+                  className={`w-3 h-3 shrink-0 ${
+                    activeTab === "minecraft"
+                      ? "text-accent-text"
+                      : "opacity-65"
+                  }`}
+                />
+                <span>{t("mcSettingsTabGame")}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="justify-self-end flex items-center gap-1.5">
+            {activeTab === "general" && (
+              <span
+                className={`hidden @[580px]:inline text-[11.5px] mr-1 transition-colors ${
+                  saveState === "saved"
+                    ? "text-accent-text/85"
+                    : "text-(color:--text-muted)/60"
+                }`}
+              >
                 {saveState === "saving"
                   ? t("saving")
                   : saveState === "saved"
                     ? t("savedStatus")
                     : t("autosaveLabel")}
               </span>
-            </span>
-          ) : (
-            <span
-              aria-hidden="true"
-              className="hidden @xl:inline-flex items-center text-[11.5px] invisible pointer-events-none select-none shrink-0"
+            )}
+            <button
+              type="button"
+              onClick={() => riftApi.openFolder(instance.path)}
+              title={fileManagerLabel}
+              aria-label={fileManagerLabel}
+              className="profile-action !w-8 !h-8 !rounded-xl"
             >
-              {t("autosaveLabel")}
-            </span>
-          )
-        }
-      />
+              <MenuIcon.FolderOpen
+                className="w-[17px] h-[17px]"
+                strokeWidth={1.8}
+              />
+            </button>
+            <button
+              ref={moreMenuBtnRef}
+              type="button"
+              onClick={() => {
+                setMoreMenuOpen((v) => !v);
+                setBannerMenuOpen(false);
+                setAvatarMenuOpen(false);
+                setLoaderVersionMenuOpen(false);
+                setJavaMenuOpen(false);
+              }}
+              title={t("instanceMoreActions")}
+              aria-label={t("instanceMoreActions")}
+              aria-haspopup="menu"
+              aria-expanded={moreMenuOpen}
+              className="profile-action !w-8 !h-8 !rounded-xl"
+            >
+              <MoreHorizontal className="w-[18px] h-[18px]" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Overflow menu (Export .mrpack, Repair files, Duplicate, Delete) */}
+      {moreMenuOpen &&
+        createPortal(
+          <FixedMenu
+            ref={moreMenuPortalRef}
+            anchorRef={moreMenuBtnRef}
+            aria-label={t("instanceMoreActions")}
+          >
+            <button
+              role="menuitem"
+              type="button"
+              onClick={handleOpenExportModal}
+              className={MENU_ITEM}
+            >
+              <MenuIcon.Archive className="text-(color:--text-muted)" />
+              <span>{t("exportMrpack")}</span>
+            </button>
+            <button
+              role="menuitem"
+              type="button"
+              onClick={handleOpenRepairModal}
+              className={MENU_ITEM}
+            >
+              <MenuIcon.Wrench className="text-(color:--text-muted)" />
+              <span>{t("repairInstanceBtn")}</span>
+            </button>
+            <button
+              role="menuitem"
+              type="button"
+              disabled={duplicateMutation.isPending}
+              onClick={() => {
+                setMoreMenuOpen(false);
+                duplicateMutation.mutate();
+              }}
+              className={MENU_ITEM}
+            >
+              <MenuIcon.Copy className="text-(color:--text-muted)" />
+              <span>{t("duplicate")}</span>
+            </button>
+            <div className="my-1 border-t border-(--border-subtle)" />
+            <ConfirmMorphMenuItem
+              role="menuitem"
+              onConfirm={() => {
+                setMoreMenuOpen(false);
+                deleteMutation.mutate();
+              }}
+              disabled={deleteMutation.isPending}
+              label={t("deleteInstance")}
+              confirmLabel={
+                deleteMutation.isPending
+                  ? t("deleting")
+                  : t("confirmDeleteShort")
+              }
+              icon={<MenuIcon.Trash2 />}
+              className={MENU_ITEM_DANGER}
+            />
+          </FixedMenu>,
+          document.body
+        )}
 
       {activeTab === "minecraft" ? (
         <div className="flex-1 min-h-0 pt-3.5">
           <InstanceMcSettingsTab instance={instance} />
         </div>
       ) : (
-      /* Two-column inspector layout */
-      <div className="flex-1 min-h-0 pt-3.5 mx-auto w-full max-w-[1040px] grid grid-cols-1 @[576px]:grid-cols-[216px_minmax(0,1fr)] gap-3.5 overflow-y-auto @[576px]:overflow-hidden rift-scroll-viewport">
-        {/* Left column: Instance identity passport & utility actions */}
-        <aside className="relative rounded-xl bg-white/[0.025] border border-white/[0.065] p-3.5 flex flex-col justify-between gap-3 overflow-hidden @[576px]:min-h-0">
-          {/* Subtle top accent glow */}
-          {!iconData && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 w-40 h-28 rounded-full blur-2xl opacity-[0.16] transition-colors duration-300"
-              style={{ backgroundColor: accentColor }}
-            />
-          )}
-
-          {/* Identity fields */}
-          <ScrollArea
-            className="relative @[576px]:flex-1 @[576px]:min-h-0"
-            viewportClassName="@[576px]:pr-1.5"
-            contentClassName="space-y-3"
-            trackInset={2}
-            fadeEdges
-          >
-            <div className="flex flex-col items-center pt-1 gap-2.5">
-              <div className="relative group">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  title={t("chooseIcon")}
-                  className="relative rounded-[20px] border border-white/[0.09] hover:border-white/25 overflow-hidden block cursor-pointer transition-colors focus-visible:outline-none"
-                >
-                  <InstanceAvatar
-                    instance={{
-                      name: displayName,
-                      loader,
-                      iconAccent: accentColor,
-                      iconData,
-                    }}
-                    size="xl"
-                  />
-                  <span className="absolute inset-0 rounded-[20px] bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
-                    <Upload className="w-5 h-5" />
-                  </span>
-                </button>
-
-                {iconData && (
-                  <button
-                    type="button"
-                    onClick={() => setIconData(null)}
-                    title={t("removeImage")}
-                    aria-label={t("removeImage")}
-                    className="w-5 h-5 rounded-full bg-(--bg-recessed) border border-white/25 text-white/75 hover:text-white flex items-center justify-center absolute -top-1.5 -right-1.5 cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleIconPick}
-                className="hidden"
-              />
-
-              {!iconData && (
-                <AccentColorPicker
-                  value={accentColor}
-                  onChange={setIconAccent}
-                  size="sm"
-                  placement="bottom-start"
-                  ringOffsetClass="ring-offset-(--bg-panel)"
-                />
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={t("name")}
-                aria-label={t("name")}
-                className={`w-full ${INPUT_SM} font-medium text-center`}
-              />
-              <textarea
-                rows={3}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder={t("instanceDescriptionPlaceholder")}
-                aria-label={t("instanceDescriptionHint")}
-                className="w-full px-2.5 py-2 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) hover:border-(--border-default) focus:border-(--border-strong) text-[11.5px] leading-relaxed text-(color:--text-secondary) placeholder:text-(color:--text-muted)/60 outline-none resize-none overflow-x-hidden overflow-y-auto rift-scroll-viewport transition-colors"
-              />
-            </div>
-          </ScrollArea>
-
-          {/* Utility & destructive actions */}
-          <div className="relative pt-2.5 border-t border-white/[0.06] space-y-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => riftApi.openFolder(instance.path)}
-              className="w-full h-7 px-2 rounded-lg hover:bg-white/[0.06] text-[12px] text-white/65 hover:text-white flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <FolderOpen className="w-3.5 h-3.5 text-white/45 shrink-0" />
-              <span className="truncate">{fileManagerLabel}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={duplicateMutation.isPending}
-              onClick={() => duplicateMutation.mutate()}
-              className="w-full h-7 px-2 rounded-lg hover:bg-white/[0.06] text-[12px] text-white/65 hover:text-white flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-40"
-            >
-              <Copy className="w-3.5 h-3.5 text-white/45 shrink-0" />
-              <span className="truncate">{t("duplicate")}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleOpenExportModal}
-              className="w-full h-7 px-2 rounded-lg hover:bg-white/[0.06] text-[12px] text-white/65 hover:text-white flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <Archive className="w-3.5 h-3.5 text-white/45 shrink-0" />
-              <span className="truncate">{t("exportMrpack")}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleOpenRepairModal}
-              className="w-full h-7 px-2 rounded-lg hover:bg-white/[0.06] text-[12px] text-white/65 hover:text-white flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <Wrench className="w-3.5 h-3.5 text-white/45 shrink-0" />
-              <span className="truncate">{t("repairInstanceBtn")}</span>
-            </button>
-
-            <div className="pt-1.5 mt-1 border-t border-white/[0.05]">
-              <ConfirmMorphMenuItem
-                onConfirm={() => deleteMutation.mutate()}
-                disabled={deleteMutation.isPending}
-                label={t("deleteInstance")}
-                confirmLabel={
-                  deleteMutation.isPending
-                    ? t("deleting")
-                    : t("confirmDeleteShort")
-                }
-                icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
-                className="w-full h-7 px-2 rounded-lg text-[12px] text-red-400/80 hover:text-red-300 hover:bg-red-500/[0.1] flex items-center gap-2 cursor-pointer"
-              />
-            </div>
-          </div>
-        </aside>
-
-        {/* Right column: Focused runtime & launch configuration */}
         <ScrollArea
-          className="@[576px]:h-full min-h-0"
-          viewportClassName="@[576px]:pr-3"
+          className="flex-1 min-h-0"
+          viewportClassName="pr-3.5"
+          contentClassName="@container pb-6"
           trackInset={4}
           fadeEdges
         >
-          <div className="@container space-y-3 pb-1">
-            {/* Built-in Rift Companion card */}
-            {companionStatus && (
-              <div className="rounded-xl bg-white/[0.025] border border-white/[0.065] p-3.5 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                  <Sparkles
-                    className={`w-4 h-4 shrink-0 mt-0.5 ${
-                      companionStatus.supported
-                        ? "text-accent-text"
-                        : "text-white/35"
+          <div className="mx-auto w-full max-w-[760px] pt-4 space-y-4">
+            {/* Top Identity Hero — taller banner, no gray strip underneath, full-width description input */}
+            <section className="space-y-3">
+              {hasBanner && (
+                <div className="relative h-[116px] @[560px]:h-[136px] rounded-[18px] overflow-hidden">
+                  {resolvedBanner.kind === "image" ? (
+                    <img
+                      src={resolvedBanner.src}
+                      alt=""
+                      draggable={false}
+                      className={`w-full h-full object-cover select-none ${
+                        resolvedBanner.pixelated
+                          ? "[image-rendering:pixelated]"
+                          : ""
+                      }`}
+                    />
+                  ) : (
+                    <div
+                      className="w-full h-full"
+                      style={{ background: resolvedBanner.background }}
+                    />
+                  )}
+                  <button
+                    ref={bannerBtnRef}
+                    type="button"
+                    onClick={() => {
+                      setBannerMenuOpen((v) => !v);
+                      setAvatarMenuOpen(false);
+                      setMoreMenuOpen(false);
+                      setLoaderVersionMenuOpen(false);
+                      setJavaMenuOpen(false);
+                    }}
+                    title={t("instanceBanner")}
+                    aria-label={t("instanceBanner")}
+                    aria-expanded={bannerMenuOpen}
+                    aria-haspopup="dialog"
+                    className="absolute right-2.5 top-2.5 z-10 grid size-7 place-items-center rounded-[10px] bg-black/45 text-white/90 hover:bg-black/70 cursor-pointer transition-colors"
+                  >
+                    <MenuIcon.Image className="size-4" />
+                  </button>
+                </div>
+              )}
+
+              <div
+                className={`flex items-end justify-between gap-3 ${
+                  hasBanner ? "px-1.5" : ""
+                }`}
+              >
+                <div className="flex items-end gap-3 min-w-0 flex-1">
+                  <button
+                    ref={avatarBtnRef}
+                    type="button"
+                    onClick={() => {
+                      setAvatarMenuOpen((v) => !v);
+                      setBannerMenuOpen(false);
+                      setMoreMenuOpen(false);
+                      setLoaderVersionMenuOpen(false);
+                      setJavaMenuOpen(false);
+                    }}
+                    title={t("instanceIconCustomize")}
+                    aria-label={t("instanceIconCustomize")}
+                    aria-expanded={avatarMenuOpen}
+                    aria-haspopup="dialog"
+                    className={`group relative shrink-0 rounded-xl bg-(--bg-panel) ring-[3px] ring-(--bg-panel) cursor-pointer focus-visible:outline-offset-4 ${
+                      hasBanner ? "-mt-8" : ""
                     }`}
-                  />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[12.5px] font-medium text-white/90">
-                        {t("companionName")}
+                  >
+                    <div className="relative rounded-xl overflow-hidden border border-(--border-subtle) group-hover:border-(--border-strong) transition-colors">
+                      <InstanceAvatar
+                        instance={{
+                          name: displayName,
+                          loader,
+                          iconAccent: accentColor,
+                          iconData,
+                        }}
+                        size="md"
+                      />
+                      <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                        <Camera className="w-4 h-4" />
                       </span>
-                      <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-white/55 text-[10px] leading-none">
-                        {t("companionBuiltinBadge")}
-                      </span>
-                      {companionStatus.installed && (
-                        <span className="px-1.5 py-0.5 rounded bg-accent/14 text-accent-text text-[10px] font-mono tabular-nums leading-none">
-                          {companionStatus.installedVersion
-                            ? `v${companionStatus.installedVersion}`
-                            : t("companionSettingsInstalled")}
-                        </span>
-                      )}
-                      {companionStatus.updateAvailable && (
-                        <span className="text-[10.5px] font-mono tabular-nums text-accent-text">
-                          →{" "}
-                          {formatCompanionVersionDiff(
-                            companionStatus,
-                            t("companionNewBuildTag")
-                          )}
-                        </span>
-                      )}
                     </div>
-                    <div className="text-[11px] text-white/42 mt-0.5">
-                      {companionStatus.supported
-                        ? t("companionSettingsDesc")
-                        : companionStatus.unsupportedReason === "requires_fabric"
-                          ? t("companionSettingsRequiresFabric")
-                          : companionStatus.unsupportedReason === "not_bundled"
-                            ? t("companionSettingsNotBundled")
-                            : `${t("companionSettingsUnsupportedMc")} ${companionStatus.supportedMcVersions.join(", ")}`}
+                    {!iconData && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-(--bg-panel)"
+                        style={{ backgroundColor: accentColor }}
+                      />
+                    )}
+                  </button>
+
+                  <div className="min-w-0 flex-1 pb-0.5">
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={t("name")}
+                      aria-label={t("name")}
+                      className="block -ml-1.5 w-full min-w-0 rounded-lg px-1.5 py-0.5 text-[17px] font-semibold tracking-tight text-(color:--text-primary) hover:bg-ink/[0.04] focus:bg-ink/[0.06] focus:outline-none transition-colors"
+                    />
+                    <div className="flex flex-wrap items-center gap-x-1.5 text-[11.5px] text-(color:--text-muted) tabular-nums">
+                      <span>
+                        {LOADER_VISUALS[loader].label} · Minecraft {mcVersion}
+                      </span>
+                      {modpackBadge && (
+                        <span className="text-(color:--text-muted)/70 truncate">
+                          · {modpackBadge}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                {companionStatus.supported && (
-                  <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-                    {companionStatus.updateAvailable ? (
-                      <button
-                        type="button"
-                        disabled={companionInstallMutation.isPending}
-                        onClick={() =>
-                          companionInstallMutation.mutate(instance.id)
-                        }
-                        className="h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        {companionInstallMutation.isPending ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <ArrowUpCircle className="w-3.5 h-3.5" />
-                        )}
-                        <span>
-                          {companionInstallMutation.isPending
-                            ? t("companionUpdatingBtn")
-                            : t("companionUpdateBtn")}
-                        </span>
-                      </button>
-                    ) : !companionStatus.installed ? (
-                      <button
-                        type="button"
-                        disabled={companionInstallMutation.isPending}
-                        onClick={() =>
-                          companionInstallMutation.mutate(instance.id)
-                        }
-                        className="h-7 px-2.5 rounded-lg bg-accent/18 hover:bg-accent/28 border border-accent-text/24 text-accent-text text-[11.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        {companionInstallMutation.isPending ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <Plus className="w-3.5 h-3.5" />
-                        )}
-                        <span>
-                          {companionInstallMutation.isPending
-                            ? t("companionAddingBtn")
-                            : t("companionAddBtn")}
-                        </span>
-                      </button>
-                    ) : null}
-
-                    {companionStatus.installed && (
-                      <ConfirmMorphIconButton
-                        onConfirm={() =>
-                          companionRemoveMutation.mutate(instance.id)
-                        }
-                        disabled={companionRemoveMutation.isPending}
-                        title={t("companionRemoveBtn")}
-                        confirmTitle={t("delete")}
-                        icon={<Trash2 className="w-3.5 h-3.5" />}
-                      />
-                    )}
-                  </div>
+                {!hasBanner && (
+                  <button
+                    ref={bannerBtnRef}
+                    type="button"
+                    onClick={() => {
+                      setBannerMenuOpen((v) => !v);
+                      setAvatarMenuOpen(false);
+                      setMoreMenuOpen(false);
+                      setLoaderVersionMenuOpen(false);
+                      setJavaMenuOpen(false);
+                    }}
+                    title={t("instanceBannerAdd")}
+                    aria-label={t("instanceBannerAdd")}
+                    aria-expanded={bannerMenuOpen}
+                    aria-haspopup="dialog"
+                    className="grid size-8 place-items-center rounded-xl text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] cursor-pointer transition-colors shrink-0"
+                  >
+                    <MenuIcon.ImagePlus className="size-4" />
+                  </button>
                 )}
               </div>
-            )}
 
-            {/* Card 1: Loader version + Memory (RAM) */}
-            <div className="rounded-xl bg-white/[0.025] border border-white/[0.065] p-3.5 space-y-4">
-              {loader !== "vanilla" && (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                    <div className="min-w-0">
-                      <div className="text-[12.5px] font-medium text-white/88">
-                        {t("loaderVersionLabel")}
-                      </div>
-                      <div className="text-[11px] text-white/38 tabular-nums">
-                        {loader} · MC {mcVersion}
-                      </div>
-                    </div>
+              {/* Full-width Description Input + Expand Editor Button */}
+              <div className="relative">
+                <input
+                  type="text"
+                  value={descValue.text}
+                  onChange={(e) =>
+                    setDescValue({
+                      text: e.target.value,
+                      formattedHtml: null,
+                    })
+                  }
+                  placeholder={t("instanceDescriptionHint")}
+                  aria-label={t("instanceDescriptionHint")}
+                  className={`w-full ${INPUT_BASE} pr-10`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setDescComposerOpen(true)}
+                  title={t("instanceDescriptionExpand")}
+                  aria-label={t("instanceDescriptionExpand")}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 grid size-7 place-items-center rounded-lg text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer"
+                >
+                  <MenuIcon.Maximize2 className="size-3.5" />
+                </button>
+              </div>
+            </section>
 
-                    <div
-                      ref={loaderVersionMenuRef}
-                      className="relative w-[144px] @[420px]:w-[176px] shrink-0 ml-auto"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setLoaderVersionMenuOpen((v) => !v)}
-                        className={`w-full h-8 px-2.5 rounded-lg bg-white/[0.045] border text-[12px] font-mono flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                          loaderVersionMenuOpen
-                            ? "border-white/24 text-white"
-                            : "border-white/[0.08] hover:border-white/[0.16] text-white/88"
-                        }`}
-                      >
-                        <span className="flex items-center gap-1.5 min-w-0 tabular-nums">
-                          {loadingLoaderVersions && (
-                            <Loader2 className="w-3 h-3 text-white/45 animate-spin shrink-0" />
-                          )}
-                          <span className="truncate">
-                            {loaderVersion.trim() || t("loaderLatest")}
-                          </span>
-                        </span>
-                        <ChevronDown
-                          className={`w-3.5 h-3.5 text-white/40 shrink-0 transition-transform ${
-                            loaderVersionMenuOpen ? "rotate-180" : ""
-                          }`}
-                        />
-                      </button>
-
-                      {loaderVersionMenuOpen && (
-                        <div className={`absolute right-0 left-0 top-full mt-1.5 z-30 ${POPOVER_SURFACE}`}>
-                          <div className="h-[184px]">
-                            <ScrollArea
-                              className="h-full w-full"
-                              trackInset={2}
-                              fadeEdges
-                            >
-                              <div className="space-y-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setLoaderVersion("");
-                                    setLoaderVersionMenuOpen(false);
-                                  }}
-                                  className={`w-full px-2.5 h-7 rounded-lg flex items-center justify-between text-[12px] cursor-pointer transition-colors ${
-                                    !loaderVersion.trim()
-                                      ? "bg-white/[0.1] text-white"
-                                      : "text-white/75 hover:bg-white/[0.06] hover:text-white"
-                                  }`}
-                                >
-                                  <span>{t("loaderLatest")}</span>
-                                  <span className="text-[10.5px] text-white/35">
-                                    auto
-                                  </span>
-                                </button>
-
-                                {loadingLoaderVersions ? (
-                                  <div className="py-6 text-center text-[11.5px] text-white/40">
-                                    {t("loaderLoading")}
-                                  </div>
-                                ) : loaderVersions.length === 0 ? (
-                                  <div className="py-6 px-2 text-center text-[11.5px] text-white/38">
-                                    {t("loaderNoneFound")}
-                                  </div>
-                                ) : (
-                                  loaderVersions.map((lv) => (
-                                    <button
-                                      key={lv.version}
-                                      type="button"
-                                      onClick={() => {
-                                        setLoaderVersion(lv.version);
-                                        setLoaderVersionMenuOpen(false);
-                                      }}
-                                      className={`w-full px-2.5 h-7 rounded-lg flex items-center justify-between text-[12px] font-mono tabular-nums cursor-pointer transition-colors ${
-                                        loaderVersion.trim() === lv.version
-                                          ? "bg-white/[0.1] text-white"
-                                          : "text-white/75 hover:bg-white/[0.06] hover:text-white"
-                                      }`}
-                                    >
-                                      <span className="truncate">
-                                        {lv.version}
-                                      </span>
-                                      {lv.stable && (
-                                        <span className="text-[10px] font-sans text-accent-text/85 shrink-0">
-                                          {t("loaderStable")}
-                                        </span>
-                                      )}
-                                    </button>
-                                  ))
-                                )}
-                              </div>
-                            </ScrollArea>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="h-px bg-white/[0.06]" />
-                </>
-              )}
-
-              {/* Memory (RAM) */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-[12.5px] font-medium text-white/88">
+            {/* Clean Single-Column Settings List */}
+            <div className="@container min-w-0 divide-y divide-(--border-subtle)">
+              {/* 1. RAM — always open in 2 lines */}
+              <section className="pb-3.5 pt-0.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <CpuIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                    <span className="text-[13px] text-(color:--text-primary)">
                       RAM
                     </span>
-                    <span className="text-[11px] text-white/36 truncate">
-                      {customMemoryMb === null
-                        ? t("launcherDefault")
-                        : t("customMemoryHint")}
-                    </span>
                   </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    {customMemoryMb !== null && (
-                      <button
-                        type="button"
-                        onClick={() => setCustomMemoryMb(null)}
-                        className="text-[11px] text-white/40 hover:text-white/85 transition-colors cursor-pointer"
-                      >
-                        {t("resetChanges")}
-                      </button>
-                    )}
-                    <span className="px-2 py-0.5 rounded-md bg-white/[0.06] text-[12.5px] font-semibold text-(color:--text-primary) tabular-nums">
-                      {(displayedMemoryMb / 1024).toFixed(1)} GB
-                    </span>
-                  </div>
+                  <span
+                    className={`text-[13px] font-medium tabular-nums ${
+                      customMemoryMb !== null
+                        ? "text-accent-text"
+                        : "text-(color:--text-primary)"
+                    }`}
+                  >
+                    {memoryLabel} {memoryUnit}
+                  </span>
                 </div>
 
                 <div className="space-y-1">
@@ -1064,293 +1363,959 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                     step={512}
                     value={displayedMemoryMb}
                     recommendedRange={[2048, recommendedMaxMb]}
-                    onChange={(val) => setCustomMemoryMb(val)}
+                    onChange={setCustomMemoryMb}
                     ariaLabel={t("customMemory")}
                   />
-                  <div className="flex items-center justify-between text-[10.5px] text-white/28 tabular-nums">
-                    <span>1 GB</span>
-                    <span className="text-accent-text/65">
-                      {t("recommendedZone")} 2–{(recommendedMaxMb / 1024).toFixed(0)} GB
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 text-[11.5px] text-(color:--text-muted)">
+                    <span className="tabular-nums">
+                      {t("recommendedZone")} 2–{recommendedMaxMb / 1024}{" "}
+                      {memoryUnit}
                     </span>
-                    <span>{(maxRamMb / 1024).toFixed(0)} GB</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Card 2: Java & JVM */}
-            <div className="rounded-xl bg-white/[0.025] border border-white/[0.065] p-3.5 space-y-3.5">
-              <div className="text-[10.5px] font-medium uppercase tracking-wider text-white/35">
-                Java · JVM
-              </div>
-
-              {/* Java path */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-[12px] text-white/60">
-                    {t("javaPathInstance")}
-                  </label>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      disabled={detectingJava}
-                      onClick={() => void handleDetectJava()}
-                      className="h-6 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-[11px] text-white/70 hover:text-white transition-colors cursor-pointer disabled:opacity-45"
-                    >
-                      {detectingJava ? t("detecting") : t("detect")}
-                    </button>
-                    {isTauriRuntime() && (
+                    {customMemoryMb === null ? (
+                      <span>{t("launcherDefault")}</span>
+                    ) : (
                       <button
                         type="button"
-                        onClick={() => void handleBrowseJava()}
-                        className="h-6 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-[11px] text-white/70 hover:text-white transition-colors cursor-pointer"
+                        onClick={() => setCustomMemoryMb(null)}
+                        className="cursor-pointer hover:text-(color:--text-primary) transition-colors"
                       >
-                        {t("browse")}
+                        {t("resetChanges")}
                       </button>
                     )}
                   </div>
                 </div>
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={javaPath}
-                    onChange={(e) => setJavaPath(e.target.value)}
-                    placeholder={settings?.customJavaPath || t("automatic")}
-                    spellCheck={false}
-                    className={`w-full ${INPUT_SM} pr-7 font-mono text-[11.5px]`}
-                  />
-                  {javaPath && (
-                    <button
-                      type="button"
-                      onClick={() => setJavaPath("")}
-                      aria-label={t("clear")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-white/35 hover:text-white cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+              </section>
+
+              {/* 2. Minecraft & Loader (always open; 1 clear dropdown for build version) */}
+              <section className="py-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <MenuIcon.Layers className="size-4 shrink-0 text-(color:--text-muted)" />
+                    <span className="text-[13px] text-(color:--text-primary)">
+                      {t("changeVersionLoaderTitle")}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setMcVersionDialogOpen(true)}
+                    title={t("minecraftVersion")}
+                    className="h-7.5 px-2.5 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-[12px] text-(color:--text-primary) inline-flex items-center gap-1.5 transition-colors cursor-pointer tabular-nums"
+                  >
+                    <span>Minecraft {mcVersion}</span>
+                    <ChevronDown className="size-3 text-(color:--text-muted)" />
+                  </button>
                 </div>
 
-                {detectedJavas && detectedJavas.length > 0 && (
-                  <div className="rounded-lg bg-(--bg-recessed) border border-white/[0.07] p-1 space-y-0.5">
-                    {detectedJavas.map((j) => (
+                {/* Open 5-loader strip */}
+                <div className="grid grid-cols-5 gap-1.5">
+                  {LOADER_ITEMS.map((item) => {
+                    const compat = isLoaderCompatible(
+                      item.value,
+                      mcVersion,
+                      selectedMcVersionMeta,
+                      lang
+                    );
+                    const active = loader === item.value;
+                    return (
                       <button
-                        key={j.path}
+                        key={item.value}
                         type="button"
-                        onClick={() => {
-                          setJavaPath(j.path);
-                          setDetectedJavas(null);
-                        }}
-                        className="w-full px-2 py-1.5 rounded-md text-left hover:bg-white/[0.06] transition-colors cursor-pointer"
-                      >
-                        <div className="flex items-center justify-between text-[11.5px]">
-                          <span className="text-white/85">
-                            Java {j.major ?? j.version} · {j.vendor}
-                          </span>
-                          <span className="text-white/38 tabular-nums">
-                            {j.version}
-                          </span>
-                        </div>
-                        <div className="text-[10.5px] font-mono text-white/32 truncate">
-                          {j.path}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* JVM arguments */}
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-[12px] text-white/60">
-                    {t("jvmArguments")}
-                  </label>
-                  <div className="flex items-center gap-1">
-                    {JVM_PRESETS.map((preset) => (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        onClick={() => setJvmArgs(preset.args)}
-                        className={`h-5 px-1.5 rounded text-[10.5px] font-mono transition-colors cursor-pointer ${
-                          jvmArgs.trim() === preset.args
-                            ? "bg-white/[0.13] text-white"
-                            : "bg-white/[0.045] hover:bg-white/[0.09] text-white/48 hover:text-white/85"
+                        disabled={!compat.compatible}
+                        title={!compat.compatible ? compat.reason : item.label}
+                        onClick={() => handleSelectLoader(item.value)}
+                        className={`h-9 px-2 rounded-xl border flex items-center justify-center gap-1.5 text-[12px] transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                          active
+                            ? "bg-(--bg-selected) border-(--border-default) text-(color:--text-primary) font-medium shadow-[inset_0_1px_0_var(--bevel-subtle)]"
+                            : "bg-ink/[0.025] border-(--border-subtle) text-(color:--text-secondary) enabled:hover:bg-ink/[0.055] enabled:hover:text-(color:--text-primary)"
                         }`}
                       >
-                        +{preset.label}
+                        <LoaderIcon
+                          loader={item.value}
+                          className="size-3.5 shrink-0"
+                        />
+                        <span className="truncate hidden @[360px]:inline">
+                          {item.label}
+                        </span>
                       </button>
-                    ))}
-                    {jvmArgs.trim() && (
-                      <button
-                        type="button"
-                        onClick={() => setJvmArgs("")}
-                        className="h-5 px-1.5 rounded text-[10.5px] text-white/35 hover:text-red-300 transition-colors cursor-pointer"
-                      >
-                        {t("clear")}
-                      </button>
-                    )}
-                  </div>
+                    );
+                  })}
                 </div>
-                <input
-                  type="text"
-                  value={jvmArgs}
-                  onChange={(e) => setJvmArgs(e.target.value)}
-                  placeholder="-XX:+UseG1GC"
-                  spellCheck={false}
-                  className={`w-full ${INPUT_SM} font-mono text-[11.5px]`}
-                />
-              </div>
-            </div>
 
-            {/* Card 3: Window & Launch Hooks */}
-            <div className="rounded-xl bg-white/[0.025] border border-white/[0.065] p-3.5 space-y-3.5">
-              <div className="text-[10.5px] font-medium uppercase tracking-wider text-white/35">
-                {t("tabLaunch")}
-              </div>
-
-              {/* Window resolution & fullscreen */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-[12px] text-white/70">
-                      {t("windowResolution")}
-                    </div>
-                    {!fullscreen && (
-                      <div className="text-[10.5px] text-white/32">
-                        {t("windowDefaultHint")}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-[11.5px] text-white/48">
-                      {t("fullscreen")}
+                {/* Single clean build version selector when modded */}
+                {loader !== "vanilla" && (
+                  <div className="flex items-center justify-between gap-3 pt-0.5">
+                    <span className="text-[12px] text-(color:--text-muted)">
+                      {LOADER_VISUALS[loader].label} · {t("loaderBuildVersion")}
                     </span>
-                    <Switch
-                      checked={fullscreen}
-                      onChange={setFullscreen}
-                      ariaLabel={t("fullscreen")}
-                    />
+
+                    <button
+                      ref={loaderVersionBtnRef}
+                      type="button"
+                      onClick={() => {
+                        setLoaderVersionMenuOpen((v) => !v);
+                        setJavaMenuOpen(false);
+                        setMoreMenuOpen(false);
+                        setBannerMenuOpen(false);
+                        setAvatarMenuOpen(false);
+                      }}
+                      aria-expanded={loaderVersionMenuOpen}
+                      aria-haspopup="menu"
+                      className="h-7.5 px-2.5 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-[12px] text-(color:--text-primary) inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <span
+                        className={
+                          loaderVersion.trim()
+                            ? "font-mono tabular-nums"
+                            : ""
+                        }
+                      >
+                        {loaderVersionButtonLabel}
+                      </span>
+                      {selectedLoaderVersionMeta?.stable && (
+                        <span className="text-[10.5px] text-accent-text/90">
+                          {t("loaderStable")}
+                        </span>
+                      )}
+                      <ChevronDown
+                        className={`size-3 text-(color:--text-muted) transition-transform ${
+                          loaderVersionMenuOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
                   </div>
-                </div>
+                )}
 
-                {!fullscreen && (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        min={320}
-                        max={7680}
-                        value={windowWidth}
-                        onChange={(e) => setWindowWidth(e.target.value)}
-                        placeholder="854"
-                        aria-label={t("width")}
-                        className={`w-20 ${INPUT_SM} h-7 px-2 text-[12px] text-center tabular-nums`}
-                      />
-                      <span className="text-(color:--text-muted)/50 text-[12px]">×</span>
-                      <input
-                        type="number"
-                        min={240}
-                        max={4320}
-                        value={windowHeight}
-                        onChange={(e) => setWindowHeight(e.target.value)}
-                        placeholder="480"
-                        aria-label={t("height")}
-                        className={`w-20 ${INPUT_SM} h-7 px-2 text-[12px] text-center tabular-nums`}
-                      />
-                    </div>
+                {versionOrLoaderChanged && installedMods.length > 0 && (
+                  <div className="flex items-center gap-1.5 text-[11.5px] text-tone-warn pt-0.5">
+                    <AlertTriangle className="size-3.5 text-tone-warn-icon shrink-0" />
+                    <span>
+                      {t("changeVersionWarning")} ({installedMods.length}{" "}
+                      {t("changeVersionModsCount")})
+                    </span>
+                  </div>
+                )}
+              </section>
 
-                    <div className="flex items-center gap-1">
-                      {WINDOW_PRESETS.map((preset) => {
-                        const active =
-                          windowWidth === preset.width &&
-                          windowHeight === preset.height;
-                        return (
-                          <button
-                            key={preset.label}
-                            type="button"
-                            onClick={() => {
-                              setWindowWidth(preset.width);
-                              setWindowHeight(preset.height);
-                            }}
-                            className={`h-6 px-2 rounded-md text-[11px] tabular-nums transition-colors cursor-pointer ${
-                              active
-                                ? "bg-white/[0.12] text-white"
-                                : "bg-white/[0.04] hover:bg-white/[0.085] text-white/48 hover:text-white/85"
-                            }`}
-                          >
-                            {preset.label}
-                          </button>
-                        );
-                      })}
-                      {(windowWidth || windowHeight) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setWindowWidth("");
-                            setWindowHeight("");
-                          }}
-                          className="h-6 px-1.5 rounded-md text-[10.5px] text-white/35 hover:text-white/80 transition-colors cursor-pointer"
-                        >
-                          {t("clear")}
-                        </button>
+              {/* Built-in Rift Companion (only when installed) */}
+              {companionStatus?.installed && (
+                <section className="py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <Sparkles
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        companionStatus.supported
+                          ? "text-accent-text"
+                          : "text-(color:--text-muted)/70"
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[13px] text-(color:--text-secondary)">
+                          {t("companionName")}
+                        </span>
+                        <span className="text-[11.5px] font-mono tabular-nums text-(color:--text-muted)">
+                          {companionStatus.installedVersion
+                            ? `v${companionStatus.installedVersion}`
+                            : t("companionSettingsInstalled")}
+                        </span>
+                        {companionStatus.updateAvailable && (
+                          <span className="text-[11.5px] font-mono tabular-nums text-accent-text">
+                            →{" "}
+                            {formatCompanionVersionDiff(
+                              companionStatus,
+                              t("companionNewBuildTag")
+                            )}
+                          </span>
+                        )}
+                      </div>
+                      {!companionStatus.supported && (
+                        <div className="text-[11.5px] text-(color:--text-muted) mt-0.5">
+                          {companionStatus.unsupportedReason ===
+                          "requires_fabric"
+                            ? t("companionSettingsRequiresFabric")
+                            : companionStatus.unsupportedReason ===
+                                "not_bundled"
+                              ? t("companionSettingsNotBundled")
+                              : `${t("companionSettingsUnsupportedMc")} ${companionStatus.supportedMcVersions.join(", ")}`}
+                        </div>
                       )}
                     </div>
                   </div>
-                )}
-              </div>
 
-              <div className="h-px bg-white/[0.055]" />
+                  <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                    {companionStatus.supported &&
+                      companionStatus.updateAvailable && (
+                        <button
+                          type="button"
+                          disabled={companionInstallMutation.isPending}
+                          onClick={() =>
+                            companionInstallMutation.mutate(instance.id)
+                          }
+                          className="h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {companionInstallMutation.isPending ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <ArrowUpCircle className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {companionInstallMutation.isPending
+                              ? t("companionUpdatingBtn")
+                              : t("companionUpdateBtn")}
+                          </span>
+                        </button>
+                      )}
 
-              {/* Pre-launch & post-exit hooks */}
-              <div className="grid grid-cols-1 @[480px]:grid-cols-2 gap-2.5">
-                <div className="space-y-1">
-                  <label className="block text-[11.5px] text-white/50">
-                    {t("preLaunchHook")}
-                  </label>
-                  <input
-                    type="text"
-                    value={preLaunchHook}
-                    onChange={(e) => setPreLaunchHook(e.target.value)}
-                    placeholder="echo starting..."
-                    spellCheck={false}
-                    className={`w-full ${INPUT_SM} font-mono text-[11.5px]`}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="block text-[11.5px] text-(color:--text-muted)">
-                    {t("postExitHook")}
-                  </label>
-                  <input
-                    type="text"
-                    value={postExitHook}
-                    onChange={(e) => setPostExitHook(e.target.value)}
-                    placeholder="echo exited"
-                    spellCheck={false}
-                    className={`w-full ${INPUT_SM} font-mono text-[11.5px]`}
-                  />
-                </div>
-              </div>
+                    <ConfirmMorphIconButton
+                      onConfirm={() =>
+                        companionRemoveMutation.mutate(instance.id)
+                      }
+                      disabled={companionRemoveMutation.isPending}
+                      title={t("companionRemoveBtn")}
+                      confirmTitle={t("delete")}
+                      icon={<Trash2 className="w-3.5 h-3.5" />}
+                    />
+                  </div>
+                </section>
+              )}
 
-              {/* Environment variables */}
-              <div className="space-y-1">
-                <label className="block text-[11.5px] text-(color:--text-muted)">
-                  {t("envVars")}
+              {/* 3. Auto-join server (Quick Play) */}
+              <section className="py-3 flex flex-wrap items-center justify-between gap-3">
+                <label
+                  htmlFor="instance-quick-play-server"
+                  className="flex items-center gap-2.5 text-[13px] text-(color:--text-primary) shrink-0"
+                >
+                  <Server className="size-4 shrink-0 text-(color:--text-muted)" />
+                  <span>{t("quickPlayServerLabel")}</span>
                 </label>
-                <textarea
-                  rows={2}
-                  value={envVars}
-                  onChange={(e) => setEnvVars(e.target.value)}
-                  placeholder="KEY=VALUE"
-                  spellCheck={false}
-                  className="w-full px-2.5 py-2 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) hover:border-(--border-default) focus:border-(--border-strong) text-[11.5px] font-mono text-(color:--text-primary) placeholder:text-(color:--text-muted)/50 outline-none resize-none transition-colors"
-                />
-              </div>
+
+                <div className="relative w-full @[420px]:w-[235px]">
+                  <input
+                    id="instance-quick-play-server"
+                    type="text"
+                    value={quickPlayServer}
+                    onChange={(e) => setQuickPlayServer(e.target.value)}
+                    placeholder={t("quickPlayServerPlaceholder")}
+                    spellCheck={false}
+                    className={`w-full ${INPUT_SM} pr-7 font-mono text-[12px]`}
+                  />
+                  {quickPlayServer && (
+                    <button
+                      type="button"
+                      onClick={() => setQuickPlayServer("")}
+                      aria-label={t("clear")}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-(color:--text-muted) hover:text-(color:--text-primary) cursor-pointer"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              {/* 4. Launcher window on launch */}
+              <section className="py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-[13px] text-(color:--text-primary) shrink-0">
+                  <MonitorIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                  <span>{t("hideOnLaunchOverrideLabel")}</span>
+                </div>
+
+                <div className={SEGMENT_TRACK}>
+                  {(
+                    [
+                      {
+                        id: "default",
+                        value: null,
+                        label: t("launchOverrideDefault"),
+                      },
+                      {
+                        id: "hide",
+                        value: true,
+                        label: t("launchOverrideHide"),
+                      },
+                      {
+                        id: "keep",
+                        value: false,
+                        label: t("launchOverrideKeep"),
+                      },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setCloseOnLaunch(opt.value)}
+                      className={segmentTabClass(
+                        closeOnLaunch === opt.value,
+                        "sm"
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {/* 5. Java — single clean row with 1 selector button */}
+              <section className="py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-[13px] text-(color:--text-primary) shrink-0">
+                  <CupHotIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                  <span>Java</span>
+                </div>
+
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {javaPath.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setJavaPath("")}
+                      title={t("resetChanges")}
+                      aria-label={t("resetChanges")}
+                      className="size-7.5 rounded-xl text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+                  <button
+                    ref={javaMenuBtnRef}
+                    type="button"
+                    onClick={() => {
+                      setJavaMenuOpen((v) => !v);
+                      setLoaderVersionMenuOpen(false);
+                      setMoreMenuOpen(false);
+                      setBannerMenuOpen(false);
+                      setAvatarMenuOpen(false);
+                    }}
+                    title={javaPath.trim() || javaSummary}
+                    aria-expanded={javaMenuOpen}
+                    aria-haspopup="menu"
+                    className="h-8 px-3 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-[12px] text-(color:--text-primary) inline-flex items-center gap-2 transition-colors cursor-pointer max-w-[260px]"
+                  >
+                    <span
+                      className={`truncate ${
+                        javaPath.trim() ? "text-accent-text font-medium" : ""
+                      }`}
+                    >
+                      {javaSummary}
+                    </span>
+                    <ChevronDown
+                      className={`size-3 shrink-0 text-(color:--text-muted) transition-transform ${
+                        javaMenuOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                </div>
+              </section>
+
+              {/* 6. Advanced — smoothly animated collapsible with symmetrical hover & clean top spacing */}
+              <section className="py-1">
+                <button
+                  type="button"
+                  aria-expanded={advancedOpen}
+                  onClick={() => setAdvancedOpen((v) => !v)}
+                  className="group flex w-[calc(100%+1.25rem)] -mx-2.5 h-11 items-center gap-2.5 px-2.5 rounded-xl text-left cursor-pointer hover:bg-ink/[0.04] transition-colors"
+                >
+                  <MenuIcon.SlidersHorizontal className="size-4 shrink-0 text-(color:--text-muted) group-hover:text-(color:--text-primary)" />
+                  <span className="text-[13px] text-(color:--text-primary) shrink-0">
+                    {t("instanceAdvancedRuntime")}
+                  </span>
+                  <span
+                    className="ml-auto truncate text-[12px] text-(color:--text-muted) tabular-nums"
+                    title={advancedSummary}
+                  >
+                    {advancedSummary}
+                  </span>
+                  <ChevronDown
+                    className={`size-3.5 shrink-0 text-(color:--text-muted) transition-transform duration-200 ${
+                      advancedOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+
+                <div className="settings-collapse" data-open={advancedOpen}>
+                  <div className="settings-collapse-inner">
+                    <div className="pt-3 pb-3 space-y-3.5">
+                      {/* JVM arguments */}
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-[12px] text-(color:--text-secondary)">
+                            {t("jvmArguments")}
+                          </label>
+                          <div className="flex items-center gap-1">
+                            {JVM_PRESETS.map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() => setJvmArgs(preset.args)}
+                                className={`h-6 px-2 rounded-md text-[11px] font-mono transition-colors cursor-pointer ${
+                                  jvmArgs.trim() === preset.args
+                                    ? "bg-ink/[0.12] text-(color:--text-primary)"
+                                    : "text-(color:--text-muted) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
+                                }`}
+                              >
+                                +{preset.label}
+                              </button>
+                            ))}
+                            {jvmArgs.trim() && (
+                              <button
+                                type="button"
+                                onClick={() => setJvmArgs("")}
+                                className="h-6 px-2 rounded-md text-[11px] text-(color:--text-muted) hover:text-tone-danger transition-colors cursor-pointer"
+                              >
+                                {t("clear")}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <input
+                          type="text"
+                          value={jvmArgs}
+                          onChange={(e) => setJvmArgs(e.target.value)}
+                          placeholder="-XX:+UseG1GC"
+                          spellCheck={false}
+                          className={`w-full ${INPUT_SM} font-mono text-[11.5px]`}
+                        />
+                      </div>
+
+                      {/* Pre-launch & post-exit hooks */}
+                      <div className="grid grid-cols-1 @[440px]:grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <label className="block text-[11.5px] text-(color:--text-muted)">
+                            {t("preLaunchHook")}
+                          </label>
+                          <input
+                            type="text"
+                            value={preLaunchHook}
+                            onChange={(e) => setPreLaunchHook(e.target.value)}
+                            placeholder="echo starting..."
+                            spellCheck={false}
+                            className={`w-full ${INPUT_SM} font-mono text-[11.5px]`}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="block text-[11.5px] text-(color:--text-muted)">
+                            {t("postExitHook")}
+                          </label>
+                          <input
+                            type="text"
+                            value={postExitHook}
+                            onChange={(e) => setPostExitHook(e.target.value)}
+                            placeholder="echo exited"
+                            spellCheck={false}
+                            className={`w-full ${INPUT_SM} font-mono text-[11.5px]`}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Environment variables */}
+                      <div className="space-y-1">
+                        <label className="block text-[11.5px] text-(color:--text-muted)">
+                          {t("envVars")}
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={envVars}
+                          onChange={(e) => setEnvVars(e.target.value)}
+                          placeholder="KEY=VALUE"
+                          spellCheck={false}
+                          className="w-full px-2.5 py-2 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) hover:border-(--border-default) focus:border-(--border-strong) text-[11.5px] font-mono text-(color:--text-primary) placeholder:text-(color:--text-muted)/50 outline-none resize-none transition-colors"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
             </div>
           </div>
         </ScrollArea>
-      </div>
       )}
+
+      {/* Loader Version Picker Popover (portaled cleanly) */}
+      {loaderVersionMenuOpen &&
+        loader !== "vanilla" &&
+        createPortal(
+          <FixedMenu
+            ref={loaderVersionPortalRef}
+            anchorRef={loaderVersionBtnRef}
+            align="right"
+            aria-label={t("loaderBuildVersion")}
+            className="z-50 !w-[230px] !p-1.5"
+          >
+            <ScrollArea
+              className="max-h-[220px]"
+              viewportClassName="max-h-[220px]"
+              contentClassName="space-y-0.5"
+              trackInset={2}
+              fadeEdges
+            >
+              <button
+                role="menuitem"
+                type="button"
+                onClick={() => {
+                  setLoaderVersion("");
+                  setLoaderVersionMenuOpen(false);
+                }}
+                className={`w-full px-2.5 h-7 rounded-[7px] flex items-center justify-between text-[12px] cursor-pointer transition-colors ${
+                  !loaderVersion.trim()
+                    ? "bg-ink/[0.1] text-(color:--text-primary)"
+                    : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
+                }`}
+              >
+                <span>{t("loaderLatest")}</span>
+                <span className="text-[10.5px] text-(color:--text-muted)/75">
+                  auto
+                </span>
+              </button>
+
+              {loadingLoaderVersions ? (
+                <div className="py-6 text-center text-[11.5px] text-(color:--text-muted)">
+                  {t("loaderLoading")}
+                </div>
+              ) : loaderVersions.length === 0 ? (
+                <div className="py-6 px-2 text-center text-[11.5px] text-(color:--text-muted)">
+                  {t("loaderNoneFound")}
+                </div>
+              ) : (
+                loaderVersions.map((lv) => (
+                  <button
+                    key={lv.version}
+                    role="menuitem"
+                    type="button"
+                    onClick={() => {
+                      setLoaderVersion(lv.version);
+                      setLoaderVersionMenuOpen(false);
+                    }}
+                    className={`w-full px-2.5 h-7 rounded-[7px] flex items-center justify-between text-[12px] font-mono tabular-nums cursor-pointer transition-colors ${
+                      loaderVersion.trim() === lv.version
+                        ? "bg-ink/[0.1] text-(color:--text-primary)"
+                        : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
+                    }`}
+                  >
+                    <span className="truncate">{lv.version}</span>
+                    {lv.stable && (
+                      <span className="text-[10px] font-sans text-accent-text/85 shrink-0">
+                        {t("loaderStable")}
+                      </span>
+                    )}
+                  </button>
+                ))
+              )}
+            </ScrollArea>
+          </FixedMenu>,
+          document.body
+        )}
+
+      {/* Unified Java Selector Popover (Automatic + Rift Managed + System Scan + Browse) */}
+      {javaMenuOpen &&
+        createPortal(
+          <FixedMenu
+            ref={javaMenuPortalRef}
+            anchorRef={javaMenuBtnRef}
+            align="right"
+            aria-label={t("javaDetectedTitle")}
+            className="z-50 !w-[320px] !p-1.5"
+          >
+            <ScrollArea
+              className="max-h-[280px]"
+              viewportClassName="max-h-[280px]"
+              contentClassName="space-y-1"
+              trackInset={2}
+              fadeEdges
+            >
+              <button
+                role="menuitem"
+                type="button"
+                onClick={() => {
+                  setJavaPath("");
+                  setJavaMenuOpen(false);
+                }}
+                className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                  !javaPath.trim()
+                    ? "bg-(--bg-selected) text-(color:--text-primary)"
+                    : "hover:bg-ink/[0.065] text-(color:--text-secondary)"
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-[12px] font-medium text-(color:--text-primary)">
+                    {t("automatic")}
+                  </div>
+                  <div className="text-[10.5px] text-(color:--text-muted) truncate">
+                    {settings?.customJavaPath || t("javaAutomaticHint")}
+                  </div>
+                </div>
+                {!javaPath.trim() && (
+                  <Check className="size-3.5 text-accent-text shrink-0" />
+                )}
+              </button>
+
+              {installedManagedJavas.length > 0 && (
+                <div className="pt-1 border-t border-(--border-subtle) space-y-0.5">
+                  <div className="px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)">
+                    {t("javaManagedGroup")}
+                  </div>
+                  {installedManagedJavas.map((rt) => {
+                    const active = javaPath.trim() === rt.path;
+                    return (
+                      <button
+                        key={rt.major}
+                        role="menuitem"
+                        type="button"
+                        onClick={() => {
+                          if (rt.path) setJavaPath(rt.path);
+                          setJavaMenuOpen(false);
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          active ? "bg-(--bg-selected)" : "hover:bg-ink/[0.065]"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[12px] font-medium text-(color:--text-primary) truncate">
+                            Java {rt.major} · {rt.vendor ?? "Temurin"}
+                          </div>
+                          <div className="text-[10.5px] font-mono text-(color:--text-muted) truncate">
+                            {rt.version ?? rt.recommendedFor}
+                          </div>
+                        </div>
+                        {active && (
+                          <Check className="size-3.5 text-accent-text shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="pt-1 border-t border-(--border-subtle) space-y-0.5">
+                <div className="px-2 py-0.5 flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)">
+                    {t("javaSystemGroup")}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={detectingJava}
+                    onClick={() => void handleScanSystemJava()}
+                    className="text-[11px] text-accent-text hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    {detectingJava && (
+                      <Loader2 className="size-3 animate-spin" />
+                    )}
+                    <span>
+                      {detectingJava ? t("detecting") : t("javaScanSystem")}
+                    </span>
+                  </button>
+                </div>
+
+                {detectedJavas && detectedJavas.length > 0 ? (
+                  detectedJavas.map((j) => {
+                    const active = javaPath.trim() === j.path;
+                    return (
+                      <button
+                        key={j.path}
+                        role="menuitem"
+                        type="button"
+                        onClick={() => {
+                          setJavaPath(j.path);
+                          setJavaMenuOpen(false);
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
+                          active ? "bg-(--bg-selected)" : "hover:bg-ink/[0.065]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[12px]">
+                          <span className="text-(color:--text-primary) font-medium truncate">
+                            Java {j.major ?? j.version} · {j.vendor}
+                          </span>
+                          <span className="text-[10.5px] font-mono text-(color:--text-muted) tabular-nums shrink-0">
+                            {j.version}
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] font-mono text-(color:--text-muted)/75 truncate mt-0.5">
+                          {j.path}
+                        </div>
+                      </button>
+                    );
+                  })
+                ) : detectedJavas && detectedJavas.length === 0 ? (
+                  <div className="px-2.5 py-1.5 text-[11.5px] text-(color:--text-muted)">
+                    {t("noJavaFound")}
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="pt-1 border-t border-(--border-subtle) space-y-1">
+                {isTauriRuntime() && (
+                  <button
+                    role="menuitem"
+                    type="button"
+                    onClick={() => void handleBrowseJava()}
+                    className={MENU_ITEM}
+                  >
+                    <MenuIcon.FolderOpen className="text-(color:--text-muted)" />
+                    <span>{t("browse")}</span>
+                  </button>
+                )}
+                <div className="px-1 pb-0.5">
+                  <input
+                    type="text"
+                    aria-label={t("javaPathInstance")}
+                    value={javaPath}
+                    onChange={(e) => setJavaPath(e.target.value)}
+                    placeholder="/path/to/java"
+                    spellCheck={false}
+                    className={`w-full ${INPUT_SM} font-mono text-[11px]`}
+                  />
+                </div>
+              </div>
+            </ScrollArea>
+          </FixedMenu>,
+          document.body
+        )}
+
+      {/* Minecraft Version Picker Dialog */}
+      {mcVersionDialogOpen && (
+        <InstanceMcVersionDialog
+          versions={mcVersions}
+          selected={selectedMcVersionMeta}
+          selectedId={mcVersion}
+          isLoading={loadingMcVersions}
+          modsCount={installedMods.length}
+          onRefresh={handleRefreshMcVersions}
+          onSelect={(ver) => {
+            handleSelectMcVersion(ver);
+            setMcVersionDialogOpen(false);
+          }}
+          onDismiss={() => setMcVersionDialogOpen(false)}
+        />
+      )}
+
+      {/* Avatar & Icon Color Popover */}
+      {avatarMenuOpen &&
+        createPortal(
+          <FixedMenu
+            ref={avatarPopoverRef}
+            anchorRef={avatarBtnRef}
+            align="left"
+            role="dialog"
+            aria-label={t("instanceIconCustomize")}
+            className="z-50 !w-[232px] !p-3 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)">
+                {t("iconLabel")}
+              </span>
+              {iconData && (
+                <button
+                  type="button"
+                  onClick={() => setIconData(null)}
+                  className="text-[11px] text-(color:--text-muted) hover:text-tone-danger transition-colors cursor-pointer"
+                >
+                  {t("removeImage")}
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className={`w-full ${BTN_SECONDARY_SM} justify-center`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{t("chooseIcon")}</span>
+            </button>
+
+            {!iconData && (
+              <div className="pt-2 border-t border-(--border-subtle) flex items-center justify-between gap-2">
+                <span className="text-[11.5px] text-(color:--text-muted)">
+                  {t("color")}
+                </span>
+                <AccentColorPicker
+                  value={accentColor}
+                  onChange={setIconAccent}
+                  size="sm"
+                  placement="bottom-start"
+                  ringOffsetClass="ring-offset-(--bg-menu)"
+                />
+              </div>
+            )}
+          </FixedMenu>,
+          document.body
+        )}
+
+      {/* Banner Picker Popover */}
+      {bannerMenuOpen &&
+        createPortal(
+          <FixedMenu
+            key={hasBanner ? "banner-on" : "banner-off"}
+            ref={bannerPopoverRef}
+            anchorRef={bannerBtnRef}
+            align="right"
+            role="dialog"
+            aria-label={t("instanceBanner")}
+            className="z-50 !w-[276px] !p-3 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)">
+                {t("instanceBanner")}
+              </span>
+              <div className="flex items-center gap-2">
+                {bannerData && (
+                  <button
+                    type="button"
+                    onClick={() => setBannerData(null)}
+                    className="text-[11px] text-(color:--text-muted) hover:text-tone-danger transition-colors cursor-pointer"
+                  >
+                    {t("removeImage")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => bannerInputRef.current?.click()}
+                  className="text-[11.5px] text-accent-text hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Upload className="w-3 h-3" />
+                  <span>{t("instanceBannerUpload")}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              {INSTANCE_BANNER_ART_PRESETS.map((art) => {
+                const active = activeArtPresetId === art.id;
+                const label = lang === "ru" ? art.labelRu : art.labelEn;
+                return (
+                  <button
+                    key={art.id}
+                    type="button"
+                    onClick={() => {
+                      setBannerData(null);
+                      setBannerPreset(art.id);
+                    }}
+                    className={`relative h-11 rounded-lg overflow-hidden border transition-all cursor-pointer ${
+                      active
+                        ? "border-accent ring-1 ring-accent"
+                        : "border-(--border-default) opacity-85 hover:opacity-100 hover:border-(--border-strong)"
+                    }`}
+                  >
+                    <img
+                      src={art.src}
+                      alt={label}
+                      draggable={false}
+                      className="w-full h-full object-cover [image-rendering:pixelated]"
+                    />
+                    <span className="absolute inset-x-0 bottom-0 px-1.5 py-0.5 bg-gradient-to-t from-black/70 to-transparent text-[10px] font-medium text-white truncate text-left">
+                      {label}
+                    </span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setBannerData(null);
+                  setBannerPreset("none");
+                  setBannerMenuOpen(false);
+                }}
+                className={`h-11 rounded-lg border transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 bg-(--bg-recessed) ${
+                  !hasBanner
+                    ? "border-accent ring-1 ring-accent text-(color:--text-primary)"
+                    : "border-(--border-default) text-(color:--text-muted) hover:text-(color:--text-primary) hover:border-(--border-strong)"
+                }`}
+              >
+                <MenuIcon.EyeOff className="w-3.5 h-3.5" strokeWidth={1.85} />
+                <span className="text-[10px] leading-none">
+                  {t("instanceBannerNone")}
+                </span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1.5">
+              {BANNER_PRESETS.map((preset) => {
+                const active =
+                  !bannerData &&
+                  (bannerPreset === preset.id ||
+                    bannerPreset?.toLowerCase() === preset.color.toLowerCase());
+                const label = lang === "ru" ? preset.labelRu : preset.labelEn;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    title={label}
+                    aria-label={label}
+                    onClick={() => {
+                      setBannerData(null);
+                      setBannerPreset(preset.id);
+                    }}
+                    style={{ background: resolveBannerBackground(preset.id) }}
+                    className={`h-7 rounded-lg border transition-all cursor-pointer ${
+                      active
+                        ? "border-accent ring-1 ring-accent"
+                        : "border-(--border-default) opacity-80 hover:opacity-100 hover:border-(--border-strong)"
+                    }`}
+                  />
+                );
+              })}
+
+              <AccentColorPicker
+                value={resolveBannerColor(bannerPreset ?? undefined)}
+                onChange={(hex) => {
+                  setBannerData(null);
+                  setBannerPreset(hex);
+                }}
+                placement="bottom-end"
+                customColorLabel={t("instanceBannerCustomColor")}
+                selectColorLabel={t("instanceBannerCustomColor")}
+                renderCustomTrigger={({ triggerRef, open, toggle }) => {
+                  const customActive = isCustomInstanceBannerColor(
+                    bannerPreset,
+                    bannerData
+                  );
+                  return (
+                    <button
+                      ref={triggerRef}
+                      type="button"
+                      title={t("instanceBannerCustomColor")}
+                      aria-label={t("instanceBannerCustomColor")}
+                      aria-expanded={open}
+                      onClick={toggle}
+                      style={
+                        customActive
+                          ? {
+                              background: resolveBannerBackground(
+                                bannerPreset ?? undefined
+                              ),
+                            }
+                          : undefined
+                      }
+                      className={`relative w-full h-7 rounded-lg overflow-hidden border transition-all cursor-pointer flex items-center justify-center ${
+                        customActive
+                          ? "border-accent ring-1 ring-accent text-white"
+                          : open
+                            ? "border-(--border-strong) bg-ink/[0.1] text-(color:--text-primary)"
+                            : "border-dashed border-(--border-strong) hover:border-ink/40 bg-ink/[0.03] hover:bg-ink/[0.08] text-(color:--text-muted) hover:text-(color:--text-primary)"
+                      }`}
+                    >
+                      <Pipette
+                        className={`w-3 h-3 ${
+                          customActive
+                            ? "drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]"
+                            : ""
+                        }`}
+                      />
+                    </button>
+                  );
+                }}
+              />
+            </div>
+          </FixedMenu>,
+          document.body
+        )}
+
+      {/* Profile-style Description Composer Modal */}
+      <InstanceDescriptionComposer
+        open={descComposerOpen}
+        value={descValue}
+        instanceName={displayName}
+        onClose={() => setDescComposerOpen(false)}
+        onSave={setDescValue}
+      />
 
       {/* Export .mrpack Modal */}
       {exportModalOpen &&
@@ -1381,7 +2346,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                   type="button"
                   disabled={exporting}
                   onClick={() => setExportModalOpen(false)}
-                  className="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
+                  className="w-7 h-7 rounded-lg hover:bg-ink/[0.08] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1471,11 +2436,13 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                       onClick={item.toggle}
                       className={`h-8 px-2.5 rounded-lg border text-[11.5px] flex items-center gap-2 transition-colors cursor-pointer ${
                         item.checked
-                          ? "bg-white/[0.07] border-(--border-default) text-(color:--text-primary)"
-                          : "bg-white/[0.02] border-(--border-subtle) text-(color:--text-muted) hover:text-(color:--text-secondary)"
+                          ? "bg-ink/[0.07] border-(--border-default) text-(color:--text-primary)"
+                          : "bg-ink/[0.02] border-(--border-subtle) text-(color:--text-muted) hover:text-(color:--text-secondary)"
                       }`}
                     >
-                      <span className={`${checkboxClass(item.checked)} w-3.5 h-3.5 rounded-[4px]`}>
+                      <span
+                        className={`${checkboxClass(item.checked)} w-3.5 h-3.5 rounded-[4px]`}
+                      >
                         {item.checked && (
                           <Check className="w-2.5 h-2.5 stroke-[3]" />
                         )}
@@ -1572,7 +2539,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                   type="button"
                   disabled={repairing}
                   onClick={() => setRepairModalOpen(false)}
-                  className="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
+                  className="w-7 h-7 rounded-lg hover:bg-ink/[0.08] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1588,7 +2555,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                       {Math.round(repairProgress.progress)}%
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                  <div className="h-1.5 rounded-full bg-ink/[0.08] overflow-hidden">
                     <div
                       className="h-full rounded-full bg-accent transition-[width] duration-200"
                       style={{
@@ -1682,5 +2649,223 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
           document.body
         )}
     </div>
+  );
+}
+
+// ============================================================================
+// Sub-dialog: Minecraft version picker (native Rift InstancePickerDialog)
+// ============================================================================
+
+function InstanceMcVersionDialog({
+  versions,
+  selected,
+  selectedId,
+  isLoading,
+  modsCount,
+  onRefresh,
+  onSelect,
+  onDismiss,
+}: {
+  versions: MinecraftVersionSummary[];
+  selected?: MinecraftVersionSummary;
+  selectedId: string;
+  isLoading: boolean;
+  modsCount: number;
+  onRefresh: () => Promise<void>;
+  onSelect: (version: string) => void;
+  onDismiss: () => void;
+}) {
+  const { t, lang } = useT();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [search, setSearch] = useState("");
+  const [enabledTypes, setEnabledTypes] = useState<string[]>([
+    selected?.releaseType ?? "release",
+  ]);
+  const [focusedId, setFocusedId] = useState<string | undefined>(selectedId);
+  const refresh = useMutation({ mutationFn: onRefresh });
+  const busy = isLoading || refresh.isPending;
+
+  const dateFormat = useMemo(
+    () =>
+      new Intl.DateTimeFormat(lang, {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      }),
+    [lang]
+  );
+
+  const results = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return versions.filter(
+      (v) =>
+        enabledTypes.includes(v.releaseType) &&
+        v.id.toLowerCase().includes(query)
+    );
+  }, [versions, enabledTypes, search]);
+
+  const tabId = results.find((v) => v.id === focusedId)?.id ?? results[0]?.id;
+
+  useLayoutEffect(() => {
+    listRef.current
+      ?.querySelector('[tabindex="0"]')
+      ?.scrollIntoView({ block: "nearest" });
+  }, [results, tabId]);
+
+  const toggleType = (id: string) => {
+    setEnabledTypes((prev) => {
+      if (prev.includes(id)) {
+        return prev.length > 1 ? prev.filter((x) => x !== id) : prev;
+      }
+      return [...prev, id];
+    });
+  };
+
+  return (
+    <InstancePickerDialog
+      title={t("minecraftVersion")}
+      onDismiss={onDismiss}
+      className="h-[min(440px,76dvh)]"
+      actions={
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => refresh.mutate()}
+          aria-label={t("refresh")}
+          title={t("refresh")}
+          className={pickerIconButton}
+        >
+          <RefreshCw className={`size-3.5 ${busy ? "animate-spin" : ""}`} />
+        </button>
+      }
+      controls={
+        <div className="space-y-2.5">
+          {modsCount > 0 && (
+            <div className="rounded-xl bg-amber-500/[0.08] border border-amber-400/20 px-2.5 py-2 flex items-start gap-2 text-[11.5px] text-tone-warn leading-snug">
+              <AlertTriangle className="size-3.5 text-tone-warn-icon shrink-0 mt-0.5" />
+              <span>
+                {t("changeVersionWarning")} ({modsCount}{" "}
+                {t("changeVersionModsCount")})
+              </span>
+            </div>
+          )}
+
+          <div className="flex h-9 items-center gap-2 rounded-xl border border-(--border-subtle) bg-(--bg-recessed) px-2.5">
+            <Search className="size-3.5 shrink-0 text-(color:--text-muted)" />
+            <input
+              ref={searchRef}
+              data-picker-focus
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setFocusedId(undefined);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  listRef.current
+                    ?.querySelector<HTMLButtonElement>('[tabindex="0"]')
+                    ?.focus();
+                } else if (e.key === "Enter" && tabId) {
+                  e.preventDefault();
+                  const q = search.trim().toLowerCase();
+                  const exact = results.find((v) => v.id.toLowerCase() === q);
+                  onSelect(exact?.id ?? tabId);
+                }
+              }}
+              aria-label={t("searchVersion")}
+              placeholder={t("searchVersion")}
+              className="min-w-0 flex-1 bg-transparent text-[13px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus-visible:outline-none"
+            />
+            {search && (
+              <button
+                type="button"
+                aria-label={t("clear")}
+                onClick={() => {
+                  setSearch("");
+                  searchRef.current?.focus();
+                }}
+                className="cursor-pointer rounded text-(color:--text-muted) hover:text-(color:--text-primary)"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            {VERSION_TYPES.map((vt) => {
+              const active = enabledTypes.includes(vt.id);
+              return (
+                <button
+                  key={vt.id}
+                  type="button"
+                  onClick={() => toggleType(vt.id)}
+                  className={`h-6.5 px-2.5 rounded-lg text-[11.5px] transition-colors cursor-pointer ${
+                    active
+                      ? "bg-(--bg-selected) text-(color:--text-primary) font-medium"
+                      : "text-(color:--text-muted) hover:bg-ink/[0.06] hover:text-(color:--text-secondary)"
+                  }`}
+                >
+                  {t(vt.label)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      }
+    >
+      <ScrollArea className="min-h-0 flex-1 border-t border-(--border-subtle) bg-(--bg-recessed)">
+        {results.length > 0 ? (
+          <div ref={listRef} role="listbox" className="space-y-0.5 p-2">
+            {results.map((ver) => {
+              const active = ver.id === selectedId;
+              const tabbable = ver.id === tabId;
+              const parsedDate = Date.parse(ver.releaseTime);
+              return (
+                <button
+                  key={ver.id}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  tabIndex={tabbable ? 0 : -1}
+                  onFocus={() => setFocusedId(ver.id)}
+                  onClick={() => onSelect(ver.id)}
+                  className={`flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[13px] ${
+                    active
+                      ? "bg-(--bg-selected) text-(color:--text-primary)"
+                      : "text-(color:--text-secondary) hover:bg-ink/[0.055]"
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="flex w-3.5 shrink-0 items-center"
+                  >
+                    {active && <Check className="size-3.5 text-accent-text" />}
+                  </span>
+                  <span className="font-mono tabular-nums font-medium truncate">
+                    {ver.id}
+                  </span>
+                  {ver.isLatestRelease && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-accent/[0.14] text-accent-text text-[10px] font-medium">
+                      {t("loaderLatest")}
+                    </span>
+                  )}
+                  <span className="ml-auto text-[11px] text-(color:--text-muted) tabular-nums shrink-0">
+                    {Number.isFinite(parsedDate)
+                      ? dateFormat.format(parsedDate)
+                      : ""}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="p-4 text-center text-[13px] text-(color:--text-muted)">
+            {busy ? t("loaderLoading") : t("nothingFound")}
+          </p>
+        )}
+      </ScrollArea>
+    </InstancePickerDialog>
   );
 }

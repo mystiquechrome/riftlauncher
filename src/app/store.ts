@@ -1,13 +1,16 @@
 import { create } from "zustand";
 import { riftApi } from "@/shared/api/rift";
 import { DEFAULT_ACCENT_COLOR } from "@/shared/color";
+import { LOADER_VISUALS } from "@/shared/ui/LoaderIcon";
 import {
   formatErrorMessage,
   translate,
   type TranslationKey,
 } from "@/shared/i18n";
 import type {
+  AppTheme,
   CatalogSource,
+  JavaInstallProgress,
   Language,
   ModInstallProgress,
   ModLoader,
@@ -15,7 +18,14 @@ import type {
   ModrinthSearchHit,
   ModrinthSort,
   MrpackInspectInfo,
+  ResolvedTheme,
 } from "@/shared/types";
+import {
+  applyThemeToDocument,
+  readInitialTheme,
+  resolveTheme,
+  writeStoredTheme,
+} from "@/shared/theme";
 import type { ModrinthDetailTab } from "@/features/panel/ModrinthProjectDetail";
 import {
   applyUiScaleToRuntime,
@@ -66,6 +76,7 @@ export interface ActiveModpackImport {
 }
 
 interface ActiveModInstall {
+  title: string;
   versionId: string | null;
   progress: ModInstallProgress;
 }
@@ -112,7 +123,7 @@ export function createInitialInstanceDraft(): CreateInstanceDraft {
     name: "",
     description: "",
     iconData: null,
-    iconAccent: "#46c97f",
+    iconAccent: LOADER_VISUALS.fabric.accent,
     selectedVersion: "",
     versionTouched: false,
     loader: "fabric",
@@ -130,7 +141,7 @@ export function createInitialInstanceDraft(): CreateInstanceDraft {
     mrpackName: "",
     mrpackDescription: "",
     mrpackIconData: null,
-    mrpackIconAccent: "#46c97f",
+    mrpackIconAccent: LOADER_VISUALS.fabric.accent,
   };
 }
 
@@ -214,6 +225,10 @@ const LANG_STORAGE_KEY = "rift_language";
 const INITIAL_UI_SCALE = readInitialUiScale();
 syncCssZoomVar(INITIAL_UI_SCALE);
 
+const INITIAL_THEME = readInitialTheme();
+const INITIAL_RESOLVED_THEME = resolveTheme(INITIAL_THEME);
+applyThemeToDocument(INITIAL_RESOLVED_THEME);
+
 let scalePersistInFlight = false;
 let pendingScaleToPersist: number | null = null;
 
@@ -270,6 +285,8 @@ interface LauncherUiState {
   previousModeBeforeGameSettings: RightPanelMode;
   previousImportIdBeforeProfile: string | null;
   catalogTarget: CatalogTarget | null;
+  searchTarget: { view: "mods" | "catalog" | "minecraft" | "settings"; value: string } | null;
+  javaInstallProgress: JavaInstallProgress | null;
   modInstalls: Partial<Record<string, Partial<Record<string, ActiveModInstall>>>>;
   createInstanceDraft: CreateInstanceDraft;
   modpackImports: Record<string, ActiveModpackImport>;
@@ -280,12 +297,16 @@ interface LauncherUiState {
   notifications: NotificationItem[];
   notificationCenterOpen: boolean;
   language: Language;
+  theme: AppTheme;
+  resolvedTheme: ResolvedTheme;
   accentColor: string;
   uiScale: number;
   zoomHudTick: number;
   hasUserChangedUiScale: boolean;
 
   setLanguage: (lang: Language) => void;
+  setTheme: (theme: AppTheme) => void;
+  setResolvedTheme: (resolved: ResolvedTheme) => void;
   setAccentColor: (accentColor: string) => void;
   hydrateUiScale: (scale: number) => void;
   setUiScale: (scale: number, options?: { showHud?: boolean }) => void;
@@ -365,6 +386,8 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
   previousModeBeforeGameSettings: "overview",
   previousImportIdBeforeProfile: null,
   catalogTarget: null,
+  searchTarget: null,
+  javaInstallProgress: null,
   modInstalls: {},
   createInstanceDraft: createInitialInstanceDraft(),
   modpackImports: {},
@@ -375,6 +398,8 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
   notifications: [],
   notificationCenterOpen: false,
   language: readInitialLanguage(),
+  theme: INITIAL_THEME,
+  resolvedTheme: INITIAL_RESOLVED_THEME,
   accentColor: DEFAULT_ACCENT_COLOR,
   uiScale: INITIAL_UI_SCALE,
   zoomHudTick: 0,
@@ -387,6 +412,18 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
       // ignore
     }
     set({ language });
+  },
+
+  setTheme: (theme) => {
+    writeStoredTheme(theme);
+    const resolvedTheme = resolveTheme(theme);
+    applyThemeToDocument(resolvedTheme);
+    set({ theme, resolvedTheme });
+  },
+
+  setResolvedTheme: (resolvedTheme) => {
+    applyThemeToDocument(resolvedTheme);
+    set({ resolvedTheme });
   },
 
   setAccentColor: (accentColor) => set({ accentColor }),
@@ -495,7 +532,10 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
     const enteringProfileOverlay =
       panelMode === "profile_settings" || panelMode === "add_account";
     const currentlyInProfileOverlay =
-      state.panelMode === "profile_settings" || state.panelMode === "add_account";
+      state.panelMode === "profile_settings" ||
+      state.panelMode === "add_account" ||
+      (state.panelMode === "game_settings" &&
+        state.previousModeBeforeGameSettings === "profile_settings");
     set({
       panelMode,
       ...(enteringProfileOverlay && !currentlyInProfileOverlay

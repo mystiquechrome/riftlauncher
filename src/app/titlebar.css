@@ -1,0 +1,234 @@
+.rift-titlebar {
+  position: relative;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: var(--titlebar-height);
+  padding: 0 0.65rem 0 0.55rem;
+  color: var(--text-secondary);
+}
+
+.rift-titlebar[data-mac="true"] {
+  /* Native traffic lights stay in window coordinates as the webview zooms. */
+  padding-left: calc(91px / var(--app-zoom));
+}
+
+.titlebar-history, .titlebar-actions {
+  display: flex;
+  align-items: center;
+}
+
+.titlebar-history > button { width: 1.8rem; }
+.titlebar-history svg { width: 16px; height: 16px; }
+.titlebar-actions { margin-left: auto; gap: 5px; }
+.titlebar-controls {
+  margin-left: 12px;
+  padding-left: 14px;
+  position: relative;
+}
+
+.titlebar-controls::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  height: 16px;
+  width: 1px;
+  background: var(--border-default);
+}
+
+.titlebar-button {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+  align-items: center;
+  justify-content: center;
+  width: 29px;
+  height: 28px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 140ms, color 140ms;
+}
+
+.titlebar-button:disabled { opacity: 0.36; cursor: default; }
+.titlebar-button:enabled:hover, .titlebar-button[aria-expanded="true"] {
+  background: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.titlebar-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--bg-panel);
+}
+
+.titlebar-search {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  width: min(446px, 48%);
+  height: 28px;
+  /* Leaves the empty space around the resting seam draggable. */
+  pointer-events: none;
+  transition: opacity 120ms, visibility 120ms;
+}
+
+.titlebar-search[data-hidden="true"] { opacity: 0; visibility: hidden; }
+
+/* The frame is drawn on the canvas by searchSeam.ts, which also positions the icon, input and hint. */
+.titlebar-seam {
+  position: absolute;
+  left: -30px;
+  top: -24px;
+  width: calc(100% + 60px);
+  height: 76px;
+  color: var(--accent-text);
+}
+
+.titlebar-trigger {
+  position: absolute;
+  inset: 0 16.4%;
+  border-radius: 9px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.titlebar-field {
+  position: absolute;
+  inset: 0;
+  cursor: text;
+  color: var(--text-muted);
+}
+
+.titlebar-search[data-open="true"] > .titlebar-field { pointer-events: auto; }
+.titlebar-search[data-open="true"] .titlebar-field-icon, .titlebar-trigger:hover ~ .titlebar-field .titlebar-field-icon {
+  color: var(--accent-text);
+}
+
+.titlebar-field-icon {
+  position: absolute;
+  left: 10px;
+  top: 6px;
+  transition: color 140ms;
+}
+
+.titlebar-field-text {
+  position: absolute;
+  inset: 0 48px 0 35px;
+  display: flex;
+  align-items: center;
+}
+
+.titlebar-field input {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  box-shadow: none;
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.titlebar-field input::placeholder { color: var(--text-muted); }
+.titlebar-search kbd {
+  font-weight: 500;
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 15px;
+  padding: 0 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--border-subtle);
+  border-radius: 5px;
+  color: var(--text-secondary);
+}
+
+.titlebar-field > kbd {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  translate: 0 -50%;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.titlebar-search > .titlebar-popover {
+  pointer-events: auto;
+  animation-delay: 160ms;
+}
+
+.titlebar-popover {
+  top: calc(50% + var(--titlebar-height) / 2);
+  z-index: 55;
+  max-height: calc(100vh - var(--titlebar-height) - 16px);
+  overflow: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-modal);
+  color: var(--text-primary);
+  font-size: 12px;
+  border-radius: 15px;
+}
+
+.rift-titlebar + div { transition: filter 250ms ease; }
+.rift-titlebar:has(.titlebar-search[data-open="true"]) + div { filter: brightness(.72); }
+
+.titlebar-group {
+  padding: 8px 10px 5px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.titlebar-result {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.titlebar-result:hover { background: var(--border-subtle); }
+.titlebar-result[aria-selected="true"] { background: var(--bg-selected); }
+.titlebar-result[aria-selected="true"] > button { color: var(--accent-text); }
+.titlebar-glyph {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--border-subtle);
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+}
+.titlebar-glyph > svg { width: 17px; height: 17px; }
+
+.titlebar-popover progress {
+  appearance: none;
+  border: none;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--border-default);
+}
+.titlebar-popover progress::-webkit-progress-bar { background: transparent; }
+.titlebar-popover progress::-webkit-progress-value { background: var(--accent); }
+.titlebar-popover progress::-moz-progress-bar { background: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .titlebar-search, .rift-titlebar + div { transition: none; }
+  .titlebar-search > .titlebar-popover { animation-delay: 0s; }
+}
+
+/* Leave native window controls available above modal dialogs. */
+body:has([aria-modal="true"]) .rift-titlebar > :is(.titlebar-search, .titlebar-history, .titlebar-actions) {
+  pointer-events: none;
+  opacity: .5;
+}
+body:has([aria-modal="true"]) .titlebar-trigger { pointer-events: none; }

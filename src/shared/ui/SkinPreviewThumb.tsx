@@ -134,7 +134,7 @@ export function SkinPreviewThumb({
     return (
       <span
         style={{ width: size, height: mode === "body" ? size * 2 : size }}
-        className={`inline-flex items-center justify-center rounded-lg bg-white/[0.06] text-white/30 text-[11px] font-semibold shrink-0 ${className}`}
+        className={`inline-flex items-center justify-center rounded-lg bg-ink/[0.06] text-(color:--text-muted)/60 text-[11px] font-semibold shrink-0 ${className}`}
       >
         ?
       </span>

@@ -1015,13 +1015,20 @@ pub fn update_settings(
     input: UpdateSettingsInput,
 ) -> Result<AppSettings, String> {
     let updated_scale = input.ui_scale.is_some();
+    let updated_theme = input.theme.is_some();
     let saved = settings::save_settings(&core.db, &core.paths, input).map_err(map_err)?;
-    if updated_scale {
+    if updated_scale || updated_theme {
         let scale = saved.ui_scale;
+        let theme = saved.theme.clone();
         let ui = app.clone();
         let _ = app.run_on_main_thread(move || {
             if let Some(webview) = ui.get_webview_window("main") {
-                crate::sync_window_bounds_for_scale(&webview, scale, false);
+                if updated_theme {
+                    crate::sync_window_theme(&webview, &theme);
+                }
+                if updated_scale {
+                    crate::sync_window_bounds_for_scale(&webview, scale, false);
+                }
             }
         });
     }
@@ -1315,14 +1322,20 @@ pub async fn launch_instance(
     quick_play_multiplayer: Option<String>,
     allow_offline_fallback: Option<bool>,
 ) -> Result<(), String> {
-    let close_on_launch = settings::load_settings(&core.db, &core.paths)
-        .map(|s| s.close_on_launch)
-        .unwrap_or(false);
+    let instance_meta = instances::get_instance(&core.db, &core.paths, &instance_id).ok();
+    let close_on_launch = instance_meta
+        .as_ref()
+        .and_then(|inst| inst.close_on_launch)
+        .unwrap_or_else(|| {
+            settings::load_settings(&core.db, &core.paths)
+                .map(|s| s.close_on_launch)
+                .unwrap_or(false)
+        });
 
     // Ensure local Companion IPC server is running and issue a per-launch session token.
-    let instance_name = instances::get_instance(&core.db, &core.paths, &instance_id)
+    let instance_name = instance_meta
         .map(|inst| inst.name)
-        .unwrap_or_else(|_| instance_id.clone());
+        .unwrap_or_else(|| instance_id.clone());
     let companion_ipc = match core.ipc.ensure_started().await {
         Ok(_) => core.ipc.register_session(&instance_id, &instance_name),
         Err(err) => {
@@ -1670,4 +1683,188 @@ pub async fn remove_companion(
     .await
     .map_err(|e| format!("companion remove task failed: {e}"))?
     .map_err(map_err)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardImagePayload {
+    pub data_url: String,
+    pub file_name: String,
+    pub mime_type: String,
+}
+
+#[cfg(target_os = "macos")]
+fn image_mime_for_extension(ext: &str) -> Option<&'static str> {
+    match ext {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        "bmp" => Some("image/bmp"),
+        "tif" | "tiff" => Some("image/tiff"),
+        "avif" => Some("image/avif"),
+        "heic" | "heif" => Some("image/heic"),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn read_macos_clipboard_images() -> Result<Vec<ClipboardImagePayload>, String> {
+    use base64::Engine as _;
+    use std::path::Path;
+    use std::process::Command;
+
+    const MAX_CLIPBOARD_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
+    const SCRIPT: &str = r#"(() => {
+  ObjC.import("AppKit");
+  const pb = $.NSPasteboard.generalPasteboard;
+  const classes = $([$.NSURL]);
+  const urls = pb.readObjectsForClassesOptions(classes, $({
+    NSPasteboardURLReadingFileURLsOnlyKey: true,
+  }));
+  const paths = [];
+  if (urls && urls.count > 0) {
+    for (let i = 0; i < urls.count; i++) {
+      const u = urls.objectAtIndex(i);
+      if (u && u.isFileURL) {
+        const p = ObjC.unwrap(u.path);
+        if (typeof p === "string" && p.length > 0) paths.push(p);
+      }
+    }
+  }
+  if (paths.length > 0) {
+    return JSON.stringify({ kind: "files", paths });
+  }
+  const types = ObjC.deepUnwrap(pb.types) || [];
+  if (types.includes("public.png")) {
+    const png = pb.dataForType("public.png");
+    if (png && png.length > 0) {
+      return JSON.stringify({
+        kind: "data",
+        mime: "image/png",
+        name: "screenshot.png",
+        b64: ObjC.unwrap(png.base64EncodedStringWithOptions(0)),
+      });
+    }
+  }
+  if (types.includes("public.jpeg")) {
+    const jpeg = pb.dataForType("public.jpeg");
+    if (jpeg && jpeg.length > 0) {
+      return JSON.stringify({
+        kind: "data",
+        mime: "image/jpeg",
+        name: "screenshot.jpg",
+        b64: ObjC.unwrap(jpeg.base64EncodedStringWithOptions(0)),
+      });
+    }
+  }
+  if (types.includes("public.tiff")) {
+    const tiff = pb.dataForType("public.tiff");
+    if (tiff && tiff.length > 0) {
+      const rep = $.NSBitmapImageRep.imageRepWithData(tiff);
+      if (rep) {
+        const out = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}));
+        if (out && out.length > 0) {
+          return JSON.stringify({
+            kind: "data",
+            mime: "image/png",
+            name: "screenshot.png",
+            b64: ObjC.unwrap(out.base64EncodedStringWithOptions(0)),
+          });
+        }
+      }
+    }
+  }
+  return JSON.stringify({ kind: "none" });
+})()"#;
+
+    let output = Command::new("osascript")
+        .args(["-l", "JavaScript", "-e", SCRIPT])
+        .output()
+        .map_err(|e| format!("failed to read macOS clipboard: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("clipboard read failed: {}", stderr.trim()));
+    }
+
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let parsed: serde_json::Value =
+        serde_json::from_str(raw.trim()).map_err(|e| format!("invalid clipboard payload: {e}"))?;
+
+    match parsed.get("kind").and_then(|v| v.as_str()) {
+        Some("files") => {
+            let mut out = Vec::new();
+            if let Some(paths) = parsed.get("paths").and_then(|v| v.as_array()) {
+                for p in paths.iter().filter_map(|v| v.as_str()).take(6) {
+                    let path = Path::new(p);
+                    let ext = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.to_ascii_lowercase())
+                        .unwrap_or_default();
+                    let Some(mime) = image_mime_for_extension(&ext) else {
+                        continue;
+                    };
+                    let Ok(meta) = std::fs::metadata(path) else {
+                        continue;
+                    };
+                    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+                        continue;
+                    }
+                    let Ok(bytes) = std::fs::read(path) else {
+                        continue;
+                    };
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                    let file_name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("image.png")
+                        .to_string();
+                    out.push(ClipboardImagePayload {
+                        data_url: format!("data:{mime};base64,{b64}"),
+                        file_name,
+                        mime_type: mime.to_string(),
+                    });
+                }
+            }
+            Ok(out)
+        }
+        Some("data") => {
+            let mime = parsed
+                .get("mime")
+                .and_then(|v| v.as_str())
+                .unwrap_or("image/png");
+            let name = parsed
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("screenshot.png");
+            let Some(b64) = parsed.get("b64").and_then(|v| v.as_str()) else {
+                return Ok(Vec::new());
+            };
+            if b64.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(vec![ClipboardImagePayload {
+                data_url: format!("data:{mime};base64,{b64}"),
+                file_name: name.to_string(),
+                mime_type: mime.to_string(),
+            }])
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+#[tauri::command]
+pub async fn read_clipboard_images() -> Result<Vec<ClipboardImagePayload>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        tokio::task::spawn_blocking(read_macos_clipboard_images)
+            .await
+            .map_err(|e| format!("clipboard task failed: {e}"))?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(Vec::new())
+    }
 }

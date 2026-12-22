@@ -12,7 +12,7 @@ interface PlayerAvatarProps {
   skinHeadData?: string | null;
   /** User-uploaded or preset custom square avatar (overrides 2D head when set). */
   customAvatarData?: string | null;
-  size?: "xs" | "sm" | "md" | "preview" | "lg" | "xl";
+  size?: "2xs" | "xs" | "sm" | "md" | "preview" | "lg" | "xl";
   presence?: PlayerPresence | null;
   showPresenceDot?: boolean;
   ringClass?: string;
@@ -23,6 +23,7 @@ interface PlayerAvatarProps {
 }
 
 const BOX_CLASS: Record<NonNullable<PlayerAvatarProps["size"]>, string> = {
+  "2xs": "w-4 h-4 rounded-[4px]",
   xs: "w-6 h-6 rounded-[7px]",
   sm: "w-8 h-8 rounded-[9px]",
   md: "w-10 h-10 rounded-xl",
@@ -32,6 +33,7 @@ const BOX_CLASS: Record<NonNullable<PlayerAvatarProps["size"]>, string> = {
 };
 
 const DOT_SIZE: Record<NonNullable<PlayerAvatarProps["size"]>, string> = {
+  "2xs": "w-1.5 h-1.5 -bottom-0.5 -right-0.5 ring-[1.5px]",
   xs: "w-2 h-2 -bottom-0.5 -right-0.5 ring-[1.5px]",
   sm: "w-2.5 h-2.5 -bottom-0.5 -right-0.5 ring-2",
   md: "w-3 h-3 -bottom-0.5 -right-0.5 ring-2",
@@ -45,9 +47,9 @@ export function presenceDotClass(presence: PlayerPresence): string | null {
     case "in_game":
       return "bg-accent-text shadow-[0_0_8px_var(--accent)]";
     case "online":
-      return "bg-emerald-400";
+      return "dark:bg-emerald-400 light:bg-emerald-500";
     case "dnd":
-      return "bg-amber-400";
+      return "dark:bg-amber-400 light:bg-amber-500";
     default:
       return null;
   }
@@ -94,7 +96,7 @@ export function PlayerAvatar({
     avatarImg = (
       <AccountAvatar
         account={account}
-        size={size === "xs" ? "xs" : size === "sm" ? "sm" : "md"}
+        size={size === "2xs" || size === "xs" ? "xs" : size === "sm" ? "sm" : "md"}
         rounded="md"
         className={`!w-full !h-full !rounded-none ${
           size === "lg" || size === "xl"
@@ -123,7 +125,7 @@ export function PlayerAvatar({
   return (
     <div className={`relative inline-flex shrink-0 ${wrapperClassName}`}>
       <div
-        className={`relative overflow-hidden shrink-0 ${box} border border-white/[0.11] bg-(--bg-recessed) ${className}`}
+        className={`relative overflow-hidden shrink-0 ${box} border border-(--border-default) bg-(--bg-recessed) ${className}`}
       >
         {avatarImg}
         {overlay}

@@ -511,7 +511,11 @@ async fn download_single_cf_pack_file(
                 Err(e) => last_err = Some(e),
             },
             Err(RiftError::Cancelled) => return Err(RiftError::Cancelled),
-            Err(e) => last_err = Some(e),
+            Err(e) => {
+                // download_bytes_with_cancel already retried transient errors with Range resume.
+                last_err = Some(e);
+                break;
+            }
         }
         if attempt == 0 {
             tokio::time::sleep(Duration::from_millis(350)).await;

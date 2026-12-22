@@ -98,19 +98,9 @@ export function getFixedViewportSize(): { width: number; height: number } {
   };
 }
 
-export function getFixedMenuCoords(
-  e: { clientX: number; clientY: number },
-  menuWidth: number,
-  menuHeight: number,
-  margin = 10
-): { x: number; y: number } {
+export function getFixedPoint(e: { clientX: number; clientY: number }) {
   const z = getCssZoomFactor();
-  const vpW = window.innerWidth / z;
-  const vpH = window.innerHeight / z;
-  return {
-    x: Math.max(margin, Math.min(e.clientX / z, vpW - menuWidth - margin)),
-    y: Math.max(margin, Math.min(e.clientY / z, vpH - menuHeight - margin)),
-  };
+  return { x: e.clientX / z, y: e.clientY / z };
 }
 
 export async function applyUiScaleToRuntime(scale: number): Promise<void> {

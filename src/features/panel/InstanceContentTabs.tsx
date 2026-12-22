@@ -15,7 +15,6 @@ import {
   Loader2,
   Minus,
   Play,
-  Search,
   SlidersHorizontal,
   Sparkles,
   Terminal,
@@ -54,30 +53,29 @@ import {
   ConfirmMorphIconButton,
 } from "@/shared/ui/ConfirmMorphButton";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
-import { INPUT_XS } from "@/shared/ui/ui";
 import { usePackSelection } from "@/features/panel/contentSelection";
 
 // Fallback banner palettes for installed packs.
 const PACK_THEMES = [
   {
-    bg: "linear-gradient(135deg, rgba(251, 191, 36, 0.22) 0%, rgba(249, 115, 22, 0.10) 48%, rgba(24, 24, 27, 0.4) 100%)",
-    icon: "text-amber-300",
+    bg: "linear-gradient(135deg, rgba(251, 191, 36, 0.22) 0%, rgba(249, 115, 22, 0.10) 48%, color-mix(in srgb, var(--bg-recessed) 40%, transparent) 100%)",
+    icon: "text-tone-warn",
   },
   {
-    bg: "linear-gradient(135deg, rgba(56, 189, 248, 0.22) 0%, rgba(99, 102, 241, 0.12) 48%, rgba(24, 24, 27, 0.4) 100%)",
-    icon: "text-sky-300",
+    bg: "linear-gradient(135deg, rgba(56, 189, 248, 0.22) 0%, rgba(99, 102, 241, 0.12) 48%, color-mix(in srgb, var(--bg-recessed) 40%, transparent) 100%)",
+    icon: "text-tone-info",
   },
   {
-    bg: "linear-gradient(135deg, rgba(167, 139, 250, 0.22) 0%, rgba(236, 72, 153, 0.10) 48%, rgba(24, 24, 27, 0.4) 100%)",
-    icon: "text-violet-300",
+    bg: "linear-gradient(135deg, rgba(167, 139, 250, 0.22) 0%, rgba(236, 72, 153, 0.10) 48%, color-mix(in srgb, var(--bg-recessed) 40%, transparent) 100%)",
+    icon: "text-violet-300 light:text-violet-700",
   },
   {
-    bg: "linear-gradient(135deg, rgba(52, 211, 153, 0.20) 0%, rgba(20, 184, 166, 0.10) 48%, rgba(24, 24, 27, 0.4) 100%)",
-    icon: "text-emerald-300",
+    bg: "linear-gradient(135deg, rgba(52, 211, 153, 0.20) 0%, rgba(20, 184, 166, 0.10) 48%, color-mix(in srgb, var(--bg-recessed) 40%, transparent) 100%)",
+    icon: "text-tone-success",
   },
   {
-    bg: "linear-gradient(135deg, rgba(251, 113, 133, 0.20) 0%, rgba(192, 132, 252, 0.10) 48%, rgba(24, 24, 27, 0.4) 100%)",
-    icon: "text-rose-300",
+    bg: "linear-gradient(135deg, rgba(251, 113, 133, 0.20) 0%, rgba(192, 132, 252, 0.10) 48%, color-mix(in srgb, var(--bg-recessed) 40%, transparent) 100%)",
+    icon: "text-rose-300 light:text-rose-700",
   },
 ];
 
@@ -99,7 +97,6 @@ const PACK_ACTIONS = {
     key: "instance-resourcepacks",
     tab: "tabResourcepacks",
     empty: "resourcepacksEmpty",
-    search: "resourcepacksSearchPlaceholder",
     drop: "resourcepacksDropHint",
     delete: "resourcepacksDeleteTitle",
     icon: SolarResourcePacksIcon,
@@ -112,7 +109,6 @@ const PACK_ACTIONS = {
     key: "instance-shaderpacks",
     tab: "tabShaders",
     empty: "shadersEmpty",
-    search: "shadersSearchPlaceholder",
     drop: "shadersDropHint",
     delete: "shadersDeleteTitle",
     icon: SolarShadersIcon,
@@ -123,44 +119,13 @@ const PACK_ACTIONS = {
   },
 } as const;
 
-const PACK_BUTTON = "h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] font-medium text-white/85 transition-colors cursor-pointer disabled:opacity-50";
+const PACK_BUTTON = "h-7 px-2.5 rounded-lg bg-ink/[0.06] hover:bg-ink/[0.12] text-[11.5px] font-medium text-(color:--text-primary) transition-colors cursor-pointer disabled:opacity-50";
 
 export interface ContentSectionActions {
   browseLabel: string;
   folderLabel: string;
   openCatalog: () => void;
   openFolder: () => void;
-}
-
-export function ContentSearch({ label, value, onChange }: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  const { t } = useT();
-  return (
-    <div className="relative ml-auto mb-2.5 w-[132px] @[460px]:w-[176px] shrink-0">
-      <Search className="size-3 text-white/28 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-      <input
-        type="text"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        aria-label={label}
-        title={label}
-        className={`w-full ${INPUT_XS} pl-7 pr-6`}
-      />
-      {value && (
-        <button
-          type="button"
-          onClick={() => onChange("")}
-          aria-label={t("clear")}
-          className="absolute right-2 top-1/2 -translate-y-1/2 text-white/35 hover:text-white cursor-pointer"
-        >
-          <X className="size-3" />
-        </button>
-      )}
-    </div>
-  );
 }
 
 function getPackIcon(pack: InstalledPack) {
@@ -222,7 +187,7 @@ function PackMetadata({ pack }: { pack: InstalledPack }) {
         </span>
       )}
       {"packFormat" in pack && pack.packFormat !== null && (
-        <span className="h-5 px-1.5 rounded-md bg-white/[0.045] border border-white/[0.06] text-[10.5px] font-mono tabular-nums text-white/50 inline-flex items-center">
+        <span className="h-5 px-1.5 rounded-md bg-ink/[0.045] border border-(--border-subtle) text-[10.5px] font-mono tabular-nums text-(color:--text-muted) inline-flex items-center">
           {t("resourcepacksFormatLabel")} {pack.packFormat}
         </span>
       )}
@@ -232,11 +197,11 @@ function PackMetadata({ pack }: { pack: InstalledPack }) {
           {t("shadersConfiguredBadge")}
         </span>
       )}
-      <span className="text-[10.5px] font-mono tabular-nums text-white/38">
+      <span className="text-[10.5px] font-mono tabular-nums text-(color:--text-muted)/80">
         {formatFileSize(pack.sizeBytes)}
       </span>
       {"packFormat" in pack && pack.isDirectory && (
-        <span className="h-5 px-1.5 rounded-md bg-white/[0.04] text-[10px] text-white/40 inline-flex items-center">
+        <span className="h-5 px-1.5 rounded-md bg-ink/[0.04] text-[10px] text-(color:--text-muted) inline-flex items-center">
           {t("folder")}
         </span>
       )}
@@ -258,14 +223,14 @@ function PackThumbnail({ pack, sizeClass }: { pack: InstalledPack; sizeClass: st
         alt=""
         draggable={false}
         onError={() => setFailedSrc(src)}
-        className={`${sizeClass} rounded-xl object-cover border border-white/[0.10] bg-black/30 shadow-[0_6px_18px_rgba(0,0,0,0.35)] shrink-0`}
+        className={`${sizeClass} rounded-xl object-cover border border-(--border-default) bg-(--bg-recessed) shadow-(--shadow-floating) shrink-0`}
         style={resource && pack.iconData ? { imageRendering: "pixelated" } : undefined}
       />
     );
   }
 
   return (
-    <div className={`${sizeClass} rounded-xl bg-white/[0.045] border border-white/[0.075] flex items-center justify-center shrink-0`}>
+    <div className={`${sizeClass} rounded-xl bg-ink/[0.045] border border-(--border-subtle) flex items-center justify-center shrink-0`}>
       <FallbackIcon className={`w-4.5 h-4.5 ${theme.icon}`} />
     </div>
   );
@@ -280,9 +245,18 @@ interface InstalledPacksTabProps {
   kind: PackKind;
   mods: InstalledMod[];
   sectionActions: ContentSectionActions;
+  search: string;
+  onClearSearch: () => void;
 }
 
-export function InstalledPacksTab({ instance, kind, mods, sectionActions }: InstalledPacksTabProps) {
+export function InstalledPacksTab({
+  instance,
+  kind,
+  mods,
+  sectionActions,
+  search,
+  onClearSearch,
+}: InstalledPacksTabProps) {
   const { t } = useT();
   const openContentCatalog = useLauncherStore((s) => s.openContentCatalog);
   const openProjectInCatalog = useLauncherStore((s) => s.openProjectInCatalog);
@@ -297,7 +271,6 @@ export function InstalledPacksTab({ instance, kind, mods, sectionActions }: Inst
   const ListIcon = actions.icon;
   const shader = kind === "shader";
 
-  const [search, setSearch] = useState("");
   const [detailFile, setDetailFile] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -490,14 +463,14 @@ export function InstalledPacksTab({ instance, kind, mods, sectionActions }: Inst
             actions={togglePack(detail)}
           />
           <ScrollArea className="flex-1 min-h-0 -mr-3" viewportClassName="pr-3 pt-3 pb-2" trackInset={4} fadeEdges>
-            <div className="rounded-2xl overflow-hidden border border-white/[0.08] bg-white/[0.03]">
+            <div className="rounded-2xl overflow-hidden border border-(--border-subtle) bg-ink/[0.03]">
               <PackBanner pack={detail} className="min-h-28 flex items-end px-4 py-3">
                 <div className="relative">
                   <PackThumbnail pack={detail} sizeClass="w-16 h-16" />
                 </div>
               </PackBanner>
               <div className="px-4 pb-4 flex flex-col gap-2.5">
-                <p className="text-[12px] text-white/55 font-mono break-all">{detail.fileName}</p>
+                <p className="text-[12px] text-(color:--text-muted) font-mono break-all">{detail.fileName}</p>
                 {"description" in detail && detail.description && (
                   <p className="text-[13px] leading-relaxed text-(color:--text-secondary) whitespace-pre-line">{detail.description}</p>
                 )}
@@ -508,15 +481,11 @@ export function InstalledPacksTab({ instance, kind, mods, sectionActions }: Inst
         </>
       ) : (
         <>
-          {packs.length > 0 && (packs.length >= 3 || search.length > 0) && (
-            <ContentSearch label={t(actions.search)} value={search} onChange={setSearch} />
-          )}
-
           {needsShaderEngine && (
-            <div className="mb-2.5 pb-2 border-b border-white/[0.06] flex items-center justify-between gap-2.5 shrink-0">
+            <div className="mb-2.5 pb-2 border-b border-(--border-subtle) flex items-center justify-between gap-2.5 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
-                <SolarShadersIcon active size={14} className="text-amber-300/80 shrink-0" />
-                <span className="text-[11.5px] text-white/55 truncate">{t("shadersNoEngineHint")}</span>
+                <SolarShadersIcon active size={14} className="text-tone-warn-icon shrink-0" />
+                <span className="text-[11.5px] text-(color:--text-muted) truncate">{t("shadersNoEngineHint")}</span>
               </div>
               <button
                 type="button"
@@ -549,9 +518,9 @@ export function InstalledPacksTab({ instance, kind, mods, sectionActions }: Inst
                 }}
               />
             ) : filtered.length === 0 ? (
-              <div className="min-h-[160px] flex flex-col items-center justify-center gap-2 text-[12px] text-white/40 py-6">
+              <div className="min-h-[160px] flex flex-col items-center justify-center gap-2 text-[12px] text-(color:--text-muted) py-6">
                 <span>{t("nothingFound")}</span>
-                <button type="button" onClick={() => setSearch("")} className={PACK_BUTTON}>
+                <button type="button" onClick={onClearSearch} className={PACK_BUTTON}>
                   {t("resetFilter")}
                 </button>
               </div>
@@ -569,7 +538,7 @@ export function InstalledPacksTab({ instance, kind, mods, sectionActions }: Inst
                       data-pack-details
                       onClick={() => openDetails(pack)}
                       aria-label={`${pack.displayName} — ${t("catalogTabOverview")}`}
-                      className="rounded-xl shrink-0 cursor-pointer hover:opacity-85 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40"
+                      className="rounded-xl shrink-0 cursor-pointer hover:opacity-85 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-(--focus-ring)"
                     >
                       <PackThumbnail pack={pack} sizeClass="w-11 h-11" />
                     </button>
@@ -583,7 +552,7 @@ export function InstalledPacksTab({ instance, kind, mods, sectionActions }: Inst
                       className={`w-4 h-4 rounded-[5px] border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
                         isSelected
                           ? "bg-accent border-accent text-on-accent"
-                          : "border-white/30 bg-black/20 text-transparent hover:border-white/60"
+                          : "border-(--border-strong) bg-(--bg-recessed)/80 text-transparent hover:border-ink/60"
                       }`}
                     >
                       <Check className="w-2.5 h-2.5 stroke-[3]" />
@@ -598,8 +567,8 @@ export function InstalledPacksTab({ instance, kind, mods, sectionActions }: Inst
                         isSelected
                           ? "bg-accent/8 border-accent-text/50"
                           : pack.enabled
-                            ? "bg-white/[0.032] border-white/[0.085] hover:border-white/[0.16]"
-                            : "bg-white/[0.018] border-white/[0.05] opacity-60 hover:opacity-85"
+                            ? "bg-ink/[0.032] border-(--border-subtle) hover:border-(--border-default)"
+                            : "bg-ink/[0.018] border-(--border-subtle) opacity-60 hover:opacity-85"
                       }`}
                     >
                       <PackBanner pack={pack} className="h-[68px] px-3.5 pt-3">
@@ -625,18 +594,18 @@ export function InstalledPacksTab({ instance, kind, mods, sectionActions }: Inst
                             data-pack-details
                             onClick={() => openDetails(pack)}
                             title={pack.displayName}
-                            className="block max-w-full text-left text-[13.5px] font-semibold text-(color:--text-primary) hover:text-white hover:underline decoration-white/30 underline-offset-2 truncate cursor-pointer focus-visible:outline-none focus-visible:underline"
+                            className="block max-w-full text-left text-[13.5px] font-semibold text-(color:--text-primary) hover:underline decoration-ink/30 underline-offset-2 truncate cursor-pointer focus-visible:outline-none focus-visible:underline"
                           >
                             {pack.displayName}
                           </button>
                           {"description" in pack && pack.description ? (
-                            <p className="text-[11.5px] leading-[1.45] text-white/52 line-clamp-2 mt-1">{pack.description}</p>
+                            <p className="text-[11.5px] leading-[1.45] text-(color:--text-muted) line-clamp-2 mt-1">{pack.description}</p>
                           ) : (
-                            <p className="text-[11px] font-mono text-white/34 truncate mt-0.5">{pack.fileName}</p>
+                            <p className="text-[11px] font-mono text-(color:--text-muted)/75 truncate mt-0.5">{pack.fileName}</p>
                           )}
                         </div>
 
-                        <div className="pt-2 border-t border-white/[0.055] flex items-center justify-between gap-2">
+                        <div className="pt-2 border-t border-(--border-subtle) flex items-center justify-between gap-2">
                           <PackMetadata pack={pack} />
                           <div className="flex items-center gap-1 shrink-0">
                             {pack.projectId && (
@@ -645,7 +614,7 @@ export function InstalledPacksTab({ instance, kind, mods, sectionActions }: Inst
                                 onClick={() => void riftApi.openUrl(`https://modrinth.com/${kind}/${pack.projectId}`)}
                                 title={t("catalogOpenModrinth")}
                                 aria-label={t("catalogOpenModrinth")}
-                                className="w-6 h-6 rounded-md text-white/30 hover:text-white/80 hover:bg-white/[0.07] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center transition-all cursor-pointer"
+                                className="w-6 h-6 rounded-md text-(color:--text-muted)/70 hover:text-(color:--text-primary) hover:bg-ink/[0.07] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center transition-all cursor-pointer"
                               >
                                 <ExternalLink className="w-3 h-3" />
                               </button>
@@ -657,8 +626,8 @@ export function InstalledPacksTab({ instance, kind, mods, sectionActions }: Inst
                               confirmTitle={t("delete")}
                               icon={<Trash2 className="w-3.5 h-3.5" />}
                               sizeClass="w-6 h-6 rounded-md"
-                              className="text-white/30 hover:text-red-400 hover:bg-red-500/12 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                              confirmClassName="bg-red-500/24 border border-red-400/50 text-red-200 hover:bg-red-500/35 opacity-100 scale-[1.04]"
+                              className="text-(color:--text-muted)/70 hover:text-tone-danger-icon hover:bg-red-500/12 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                              confirmClassName="bg-red-500/20 border border-red-500/45 text-tone-danger-strong hover:bg-red-500/30 opacity-100 scale-[1.04]"
                             />
                           </div>
                         </div>
@@ -671,7 +640,7 @@ export function InstalledPacksTab({ instance, kind, mods, sectionActions }: Inst
           </ScrollArea>
 
           {selected.length > 0 && (
-            <div className="mt-2 pt-2 border-t border-white/[0.065] flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="mt-2 pt-2 border-t border-(--border-subtle) flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -680,12 +649,12 @@ export function InstalledPacksTab({ instance, kind, mods, sectionActions }: Inst
                   aria-pressed={allVisibleSelected}
                   onClick={selection.toggleAllVisible}
                   className={`w-4 h-4 rounded-[5px] border flex items-center justify-center cursor-pointer disabled:opacity-40 ${
-                    allVisibleSelected ? "bg-accent border-accent text-on-accent" : "border-white/30 text-white/80"
+                    allVisibleSelected ? "bg-accent border-accent text-on-accent" : "border-(--border-strong) text-(color:--text-primary)"
                   }`}
                 >
                   {allVisibleSelected ? <Check className="w-2.5 h-2.5 stroke-[3]" /> : <Minus className="w-2.5 h-2.5 stroke-[3]" />}
                 </button>
-                <span className="text-[12px] font-medium text-white/80 tabular-nums">{selected.length} {t("selectedModsLabel")}</span>
+                <span className="text-[12px] font-medium text-(color:--text-primary) tabular-nums">{selected.length} {t("selectedModsLabel")}</span>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -711,7 +680,7 @@ export function InstalledPacksTab({ instance, kind, mods, sectionActions }: Inst
                   onClick={clearSelection}
                   title={t("clearSelection")}
                   aria-label={t("clearSelection")}
-                  className="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-white/45 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-7 h-7 rounded-lg hover:bg-ink/[0.08] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -733,6 +702,8 @@ interface WorldsTabProps {
   activeAccount: Account | null;
   mods: InstalledMod[];
   sectionActions: ContentSectionActions;
+  search: string;
+  onClearSearch: () => void;
 }
 
 function getWorldModeBadge(
@@ -744,25 +715,25 @@ function getWorldModeBadge(
     case "hardcore":
       return {
         label: t("worldsModeHardcore"),
-        className: "bg-red-500/14 border-red-400/28 text-red-300",
+        className: "bg-red-500/12 border-red-500/25 text-tone-danger",
         isHardcore: true,
       };
     case "creative":
       return {
         label: t("worldsModeCreative"),
-        className: "bg-sky-500/14 border-sky-400/25 text-sky-300",
+        className: "bg-sky-500/12 border-sky-500/25 text-tone-info",
         isHardcore: false,
       };
     case "adventure":
       return {
         label: t("worldsModeAdventure"),
-        className: "bg-violet-500/14 border-violet-400/25 text-violet-300",
+        className: "bg-violet-500/12 border-violet-500/25 text-violet-300 light:text-violet-700",
         isHardcore: false,
       };
     case "spectator":
       return {
         label: t("worldsModeSpectator"),
-        className: "bg-white/[0.08] border-white/[0.12] text-white/65",
+        className: "bg-ink/[0.08] border-(--border-default) text-(color:--text-secondary)",
         isHardcore: false,
       };
     default:
@@ -774,19 +745,21 @@ function getWorldModeBadge(
   }
 }
 
-export function WorldsTab({ instance, activeAccount, mods, sectionActions }: WorldsTabProps) {
+export function WorldsTab({
+  instance,
+  activeAccount,
+  mods,
+  sectionActions,
+  search,
+  onClearSearch,
+}: WorldsTabProps) {
   const { t, lang } = useT();
   const activeSession = useLauncherStore((s) => s.sessions[instance.id]);
   const pushToast = useLauncherStore((s) => s.pushToast);
   const queryClient = useQueryClient();
 
-  const [search, setSearch] = useState("");
   const [backingUpFolder, setBackingUpFolder] = useState<string | null>(null);
   const [copiedSeedFolder, setCopiedSeedFolder] = useState<string | null>(null);
-
-  useEffect(() => {
-    setSearch("");
-  }, [instance.id]);
 
   const { data: worlds = [], refetch } = useQuery({
     queryKey: ["instance-worlds", instance.id],
@@ -863,10 +836,6 @@ export function WorldsTab({ instance, activeAccount, mods, sectionActions }: Wor
 
   return (
     <div className="flex-1 min-h-0 flex flex-col pt-3">
-      {worlds.length > 0 && (worlds.length >= 3 || search.length > 0) && (
-        <ContentSearch label={t("worldsSearchPlaceholder")} value={search} onChange={setSearch} />
-      )}
-
       {/* World Showcase Cards */}
       <ScrollArea
         className="flex-1 min-h-0 -mr-3"
@@ -888,12 +857,12 @@ export function WorldsTab({ instance, activeAccount, mods, sectionActions }: Wor
             }}
           />
         ) : filtered.length === 0 ? (
-          <div className="min-h-[160px] flex flex-col items-center justify-center gap-2 text-[12px] text-white/40 py-6">
+          <div className="min-h-[160px] flex flex-col items-center justify-center gap-2 text-[12px] text-(color:--text-muted) py-6">
             <span>{t("nothingFound")}</span>
             <button
               type="button"
-              onClick={() => setSearch("")}
-              className="h-7 px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-[11.5px] text-white/75 hover:text-white transition-colors cursor-pointer"
+              onClick={onClearSearch}
+              className="h-7 px-2.5 rounded-lg bg-ink/[0.05] hover:bg-ink/[0.1] text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
             >
               {t("resetFilter")}
             </button>
@@ -911,7 +880,7 @@ export function WorldsTab({ instance, activeAccount, mods, sectionActions }: Wor
               return (
                 <div
                   key={world.folderName}
-                  className="@container group relative overflow-hidden rounded-2xl bg-white/[0.03] border border-white/[0.08] hover:border-white/[0.16] hover:bg-white/[0.042] p-3.5 flex flex-col justify-between gap-3 transition-all duration-150"
+                  className="@container group relative overflow-hidden rounded-2xl bg-ink/[0.03] border border-(--border-subtle) hover:border-(--border-default) hover:bg-ink/[0.045] p-3.5 flex flex-col justify-between gap-3 transition-all duration-150"
                 >
                   {/* Soft ambient world icon glow */}
                   {world.iconData && (
@@ -930,18 +899,18 @@ export function WorldsTab({ instance, activeAccount, mods, sectionActions }: Wor
                       <img
                         src={world.iconData}
                         alt={world.displayName}
-                        className="w-[74px] h-[74px] rounded-xl object-cover border border-white/[0.12] shadow-[0_8px_22px_rgba(0,0,0,0.45)] shrink-0 bg-black/30"
+                        className="w-[74px] h-[74px] rounded-xl object-cover border border-(--border-default) shadow-(--shadow-floating) shrink-0 bg-(--bg-recessed)"
                       />
                     ) : (
                       <div
-                        className="w-[74px] h-[74px] rounded-xl border border-white/[0.09] shrink-0 flex flex-col items-center justify-center relative overflow-hidden"
+                        className="w-[74px] h-[74px] rounded-xl border border-(--border-subtle) shrink-0 flex flex-col items-center justify-center relative overflow-hidden"
                         style={{
                           background: modeBadge.isHardcore
-                            ? "linear-gradient(155deg, rgba(239,68,68,0.22) 0%, rgba(28,28,28,0.9) 100%)"
-                            : "linear-gradient(155deg, rgba(70,201,127,0.16) 0%, rgba(28,28,28,0.92) 100%)",
+                            ? "linear-gradient(155deg, rgba(239,68,68,0.22) 0%, color-mix(in srgb, var(--bg-recessed) 90%, transparent) 100%)"
+                            : "linear-gradient(155deg, rgba(70,201,127,0.16) 0%, color-mix(in srgb, var(--bg-recessed) 92%, transparent) 100%)",
                         }}
                       >
-                        <Globe className="w-6 h-6 text-white/32" />
+                        <Globe className="w-6 h-6 text-(color:--text-muted)/60" />
                       </div>
                     )}
 
@@ -964,20 +933,20 @@ export function WorldsTab({ instance, activeAccount, mods, sectionActions }: Wor
                         </span>
 
                         {world.versionName && (
-                          <span className="h-5 px-1.5 rounded-md bg-white/[0.05] border border-white/[0.06] text-[10.5px] font-mono tabular-nums text-white/58 inline-flex items-center leading-none">
+                          <span className="h-5 px-1.5 rounded-md bg-ink/[0.05] border border-(--border-subtle) text-[10.5px] font-mono tabular-nums text-(color:--text-secondary) inline-flex items-center leading-none">
                             {world.versionName}
                           </span>
                         )}
 
                         {world.cheatsEnabled && (
-                          <span className="h-5 px-1.5 rounded-md bg-white/[0.045] border border-white/[0.06] text-[10.5px] text-white/48 inline-flex items-center gap-1 leading-none">
+                          <span className="h-5 px-1.5 rounded-md bg-ink/[0.045] border border-(--border-subtle) text-[10.5px] text-(color:--text-muted) inline-flex items-center gap-1 leading-none">
                             <Terminal className="w-2.5 h-2.5 opacity-70" />
                             <span>{t("worldsCheats")}</span>
                           </span>
                         )}
 
                         {world.datapackCount > 0 && (
-                          <span className="h-5 px-1.5 rounded-md bg-white/[0.045] border border-white/[0.06] text-[10.5px] text-white/50 inline-flex items-center gap-1 leading-none font-mono tabular-nums">
+                          <span className="h-5 px-1.5 rounded-md bg-ink/[0.045] border border-(--border-subtle) text-[10.5px] text-(color:--text-muted) inline-flex items-center gap-1 leading-none font-mono tabular-nums">
                             <Layers className="w-2.5 h-2.5 opacity-70" />
                             <span>{world.datapackCount}</span>
                           </span>
@@ -985,14 +954,14 @@ export function WorldsTab({ instance, activeAccount, mods, sectionActions }: Wor
                       </div>
 
                       {/* Secondary metadata line */}
-                      <div className="mt-2 flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-white/38 tabular-nums">
+                      <div className="mt-2 flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-(color:--text-muted)/80 tabular-nums">
                         <span className="inline-flex items-center gap-1 font-mono">
                           <HardDrive className="w-2.5 h-2.5 opacity-70" />
                           {formatFileSize(world.sizeBytes)}
                         </span>
                         {lastPlayedIso && (
                           <>
-                            <span className="text-white/20">·</span>
+                            <span className="text-(color:--text-subtle)">·</span>
                             <span>{formatRelativeDate(lastPlayedIso, lang)}</span>
                           </>
                         )}
@@ -1001,12 +970,12 @@ export function WorldsTab({ instance, activeAccount, mods, sectionActions }: Wor
                   </div>
 
                   {/* Bottom action bar */}
-                  <div className="relative pt-2.5 border-t border-white/[0.06] flex items-center justify-between gap-2">
+                  <div className="relative pt-2.5 border-t border-(--border-subtle) flex items-center justify-between gap-2">
                     <button
                       type="button"
                       disabled={Boolean(activeSession)}
                       onClick={() => handleQuickPlay(world)}
-                      className="h-7.5 px-3 rounded-xl bg-accent hover:bg-accent-hover active:bg-accent-active text-on-accent text-[12px] font-medium btn-bevel flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
+                      className="h-7.5 px-3 rounded-lg bg-accent hover:bg-accent-hover active:bg-accent-active text-on-accent text-[12px] font-medium btn-bevel flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
                     >
                       <Play className="w-3 h-3 fill-current" />
                       <span>{t("worldsQuickPlay")}</span>
@@ -1018,12 +987,12 @@ export function WorldsTab({ instance, activeAccount, mods, sectionActions }: Wor
                         disabled={Boolean(backingUpFolder)}
                         onClick={() => void handleBackupWorld(world)}
                         title={t("worldsBackup")}
-                        className="h-7.5 px-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.065] text-[11.5px] text-white/75 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45"
+                        className="h-7.5 px-2.5 rounded-lg bg-ink/[0.05] hover:bg-ink/[0.1] border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45"
                       >
                         {isBackingUp ? (
                           <Loader2 className="w-3 h-3 animate-spin" />
                         ) : (
-                          <Archive className="w-3 h-3 text-white/55" />
+                          <Archive className="w-3 h-3 text-(color:--text-muted)" />
                         )}
                         <span className="hidden @[340px]:inline">
                           {isBackingUp
@@ -1038,7 +1007,7 @@ export function WorldsTab({ instance, activeAccount, mods, sectionActions }: Wor
                           onClick={() => void handleCopySeed(world)}
                           title={`${t("worldsCopySeed")}: ${world.seed}`}
                           aria-label={t("worldsCopySeed")}
-                          className="w-7.5 h-7.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-white/48 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                          className="w-7.5 h-7.5 rounded-lg bg-ink/[0.04] hover:bg-ink/[0.1] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
                         >
                           {seedCopied ? (
                             <Check className="w-3.5 h-3.5 text-accent-text" />
@@ -1057,7 +1026,7 @@ export function WorldsTab({ instance, activeAccount, mods, sectionActions }: Wor
                         }
                         title={t("worldsOpenFolder")}
                         aria-label={t("worldsOpenFolder")}
-                        className="w-7.5 h-7.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-white/48 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                        className="w-7.5 h-7.5 rounded-lg bg-ink/[0.04] hover:bg-ink/[0.1] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <FolderOpen className="w-3.5 h-3.5" />
                       </button>
@@ -1068,9 +1037,9 @@ export function WorldsTab({ instance, activeAccount, mods, sectionActions }: Wor
                         title={t("worldsDeleteTitle")}
                         confirmTitle={t("worldsDeleteConfirm")}
                         icon={<Trash2 className="w-3.5 h-3.5" />}
-                        sizeClass="w-7.5 h-7.5 rounded-xl"
-                        className="bg-white/[0.04] hover:bg-red-500/14 text-white/35 hover:text-red-400"
-                        confirmClassName="bg-red-500/24 border border-red-400/50 text-red-200 hover:bg-red-500/35 scale-[1.04]"
+                        sizeClass="w-7.5 h-7.5 rounded-lg"
+                        className="bg-ink/[0.04] hover:bg-red-500/12 text-(color:--text-muted)/75 hover:text-tone-danger-icon"
+                        confirmClassName="bg-red-500/20 border border-red-500/45 text-tone-danger-strong hover:bg-red-500/30 scale-[1.04]"
                       />
                     </div>
                   </div>

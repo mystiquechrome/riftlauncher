@@ -1,4 +1,76 @@
+import fabricIcon from "@/assets/loaders/fabric.png";
+import forgeIcon from "@/assets/loaders/forge.png";
+import neoForgeIcon from "@/assets/loaders/neoforge.png";
+import quiltIcon from "@/assets/loaders/quilt.png";
+import vanillaIcon from "@/assets/loaders/vanilla.png";
 import type { ModLoader } from "@/shared/types";
+
+export interface LoaderVisual {
+  label: string;
+  icon: string;
+  /** Default brand accent color for the loader. */
+  accent: string;
+  /** Subtle squircle background tint used in InstanceAvatar by default. */
+  bg: string;
+}
+
+export const LOADER_VISUALS: Record<ModLoader, LoaderVisual> = {
+  vanilla: {
+    label: "Vanilla",
+    icon: vanillaIcon,
+    accent: "#62b44b",
+    bg: "#62b44b2a",
+  },
+  fabric: {
+    label: "Fabric",
+    icon: fabricIcon,
+    accent: "#c8b8a6",
+    bg: "#c8b8a626",
+  },
+  forge: {
+    label: "Forge",
+    icon: forgeIcon,
+    accent: "#8b95a5",
+    bg: "#8b95a52a",
+  },
+  neoforge: {
+    label: "NeoForge",
+    icon: neoForgeIcon,
+    accent: "#dc895c",
+    bg: "#dc895c2a",
+  },
+  quilt: {
+    label: "Quilt",
+    icon: quiltIcon,
+    accent: "#a86bff",
+    bg: "#a86bff28",
+  },
+};
+
+const LEGACY_DEFAULT_ACCENTS = new Set(["#46c97f", "#4ade80"]);
+
+export function isLegacyDefaultAccent(accent?: string | null): boolean {
+  if (!accent) return true;
+  return LEGACY_DEFAULT_ACCENTS.has(accent.trim().toLowerCase());
+}
+
+export function isDefaultLoaderAccent(accent?: string | null): boolean {
+  if (!accent) return true;
+  const norm = accent.trim().toLowerCase();
+  if (LEGACY_DEFAULT_ACCENTS.has(norm)) return true;
+  return Object.values(LOADER_VISUALS).some(
+    (v) => v.accent.toLowerCase() === norm
+  );
+}
+
+/** Returns the effective accent color, mapping empty or legacy default green to the loader's brand color. */
+export function resolveLoaderAccent(
+  loader: ModLoader,
+  iconAccent?: string | null
+): string {
+  const visual = LOADER_VISUALS[loader] ?? LOADER_VISUALS.vanilla;
+  return isLegacyDefaultAccent(iconAccent) ? visual.accent : iconAccent!;
+}
 
 interface LoaderIconProps {
   loader: ModLoader;
@@ -6,48 +78,14 @@ interface LoaderIconProps {
 }
 
 export function LoaderIcon({ loader, className = "w-5 h-5" }: LoaderIconProps) {
-  switch (loader) {
-    case "neoforge":
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M4 17l3-9 5 4 5-4 3 9" />
-          <path d="M7 17h10" />
-          <circle cx="9.5" cy="13.5" r="0.8" fill="currentColor" />
-          <circle cx="14.5" cy="13.5" r="0.8" fill="currentColor" />
-        </svg>
-      );
-    case "fabric":
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M5 17.5V6.5a2 2 0 0 1 2-2h10v13H7a2 2 0 0 0-2 2Z" />
-          <path d="M5 17.5a2 2 0 0 1 2-2h10" />
-          <path d="M9 8.5h5" />
-          <path d="M9 12h3.5" />
-        </svg>
-      );
-    case "forge":
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M4 8h16v3c0 2-2 3-4 3h-1v4h3v2H6v-2h3v-4H8c-2 0-4-1-4-3V8Z" />
-        </svg>
-      );
-    case "quilt":
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="4" y="4" width="7" height="7" rx="1.5" />
-          <rect x="13" y="4" width="7" height="7" rx="1.5" />
-          <rect x="4" y="13" width="7" height="7" rx="1.5" />
-          <path d="M13 13h7v7h-7z" />
-        </svg>
-      );
-    default:
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Z" />
-          <path d="M12 12l8-4.5" />
-          <path d="M12 12v9" />
-          <path d="M12 12L4 7.5" />
-        </svg>
-      );
-  }
+  const visual = LOADER_VISUALS[loader] ?? LOADER_VISUALS.vanilla;
+  return (
+    <img
+      src={visual.icon}
+      alt=""
+      draggable={false}
+      aria-hidden="true"
+      className={`${className} shrink-0 object-contain select-none pointer-events-none`}
+    />
+  );
 }

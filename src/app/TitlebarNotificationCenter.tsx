@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { BellIcon } from "@solar-icons/react/linear/bell";
 import { ArrowUpCircle, Check, Copy, Loader2, X } from "@/shared/ui/icons";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { riftApi } from "@/shared/api/rift";
-import { useLauncherStore, useT, type ToastItem } from "@/app/store";
+import { useLauncherStore, useT } from "@/app/store";
 import { useUpdaterStore } from "@/shared/updater/updaterStore";
 import { useSocialStore } from "@/features/players/socialStore";
 import { formatShortRelativeTime } from "@/features/players/time";
@@ -15,6 +15,7 @@ import type { DirectMessage, PlayerProfile } from "@/features/players/types";
 
 interface TitlebarNotificationCenterProps {
   isZoomHudShown: boolean;
+  searchOpen: boolean;
   onInspectError: (item: { id: string; message: string; detail?: string }) => void;
   onCopyText: (text: string) => void;
 }
@@ -50,6 +51,7 @@ function MiniPlayerAvatar({
 
 export function TitlebarNotificationCenter({
   isZoomHudShown,
+  searchOpen,
   onInspectError,
   onCopyText,
 }: TitlebarNotificationCenterProps) {
@@ -99,7 +101,7 @@ export function TitlebarNotificationCenter({
   const { updateAllMutation: updateAllCompanionMutation } = useCompanionMutations();
   const outdatedCompanionCount = companionOverview?.outdatedInstanceIds.length ?? 0;
 
-  const triggerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
   // Avoid flashing "connecting..." during fast cold-start handshakes, while
@@ -119,21 +121,10 @@ export function TitlebarNotificationCenter({
   const showConnectingStatus = !showOfflineStatus && showConnectingBadge;
   const showConnectionStatus = showOfflineStatus || showConnectingStatus;
 
-  // Smooth fade-out buffer for transient titlebar toasts
-  const latestToast = !notificationCenterOpen
+  const renderedToast = !notificationCenterOpen && !searchOpen
     ? (toasts[toasts.length - 1] ?? null)
     : null;
-  const [renderedToast, setRenderedToast] = useState<ToastItem | null>(null);
   const extraQueueCount = Math.max(0, toasts.length - 1);
-
-  useEffect(() => {
-    if (latestToast) {
-      setRenderedToast(latestToast);
-      return;
-    }
-    const timer = window.setTimeout(() => setRenderedToast(null), 150);
-    return () => window.clearTimeout(timer);
-  }, [latestToast]);
 
   // Refresh relative timestamps while Notification Center is open
   const [, setTimeTick] = useState(0);
@@ -300,39 +291,32 @@ export function TitlebarNotificationCenter({
     }
   };
 
-  const isToastVisible = Boolean(latestToast);
-  const showToastSlot = Boolean(renderedToast) && !notificationCenterOpen;
 
   const hasAnyCenterContent =
+    isUpdaterVisibleInTitlebar ||
     unreadConversations.length > 0 ||
     incomingRequests.length > 0 ||
     activityItems.length > 0;
 
   return (
     <>
-      {/* Centered minimal status slot in titlebar */}
-      <div
-        ref={triggerRef}
-        className={`pointer-events-none absolute inset-0 z-40 flex items-center justify-center px-[max(116px,calc(120px/var(--app-zoom,1)))] transition-opacity duration-150 ${
-          isZoomHudShown ? "opacity-0" : "opacity-100"
-        }`}
-      >
-        {showToastSlot && renderedToast ? (
+      <div className="pointer-events-none absolute inset-y-0 inset-x-[26%] flex items-center justify-center">
+        {renderedToast ? (
           renderedToast.tone === "error" ? (
             <div
               key={renderedToast.id}
-              className={`toast-enter status-error-group h-7 px-3 rounded-full text-red-300/95 text-[12.5px] font-medium flex items-center gap-1.5 max-w-[min(520px,100%)] transition-colors ${
-                isToastVisible && !isZoomHudShown
+              className={`toast-enter status-error-group h-7 px-3 rounded-full text-tone-danger text-[12.5px] font-medium flex items-center gap-1.5 max-w-[min(520px,100%)] transition-colors ${
+                !isZoomHudShown
                   ? "pointer-events-auto"
                   : "pointer-events-none"
               }`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-tone-danger-icon shrink-0" />
               <button
                 type="button"
                 onClick={() => onInspectError(renderedToast)}
                 title={t("details")}
-                className="truncate leading-none hover:text-red-200 transition-colors cursor-pointer min-w-0"
+                className="truncate leading-none hover:text-tone-danger-strong transition-colors cursor-pointer min-w-0"
               >
                 {renderedToast.message}
               </button>
@@ -340,17 +324,17 @@ export function TitlebarNotificationCenter({
                 <button
                   type="button"
                   onClick={toggleNotificationCenter}
-                  className="h-4 px-1.5 rounded-full bg-red-400/15 hover:bg-red-400/25 text-[10.5px] font-semibold tabular-nums text-red-200 inline-flex items-center transition-colors cursor-pointer shrink-0"
+                  className="h-4 px-1.5 rounded-full bg-red-500/15 hover:bg-red-500/25 text-[10.5px] font-semibold tabular-nums text-tone-danger-strong inline-flex items-center transition-colors cursor-pointer shrink-0"
                 >
                   +{extraQueueCount}
                 </button>
               )}
               <div className="status-error-actions flex items-center gap-1 shrink-0">
-                <span className="w-px h-3 bg-red-300/20 mx-0.5 shrink-0" />
+                <span className="w-px h-3 bg-red-500/25 mx-0.5 shrink-0" />
                 <button
                   type="button"
                   onClick={() => onInspectError(renderedToast)}
-                  className="h-5 px-1.5 rounded-md hover:bg-red-400/15 text-[11.5px] font-normal text-red-300/80 hover:text-red-100 transition-colors cursor-pointer shrink-0"
+                  className="h-5 px-1.5 rounded-full hover:bg-red-500/15 text-[11.5px] font-normal text-tone-danger/85 hover:text-tone-danger-strong transition-colors cursor-pointer shrink-0"
                 >
                   {t("details")}
                 </button>
@@ -361,7 +345,7 @@ export function TitlebarNotificationCenter({
                   }
                   title={t("copy")}
                   aria-label={t("copy")}
-                  className="w-5 h-5 rounded-md hover:bg-red-400/15 flex items-center justify-center text-red-300/65 hover:text-red-100 transition-colors cursor-pointer shrink-0"
+                  className="w-5 h-5 rounded-full hover:bg-red-500/15 flex items-center justify-center text-tone-danger/75 hover:text-tone-danger-strong transition-colors cursor-pointer shrink-0"
                 >
                   <Copy className="w-3 h-3" />
                 </button>
@@ -371,7 +355,7 @@ export function TitlebarNotificationCenter({
                 onClick={() => dismissToast(renderedToast.id)}
                 title={t("dismiss")}
                 aria-label={t("dismiss")}
-                className="w-5 h-5 rounded-md hover:bg-red-400/15 flex items-center justify-center text-red-300/50 hover:text-red-100 transition-colors cursor-pointer shrink-0"
+                className="w-5 h-5 rounded-full hover:bg-red-500/15 flex items-center justify-center text-tone-danger/65 hover:text-tone-danger-strong transition-colors cursor-pointer shrink-0"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -393,8 +377,8 @@ export function TitlebarNotificationCenter({
                   toggleNotificationCenter();
                 }
               }}
-              className={`toast-enter h-7 px-2.5 rounded-full hover:bg-white/[0.06] text-[12.5px] flex items-center gap-2 max-w-[min(460px,100%)] transition-colors cursor-pointer ${
-                isToastVisible && !isZoomHudShown
+              className={`toast-enter h-7 px-2.5 rounded-full hover:bg-ink/[0.06] text-[12.5px] flex items-center gap-2 max-w-[min(460px,100%)] transition-colors cursor-pointer ${
+                !isZoomHudShown
                   ? "pointer-events-auto"
                   : "pointer-events-none"
               }`}
@@ -413,7 +397,7 @@ export function TitlebarNotificationCenter({
                 {renderedToast.message}
               </span>
               {extraQueueCount > 0 && (
-                <span className="h-4 px-1.5 rounded-full bg-white/[0.09] text-[10.5px] font-semibold tabular-nums text-(color:--text-secondary) inline-flex items-center shrink-0">
+                <span className="h-4 px-1.5 rounded-full bg-ink/[0.09] text-[10.5px] font-semibold tabular-nums text-(color:--text-secondary) inline-flex items-center shrink-0">
                   +{extraQueueCount}
                 </span>
               )}
@@ -424,199 +408,49 @@ export function TitlebarNotificationCenter({
               type="button"
               onClick={toggleNotificationCenter}
               title={t("notificationsTitle")}
-              className={`toast-enter h-7 px-3 rounded-full hover:bg-white/[0.06] text-[12.5px] font-medium text-(color:--text-primary) flex items-center gap-1.5 max-w-[min(460px,100%)] transition-colors cursor-pointer ${
-                isToastVisible && !isZoomHudShown
+              className={`toast-enter h-7 px-3 rounded-full hover:bg-ink/[0.06] text-[12.5px] font-medium text-(color:--text-primary) flex items-center gap-1.5 max-w-[min(460px,100%)] transition-colors cursor-pointer ${
+                !isZoomHudShown
                   ? "pointer-events-auto"
                   : "pointer-events-none"
               }`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-accent-text shrink-0" />
               <span className="truncate leading-none">
                 {renderedToast.message}
               </span>
               {extraQueueCount > 0 && (
-                <span className="h-4 px-1.5 rounded-full bg-white/[0.09] text-[10.5px] font-semibold tabular-nums text-(color:--text-secondary) inline-flex items-center shrink-0">
+                <span className="h-4 px-1.5 rounded-full bg-ink/[0.09] text-[10.5px] font-semibold tabular-nums text-(color:--text-secondary) inline-flex items-center shrink-0">
                   +{extraQueueCount}
                 </span>
               )}
             </button>
           )
-        ) : isUpdaterVisibleInTitlebar && updateVersion ? (
-          <div
-            className={`h-7 px-2.5 rounded-full text-[12.5px] font-medium flex items-center gap-2 max-w-[min(480px,100%)] transition-colors ${
-              notificationCenterOpen
-                ? "bg-white/[0.07] text-(color:--text-primary)"
-                : "text-(color:--text-primary) hover:bg-white/[0.06]"
-            } ${isZoomHudShown ? "pointer-events-none" : "pointer-events-auto"}`}
-          >
-            <button
-              type="button"
-              onClick={toggleNotificationCenter}
-              aria-expanded={notificationCenterOpen}
-              aria-label={t("notificationsTitle")}
-              className="flex items-center gap-1.5 min-w-0 cursor-pointer"
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full bg-accent shrink-0 ${
-                  updateStatus === "downloading" ||
-                  updateStatus === "installing"
-                    ? "animate-pulse"
-                    : ""
-                }`}
-              />
-              <span className="truncate leading-none">
-                {updateStatus === "downloading"
-                  ? updatePercent !== null
-                    ? `rift v${updateVersion} · ${updatePercent}%`
-                    : `rift v${updateVersion} · ${t("updateDownloading")}`
-                  : updateStatus === "installing" ||
-                      (updateStatus === "ready" && !updateWaitingForGame)
-                    ? `rift v${updateVersion} · ${t("notificationsRestartingShort")}`
-                    : `rift v${updateVersion}`}
-              </span>
-            </button>
-
-            {(updateStatus === "downloading" ||
-              updateStatus === "installing" ||
-              (updateStatus === "ready" && !updateWaitingForGame)) && (
-              <span className="w-11 h-1 rounded-full bg-(--bg-recessed) overflow-hidden shrink-0">
-                <span
-                  className="block h-full rounded-full bg-accent transition-[width] duration-150"
-                  style={{
-                    width:
-                      updatePercent !== null ? `${updatePercent}%` : "35%",
-                  }}
-                />
-              </span>
-            )}
-
-            {updateStatus === "available" && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleUpdateAction()}
-                  className="h-5 px-2 rounded-full bg-accent hover:bg-accent-hover text-on-accent text-[11px] font-semibold inline-flex items-center transition-colors cursor-pointer shrink-0"
-                >
-                  {updateCanAutoInstall
-                    ? t("updateInstallRestartBtn")
-                    : t("updateDownloadBtn")}
-                </button>
-                <button
-                  type="button"
-                  onClick={dismissUpdateBanner}
-                  title={t("dismiss")}
-                  aria-label={t("dismiss")}
-                  className="w-5 h-5 rounded-md hover:bg-white/[0.08] flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) transition-colors cursor-pointer shrink-0"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </>
-            )}
-
-            {updateStatus === "ready" && updateWaitingForGame && (
-              <button
-                type="button"
-                onClick={() => void handleUpdateAction()}
-                className="h-5 px-2 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-(color:--text-primary) text-[11px] font-medium inline-flex items-center transition-colors cursor-pointer shrink-0"
-              >
-                {t("updateRestartNowBtn")}
-              </button>
-            )}
-
-            {totalUnreadCount > 0 && !notificationCenterOpen && (
-              <button
-                type="button"
-                onClick={toggleNotificationCenter}
-                className={`h-4 min-w-[16px] px-1 rounded-full text-[10px] font-semibold tabular-nums inline-flex items-center justify-center shrink-0 cursor-pointer ${
-                  hasUnreadError
-                    ? "bg-red-400/20 text-red-200"
-                    : "bg-white/[0.09] text-(color:--text-secondary)"
-                }`}
-              >
-                {totalUnreadCount > 9 ? "9+" : totalUnreadCount}
-              </button>
-            )}
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={toggleNotificationCenter}
-            aria-expanded={notificationCenterOpen}
-            aria-label={t("notificationsTitle")}
-            title={
-              showOfflineStatus && connectionError && connectionError !== "offline"
-                ? `${t("connectionOffline")} — ${connectionError}`
-                : showOfflineStatus
-                  ? t("connectionOffline")
-                  : showConnectingStatus
-                    ? t("connectionConnecting")
-                    : t("notificationsTitle")
-            }
-            className={`h-7 px-3 rounded-full text-[13px] font-medium tracking-tight flex items-center gap-1.5 max-w-[min(460px,100%)] transition-colors cursor-pointer ${
-              notificationCenterOpen
-                ? "bg-white/[0.07] text-(color:--text-primary)"
-                : "text-(color:--text-secondary) hover:text-(color:--text-primary) hover:bg-white/[0.055]"
-            } ${isZoomHudShown ? "pointer-events-none" : "pointer-events-auto"}`}
-          >
-            <span className="shrink-0">rift</span>
-            {showOfflineStatus ? (
-              <>
-                <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                <span className="text-[11.5px] font-medium text-red-300/90 leading-none truncate">
-                  {t("connectionOffline")}
-                </span>
-              </>
-            ) : showConnectingStatus ? (
-              <>
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
-                <span className="text-[11.5px] font-medium text-(color:--text-muted) leading-none truncate">
-                  {t("connectionConnecting")}
-                </span>
-              </>
-            ) : null}
-            {totalUnreadCount > 0 && !notificationCenterOpen && (
-              <>
-                {!showConnectionStatus && (
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      hasUnreadError ? "bg-red-400" : "bg-accent"
-                    }`}
-                  />
-                )}
-                <span
-                  className={
-                    showConnectionStatus
-                      ? `h-4 min-w-[16px] px-1 rounded-full text-[10px] font-semibold tabular-nums inline-flex items-center justify-center shrink-0 ${
-                          hasUnreadError
-                            ? "bg-red-400/20 text-red-200"
-                            : "bg-white/[0.09] text-(color:--text-secondary)"
-                        }`
-                      : `text-[11px] tabular-nums leading-none ${
-                          hasUnreadError
-                            ? "text-red-300"
-                            : "text-(color:--text-muted)"
-                        }`
-                  }
-                >
-                  {totalUnreadCount > 99 ? "99+" : totalUnreadCount}
-                </span>
-              </>
-            )}
-          </button>
-        )}
+        ) : null}
       </div>
-
-      {/* Notification Center Popover */}
-      {notificationCenterOpen &&
-        createPortal(
+      <div className="relative">
+        <button
+          ref={triggerRef}
+          type="button"
+          onClick={toggleNotificationCenter}
+          className="titlebar-button"
+          aria-expanded={notificationCenterOpen}
+          aria-label={t("notificationsTitle") + (totalUnreadCount ? " (" + totalUnreadCount + ")" : "")}
+          title={showOfflineStatus ? t("connectionOffline") : showConnectingStatus
+            ? t("connectionConnecting") : t("notificationsTitle")}
+        >
+          <BellIcon size={18} />
+          {(totalUnreadCount > 0 || showConnectionStatus || isUpdaterVisibleInTitlebar) && (
+            <span className={`titlebar-dot ${hasUnreadError || showOfflineStatus
+              ? "bg-tone-danger-icon" : showConnectingStatus
+                ? "bg-tone-warn-icon animate-pulse" : "bg-accent-text"}`} />
+          )}
+        </button>
+        {notificationCenterOpen && (
           <div
             ref={panelRef}
             role="dialog"
             aria-label={t("notificationsTitle")}
-            style={{
-              top: "calc(max(2.25rem, calc(44px / var(--app-zoom, 1))) + 4px)",
-            }}
-            className="notification-center-enter fixed left-1/2 z-50 w-[356px] max-w-[calc(100vw-24px)] rounded-2xl bg-(--bg-elevated) border border-(--border-default) shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_20px_52px_rgba(0,0,0,0.62)] p-2.5 space-y-2"
+            className="titlebar-popover popover-enter absolute right-0 w-[356px] p-2 space-y-2"
           >
             {/* Header */}
             <div className="flex items-center justify-between gap-2 px-1.5 pt-0.5">
@@ -639,10 +473,34 @@ export function TitlebarNotificationCenter({
             outdatedCompanionCount > 0 ||
             showConnectionStatus ? (
               <ScrollArea className="max-h-[320px]" contentClassName="space-y-2">
+                {isUpdaterVisibleInTitlebar && updateVersion && (
+                  <div className="flex items-center gap-2 rounded-xl bg-ink/5 px-2.5 py-2 text-[12px]">
+                    <ArrowUpCircle size={16} className="shrink-0 text-accent-text" />
+                    <span className="min-w-0 flex-1 truncate">
+                      Rift v{updateVersion}
+                      {updateStatus === "downloading" && (updatePercent !== null
+                        ? ` · ${updatePercent}%` : ` · ${t("updateDownloading")}`)}
+                      {(updateStatus === "installing" || (updateStatus === "ready" && !updateWaitingForGame))
+                        && ` · ${t("notificationsRestartingShort")}`}
+                    </span>
+                    {(updateStatus === "available" || (updateStatus === "ready" && updateWaitingForGame)) && (
+                      <button type="button" onClick={() => void handleUpdateAction()}
+                        className="rounded-lg bg-accent px-2 py-1 text-[11px] font-medium text-on-accent cursor-pointer">
+                        {t(updateStatus === "ready" ? "updateRestartNowBtn"
+                          : updateCanAutoInstall ? "updateInstallRestartBtn" : "updateDownloadBtn")}
+                      </button>
+                    )}
+                    {updateStatus === "available" && (
+                      <button type="button" onClick={dismissUpdateBanner} aria-label={t("dismiss")} className="titlebar-button">
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+                )}
                 {/* Live Rift connection status */}
                 {showConnectionStatus && (
                   <div
-                    className={`rounded-xl px-2.5 py-2 flex items-center justify-between gap-2.5 border ${
+                    className={`rounded-[11px] px-2.5 py-2 flex items-center justify-between gap-2.5 border ${
                       showOfflineStatus
                         ? "bg-red-500/[0.07] border-red-400/20"
                         : "bg-amber-500/[0.07] border-amber-400/20"
@@ -679,7 +537,7 @@ export function TitlebarNotificationCenter({
                         type="button"
                         disabled={isRetryingConnection}
                         onClick={() => void retryConnection()}
-                        className="h-6.5 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-(color:--text-primary) text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                        className="h-6.5 px-2.5 rounded-lg bg-ink/[0.08] hover:bg-ink/[0.14] text-(color:--text-primary) text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
                       >
                         {isRetryingConnection && (
                           <Loader2 className="w-3 h-3 animate-spin" />
@@ -692,7 +550,7 @@ export function TitlebarNotificationCenter({
 
                 {/* Built-in Rift Companion mod updates */}
                 {outdatedCompanionCount > 0 && (
-                  <div className="rounded-xl bg-accent/[0.09] border border-accent-text/22 px-2.5 py-2 flex items-center justify-between gap-2.5">
+                  <div className="rounded-[11px] bg-accent/[0.09] border border-accent-text/22 px-2.5 py-2 flex items-center justify-between gap-2.5">
                     <div className="flex items-center gap-2 min-w-0">
                       <ArrowUpCircle className="w-4 h-4 text-accent-text shrink-0" />
                       <div className="min-w-0">
@@ -736,7 +594,7 @@ export function TitlebarNotificationCenter({
                     {incomingRequests.map((player) => (
                       <div
                         key={`req-${player.id}`}
-                        className="rounded-xl bg-(--bg-panel)/75 hover:bg-(--bg-panel) border border-(--border-subtle) px-2.5 py-2 flex items-center gap-2.5 transition-colors"
+                        className="rounded-[11px] bg-(--bg-panel)/75 hover:bg-(--bg-panel) border border-(--border-subtle) px-2.5 py-2 flex items-center gap-2.5 transition-colors"
                       >
                         <button
                           type="button"
@@ -787,7 +645,7 @@ export function TitlebarNotificationCenter({
                         key={`msg-${peer.id}`}
                         type="button"
                         onClick={() => handleOpenPlayerChat(peer.id)}
-                        className="w-full rounded-xl bg-(--bg-panel)/75 hover:bg-(--bg-panel) border border-(--border-subtle) px-2.5 py-2 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
+                        className="w-full rounded-[11px] bg-(--bg-panel)/75 hover:bg-(--bg-panel) border border-(--border-subtle) px-2.5 py-2 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
                       >
                         <MiniPlayerAvatar
                           avatarUrl={peer.customAvatarData || peer.skinHeadData}
@@ -836,10 +694,10 @@ export function TitlebarNotificationCenter({
                       return (
                         <div
                           key={item.id}
-                          className={`group rounded-xl px-2.5 py-2 flex items-start gap-2 transition-colors ${
+                          className={`group rounded-[11px] px-2.5 py-2 flex items-start gap-2 transition-colors ${
                             isError
-                              ? "bg-red-500/[0.05] border border-red-400/18 hover:bg-red-500/[0.08]"
-                              : "hover:bg-white/[0.04] border border-transparent"
+                              ? "bg-red-500/[0.06] border border-red-500/20 hover:bg-red-500/[0.09]"
+                              : "hover:bg-ink/[0.04] border border-transparent"
                           }`}
                         >
                           {isPlayerItem ? (
@@ -853,7 +711,7 @@ export function TitlebarNotificationCenter({
                           ) : (
                             <span
                               className={`w-1.5 h-1.5 rounded-full mt-[6px] shrink-0 ${
-                                isError ? "bg-red-400" : "bg-accent/80"
+                                isError ? "bg-tone-danger-icon" : "bg-accent-text/80"
                               }`}
                             />
                           )}
@@ -881,7 +739,7 @@ export function TitlebarNotificationCenter({
                               <span
                                 className={`text-[12px] truncate ${
                                   isError
-                                    ? "text-red-200 font-medium"
+                                    ? "text-tone-danger font-medium"
                                     : isPlayerItem
                                       ? "text-(color:--text-primary) font-semibold"
                                       : "text-(color:--text-primary)"
@@ -893,7 +751,7 @@ export function TitlebarNotificationCenter({
                               </span>
                               <div className="flex items-center gap-1 shrink-0">
                                 {item.count > 1 && (
-                                  <span className="h-4 px-1.5 rounded-md bg-white/[0.07] text-[10px] font-medium tabular-nums text-(color:--text-secondary) inline-flex items-center">
+                                  <span className="h-4 px-1.5 rounded-full bg-ink/[0.07] text-[10px] font-medium tabular-nums text-(color:--text-secondary) inline-flex items-center">
                                     ×{item.count}
                                   </span>
                                 )}
@@ -913,7 +771,7 @@ export function TitlebarNotificationCenter({
                             )}
 
                             {isError && item.detail && (
-                              <div className="text-[11px] font-mono text-red-200/60 truncate mt-0.5">
+                              <div className="text-[11px] font-mono text-tone-danger/70 truncate mt-0.5">
                                 {item.detail}
                               </div>
                             )}
@@ -928,7 +786,7 @@ export function TitlebarNotificationCenter({
                                 }
                                 title={t("copy")}
                                 aria-label={t("copy")}
-                                className="w-5 h-5 rounded-md hover:bg-red-400/15 flex items-center justify-center text-red-300/70 hover:text-red-100 cursor-pointer"
+                                className="w-5 h-5 rounded-md hover:bg-red-500/15 flex items-center justify-center text-tone-danger/75 hover:text-tone-danger-strong cursor-pointer"
                               >
                                 <Copy className="w-3 h-3" />
                               </button>
@@ -940,8 +798,8 @@ export function TitlebarNotificationCenter({
                               aria-label={t("dismiss")}
                               className={`w-5 h-5 rounded-md flex items-center justify-center cursor-pointer ${
                                 isError
-                                  ? "hover:bg-red-400/15 text-red-300/60 hover:text-red-100"
-                                  : "hover:bg-white/[0.08] text-(color:--text-muted) hover:text-(color:--text-primary)"
+                                  ? "hover:bg-red-500/15 text-tone-danger/70 hover:text-tone-danger-strong"
+                                  : "hover:bg-ink/[0.08] text-(color:--text-muted) hover:text-(color:--text-primary)"
                               }`}
                             >
                               <X className="w-3 h-3" />
@@ -958,9 +816,9 @@ export function TitlebarNotificationCenter({
                 {t("notificationsEmpty")}
               </div>
             )}
-          </div>,
-          document.body
+          </div>
         )}
+      </div>
     </>
   );
 }

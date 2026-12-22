@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -1170,6 +1170,20 @@ async fn run_download_queue(
     Ok(())
 }
 
+fn saturating_sub_atomic(counter: &AtomicU64, amount: u64) {
+    if amount == 0 {
+        return;
+    }
+    let mut cur = counter.load(Ordering::Relaxed);
+    loop {
+        let next = cur.saturating_sub(amount);
+        match counter.compare_exchange_weak(cur, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return,
+            Err(observed) => cur = observed,
+        }
+    }
+}
+
 async fn download_single_file(
     client: &reqwest::Client,
     task: &DownloadTask,
@@ -1191,64 +1205,53 @@ async fn download_single_file(
         }
 
         if attempt > 0 {
-            tokio::time::sleep(Duration::from_millis(350 * attempt as u64)).await;
+            crate::http_retry::sleep_with_cancel(
+                Duration::from_millis(500 * attempt as u64),
+                Some(cancel),
+            )
+            .await?;
         }
 
-        let resp = match client.get(&task.url).send().await {
-            Ok(r) => r,
-            Err(e) => {
-                last_err = Some(RiftError::Network(e));
-                continue;
+        let reported = AtomicU64::new(0);
+        let on_progress = |p: crate::http_retry::DownloadProgress| {
+            if let Some(counter) = bytes_counter {
+                let prev = reported.swap(p.downloaded_bytes, Ordering::Relaxed);
+                if p.downloaded_bytes >= prev {
+                    counter.fetch_add(p.downloaded_bytes - prev, Ordering::Relaxed);
+                } else {
+                    saturating_sub_atomic(counter, prev - p.downloaded_bytes);
+                }
             }
         };
 
-        if !resp.status().is_success() {
-            last_err = Some(RiftError::Launch(format!(
-                "HTTP {} downloading {}",
-                resp.status(),
-                task.label
-            )));
-            continue;
-        }
+        let dl_res = crate::http_retry::download_to_file_resumable(
+            client,
+            &task.url,
+            tmp_path,
+            task.size,
+            None,
+            Some(cancel),
+            &task.label,
+            false,
+            bytes_counter.is_some().then_some(&on_progress),
+        )
+        .await;
 
-        let mut resp = resp;
-        let mut file = File::create(tmp_path)?;
-        let mut hasher = Sha1::new();
-        let mut stream_err = None;
-
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                drop(file);
-                return Err(RiftError::Cancelled);
+        if let Err(err) = dl_res {
+            if let Some(counter) = bytes_counter {
+                let prev = reported.swap(0, Ordering::Relaxed);
+                saturating_sub_atomic(counter, prev);
             }
-            match resp.chunk().await {
-                Ok(Some(chunk)) => {
-                    file.write_all(&chunk)?;
-                    hasher.update(&chunk);
-                    if let Some(counter) = bytes_counter {
-                        counter.fetch_add(chunk.len() as u64, Ordering::Relaxed);
-                    }
-                }
-                Ok(None) => break,
-                Err(e) => {
-                    stream_err = Some(RiftError::Network(e));
-                    break;
-                }
-            }
+            return Err(err);
         }
-
-        if let Some(err) = stream_err {
-            drop(file);
-            last_err = Some(err);
-            continue;
-        }
-
-        file.flush()?;
-        drop(file);
 
         if let Some(expected_size) = task.size {
             let actual_size = std::fs::metadata(tmp_path)?.len();
             if actual_size != expected_size {
+                if let Some(counter) = bytes_counter {
+                    let prev = reported.swap(0, Ordering::Relaxed);
+                    saturating_sub_atomic(counter, prev);
+                }
                 last_err = Some(RiftError::Launch(format!(
                     "Size mismatch for {} (expected {} bytes, got {})",
                     task.label, expected_size, actual_size
@@ -1258,8 +1261,22 @@ async fn download_single_file(
         }
 
         if let Some(expected_sha1) = task.sha1.as_deref() {
+            let mut file = File::open(tmp_path)?;
+            let mut hasher = Sha1::new();
+            let mut buf = [0u8; 64 * 1024];
+            loop {
+                let n = file.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+            }
             let actual = format!("{:x}", hasher.finalize());
             if !actual.eq_ignore_ascii_case(expected_sha1) {
+                if let Some(counter) = bytes_counter {
+                    let prev = reported.swap(0, Ordering::Relaxed);
+                    saturating_sub_atomic(counter, prev);
+                }
                 last_err = Some(RiftError::Launch(format!(
                     "SHA-1 mismatch for {} (expected {}, got {})",
                     task.label, expected_sha1, actual

@@ -16,6 +16,40 @@ const UPDATER_PUBKEY_B64: &str =
 const WINDOWS_DIRECT_UPDATER_BASE: &str =
     "https://rift-api-production.up.railway.app/api/v1/updater/windows-direct/x86_64";
 
+#[cfg(windows)]
+const CHECK_MAX_ATTEMPTS: usize = 3;
+#[cfg(windows)]
+const CHECK_RETRY_DELAYS_SECS: [u64; 2] = [1, 3];
+#[cfg(windows)]
+const DOWNLOAD_CONNECT_TIMEOUT_SECS: u64 = 10;
+#[cfg(windows)]
+const DOWNLOAD_IDLE_TIMEOUT_SECS: u64 = 30;
+#[cfg(windows)]
+const DOWNLOAD_MAX_CONSECUTIVE_FAILURES: usize = 5;
+#[cfg(windows)]
+const DOWNLOAD_MAX_TOTAL_ATTEMPTS: usize = 15;
+#[cfg(windows)]
+const DOWNLOAD_RETRY_DELAYS_SECS: [u64; 5] = [2, 4, 8, 15, 20];
+#[cfg(windows)]
+const DOWNLOAD_PROGRESS_BYTES_FOR_RESET: u64 = 64 * 1024;
+
+#[cfg(windows)]
+fn is_retryable_status(status: reqwest::StatusCode) -> bool {
+    status.is_server_error()
+        || status == reqwest::StatusCode::REQUEST_TIMEOUT
+        || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+}
+
+#[cfg(windows)]
+fn parse_content_range_total(header_value: &str) -> Option<u64> {
+    let (_, total_part) = header_value.rsplit_once('/')?;
+    let trimmed = total_part.trim();
+    if trimmed == "*" {
+        return None;
+    }
+    trimmed.parse::<u64>().ok()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectUpdateInfo {
@@ -86,17 +120,10 @@ pub async fn check_direct_windows_update(
 
         let client = reqwest::Client::builder()
             .user_agent(format!("Rift/{current_version}"))
+            .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(20))
             .build()
             .map_err(|e| e.to_string())?;
-
-        let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
-        if resp.status() == reqwest::StatusCode::NO_CONTENT {
-            return Ok(None);
-        }
-        if !resp.status().is_success() {
-            return Err(format!("Updater endpoint returned HTTP {}", resp.status()));
-        }
 
         #[derive(Deserialize)]
         struct ServerManifest {
@@ -107,7 +134,67 @@ pub async fn check_direct_windows_update(
             signature: String,
         }
 
-        let manifest: ServerManifest = resp.json().await.map_err(|e| e.to_string())?;
+        let mut last_err = String::new();
+        let mut manifest: Option<ServerManifest> = None;
+
+        for attempt in 0..CHECK_MAX_ATTEMPTS {
+            let resp = match client.get(&url).send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    last_err = e.to_string();
+                    if attempt + 1 < CHECK_MAX_ATTEMPTS {
+                        tokio::time::sleep(std::time::Duration::from_secs(
+                            CHECK_RETRY_DELAYS_SECS[attempt],
+                        ))
+                        .await;
+                        continue;
+                    }
+                    return Err(last_err);
+                }
+            };
+
+            if resp.status() == reqwest::StatusCode::NO_CONTENT {
+                return Ok(None);
+            }
+            if !resp.status().is_success() {
+                let status = resp.status();
+                last_err = format!("Updater endpoint returned HTTP {status}");
+                if is_retryable_status(status) && attempt + 1 < CHECK_MAX_ATTEMPTS {
+                    tokio::time::sleep(std::time::Duration::from_secs(
+                        CHECK_RETRY_DELAYS_SECS[attempt],
+                    ))
+                    .await;
+                    continue;
+                }
+                return Err(last_err);
+            }
+
+            match resp.json::<ServerManifest>().await {
+                Ok(parsed) => {
+                    manifest = Some(parsed);
+                    break;
+                }
+                Err(e) => {
+                    last_err = e.to_string();
+                    if attempt + 1 < CHECK_MAX_ATTEMPTS {
+                        tokio::time::sleep(std::time::Duration::from_secs(
+                            CHECK_RETRY_DELAYS_SECS[attempt],
+                        ))
+                        .await;
+                        continue;
+                    }
+                    return Err(last_err);
+                }
+            }
+        }
+
+        let manifest = manifest.ok_or_else(|| {
+            if last_err.is_empty() {
+                "Failed to check for updates".to_string()
+            } else {
+                last_err
+            }
+        })?;
         if manifest.url.trim().is_empty() || manifest.signature.trim().is_empty() {
             return Ok(None);
         }
@@ -142,49 +229,246 @@ pub async fn download_direct_windows_update(
         let current_version = app.package_info().version.to_string();
         let client = reqwest::Client::builder()
             .user_agent(format!("Rift/{current_version}"))
-            .timeout(std::time::Duration::from_secs(300))
+            .connect_timeout(std::time::Duration::from_secs(DOWNLOAD_CONNECT_TIMEOUT_SECS))
             .build()
             .map_err(|e| e.to_string())?;
 
-        let mut resp = client
-            .get(&info.url)
-            .send()
-            .await
-            .map_err(|e| format!("Failed to download update: {e}"))?;
-
-        if !resp.status().is_success() {
-            return Err(format!(
-                "Update download returned HTTP {}",
-                resp.status()
-            ));
-        }
-
-        let total_bytes = resp.content_length();
-        let mut compressed: Vec<u8> = Vec::with_capacity(total_bytes.unwrap_or(0) as usize);
+        let idle_timeout = std::time::Duration::from_secs(DOWNLOAD_IDLE_TIMEOUT_SECS);
+        let mut compressed: Vec<u8> = Vec::new();
         let mut downloaded_bytes: u64 = 0;
+        let mut total_bytes: Option<u64> = None;
+        let mut consecutive_failures: usize = 0;
+        let mut total_attempts: usize = 0;
+        let mut last_error: Option<String> = None;
+        let mut completed = false;
 
         let _ = app.emit(
             "rift://direct-update-progress",
             DirectUpdateProgressEvent {
                 downloaded_bytes: 0,
-                total_bytes,
+                total_bytes: None,
             },
         );
 
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| format!("Update stream error: {e}"))?
-        {
-            compressed.extend_from_slice(&chunk);
-            downloaded_bytes += chunk.len() as u64;
-            let _ = app.emit(
-                "rift://direct-update-progress",
-                DirectUpdateProgressEvent {
-                    downloaded_bytes,
-                    total_bytes,
-                },
-            );
+        while total_attempts < DOWNLOAD_MAX_TOTAL_ATTEMPTS {
+            total_attempts += 1;
+
+            let mut req = client.get(&info.url);
+            let requesting_resume = downloaded_bytes > 0;
+            if requesting_resume {
+                req = req.header(
+                    reqwest::header::RANGE,
+                    format!("bytes={downloaded_bytes}-"),
+                );
+            }
+
+            let mut resp = match tokio::time::timeout(idle_timeout, req.send()).await {
+                Ok(Ok(r)) => r,
+                Ok(Err(e)) => {
+                    last_error = Some(format!("Failed to download update: {e}"));
+                    consecutive_failures += 1;
+                    if consecutive_failures >= DOWNLOAD_MAX_CONSECUTIVE_FAILURES
+                        || total_attempts >= DOWNLOAD_MAX_TOTAL_ATTEMPTS
+                    {
+                        break;
+                    }
+                    let delay = DOWNLOAD_RETRY_DELAYS_SECS
+                        [(consecutive_failures - 1).min(DOWNLOAD_RETRY_DELAYS_SECS.len() - 1)];
+                    tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                    continue;
+                }
+                Err(_) => {
+                    last_error = Some("Update download connection timed out".to_string());
+                    consecutive_failures += 1;
+                    if consecutive_failures >= DOWNLOAD_MAX_CONSECUTIVE_FAILURES
+                        || total_attempts >= DOWNLOAD_MAX_TOTAL_ATTEMPTS
+                    {
+                        break;
+                    }
+                    let delay = DOWNLOAD_RETRY_DELAYS_SECS
+                        [(consecutive_failures - 1).min(DOWNLOAD_RETRY_DELAYS_SECS.len() - 1)];
+                    tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                    continue;
+                }
+            };
+
+            let status = resp.status();
+            if requesting_resume && status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                if total_bytes == Some(downloaded_bytes) {
+                    completed = true;
+                    break;
+                }
+                compressed.clear();
+                downloaded_bytes = 0;
+                total_bytes = None;
+                let _ = app.emit(
+                    "rift://direct-update-progress",
+                    DirectUpdateProgressEvent {
+                        downloaded_bytes: 0,
+                        total_bytes: None,
+                    },
+                );
+                consecutive_failures += 1;
+                if consecutive_failures >= DOWNLOAD_MAX_CONSECUTIVE_FAILURES
+                    || total_attempts >= DOWNLOAD_MAX_TOTAL_ATTEMPTS
+                {
+                    last_error = Some("Update download returned HTTP 416".to_string());
+                    break;
+                }
+                continue;
+            }
+
+            if !status.is_success() {
+                let err_msg = format!("Update download returned HTTP {status}");
+                if is_retryable_status(status)
+                    && consecutive_failures + 1 < DOWNLOAD_MAX_CONSECUTIVE_FAILURES
+                    && total_attempts < DOWNLOAD_MAX_TOTAL_ATTEMPTS
+                {
+                    last_error = Some(err_msg);
+                    consecutive_failures += 1;
+                    let delay = DOWNLOAD_RETRY_DELAYS_SECS
+                        [(consecutive_failures - 1).min(DOWNLOAD_RETRY_DELAYS_SECS.len() - 1)];
+                    tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                    continue;
+                }
+                return Err(err_msg);
+            }
+
+            if requesting_resume && status == reqwest::StatusCode::PARTIAL_CONTENT {
+                let expected_prefix = format!("bytes {downloaded_bytes}-");
+                let content_range = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.trim().to_string());
+
+                let valid_range = content_range
+                    .as_deref()
+                    .map(|cr| cr.starts_with(&expected_prefix))
+                    .unwrap_or(false);
+
+                if !valid_range {
+                    compressed.clear();
+                    downloaded_bytes = 0;
+                    total_bytes = None;
+                    let _ = app.emit(
+                        "rift://direct-update-progress",
+                        DirectUpdateProgressEvent {
+                            downloaded_bytes: 0,
+                            total_bytes: None,
+                        },
+                    );
+                    consecutive_failures += 1;
+                    if consecutive_failures >= DOWNLOAD_MAX_CONSECUTIVE_FAILURES
+                        || total_attempts >= DOWNLOAD_MAX_TOTAL_ATTEMPTS
+                    {
+                        last_error = Some("Server returned invalid Content-Range".to_string());
+                        break;
+                    }
+                    continue;
+                }
+
+                if let Some(cr) = content_range.as_deref() {
+                    if let Some(parsed_total) = parse_content_range_total(cr) {
+                        total_bytes = Some(parsed_total);
+                    }
+                }
+            } else {
+                // Fresh response (200 OK or server ignored Range): reset buffer cleanly.
+                if downloaded_bytes > 0 {
+                    compressed.clear();
+                    downloaded_bytes = 0;
+                }
+                total_bytes = resp.content_length();
+                if let Some(expected) = total_bytes {
+                    let cap = expected.min(512 * 1024 * 1024) as usize;
+                    if compressed.capacity() < cap {
+                        compressed.reserve(cap - compressed.capacity());
+                    }
+                }
+                let _ = app.emit(
+                    "rift://direct-update-progress",
+                    DirectUpdateProgressEvent {
+                        downloaded_bytes: 0,
+                        total_bytes,
+                    },
+                );
+            }
+
+            let mut attempt_bytes: u64 = 0;
+            let mut stream_err: Option<String> = None;
+
+            loop {
+                match tokio::time::timeout(idle_timeout, resp.chunk()).await {
+                    Ok(Ok(Some(chunk))) => {
+                        compressed.extend_from_slice(&chunk);
+                        let len = chunk.len() as u64;
+                        downloaded_bytes += len;
+                        attempt_bytes += len;
+                        let _ = app.emit(
+                            "rift://direct-update-progress",
+                            DirectUpdateProgressEvent {
+                                downloaded_bytes,
+                                total_bytes,
+                            },
+                        );
+                    }
+                    Ok(Ok(None)) => break,
+                    Ok(Err(e)) => {
+                        stream_err = Some(format!("Update stream error: {e}"));
+                        break;
+                    }
+                    Err(_) => {
+                        stream_err = Some("Update stream timed out".to_string());
+                        break;
+                    }
+                }
+            }
+
+            if stream_err.is_none() {
+                if let Some(expected) = total_bytes {
+                    if downloaded_bytes < expected {
+                        stream_err = Some(format!(
+                            "Update download incomplete ({downloaded_bytes}/{expected} bytes)"
+                        ));
+                    } else if downloaded_bytes > expected {
+                        compressed.clear();
+                        downloaded_bytes = 0;
+                        total_bytes = None;
+                        stream_err = Some("Update size changed during download".to_string());
+                    } else {
+                        completed = true;
+                        break;
+                    }
+                } else {
+                    completed = true;
+                    break;
+                }
+            }
+
+            last_error = stream_err;
+            if attempt_bytes >= DOWNLOAD_PROGRESS_BYTES_FOR_RESET {
+                consecutive_failures = 0;
+            } else {
+                consecutive_failures += 1;
+            }
+
+            if consecutive_failures >= DOWNLOAD_MAX_CONSECUTIVE_FAILURES
+                || total_attempts >= DOWNLOAD_MAX_TOTAL_ATTEMPTS
+            {
+                break;
+            }
+
+            let delay_idx = consecutive_failures
+                .saturating_sub(1)
+                .min(DOWNLOAD_RETRY_DELAYS_SECS.len() - 1);
+            let delay = DOWNLOAD_RETRY_DELAYS_SECS[delay_idx];
+            tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+        }
+
+        if !completed {
+            return Err(last_error
+                .unwrap_or_else(|| "Failed to download update after multiple attempts".to_string()));
         }
 
         // Verify Ed25519 minisign signature (exact same keypair as Tauri updater)

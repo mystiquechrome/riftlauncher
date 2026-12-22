@@ -10,6 +10,8 @@ import type {
   SharedModpack,
   WallComment,
   WallCursor,
+  WallDrawingStroke,
+  WallPosition,
   WallPost,
   WallPostImage,
 } from "@/features/players/types";
@@ -96,6 +98,7 @@ export interface BootstrapResponse {
   players: PlayerProfile[];
   packs: SharedModpack[];
   posts: WallPost[];
+  wallDrawings?: Record<string, WallDrawingStroke[]>;
   messages: DirectMessage[];
   pinnedMessageByPeer: Record<string, string>;
   equippedAccessories: EquippedAccessory[];
@@ -150,7 +153,21 @@ export type WsServerEvent =
     }
   | { type: "pack:shared"; payload: SharedModpack }
   | { type: "post:created"; payload: WallPost }
-  | { type: "post:updated"; payload: { postId: string; text: string; formattedHtml?: string | null } }
+  | { type: "post:moved"; payload: { postId: string; position: WallPosition | null } }
+  | {
+      type: "wall:drawing_updated";
+      payload: { playerId: string; strokes: WallDrawingStroke[] };
+    }
+  | {
+      type: "post:updated";
+      payload: {
+        postId: string;
+        text: string;
+        formattedHtml?: string | null;
+        images?: WallPostImage[];
+        videos?: MediaVideo[];
+      };
+    }
   | { type: "post:deleted"; payload: { postId: string } }
   | {
       type: "post:liked";
@@ -512,10 +529,52 @@ export const riftBackendApi = {
       token
     ),
 
-  editWallPost: (token: string, postId: string, text: string, formattedHtml?: string | null) =>
-    apiRequest<{ ok: boolean; text: string; formattedHtml?: string | null }>(
+  editWallPost: (
+    token: string,
+    postId: string,
+    text: string,
+    formattedHtml?: string | null,
+    images?: WallPostImage[],
+    videos?: MediaVideo[]
+  ) =>
+    apiRequest<{
+      ok: boolean;
+      text: string;
+      formattedHtml?: string | null;
+      images?: WallPostImage[];
+      videos?: MediaVideo[];
+    }>(
       `/api/v1/posts/${encodeURIComponent(postId)}`,
-      { method: "PATCH", body: JSON.stringify({ text, formattedHtml }) },
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          text,
+          formattedHtml,
+          ...(images !== undefined ? { images } : {}),
+          ...(videos !== undefined ? { videos } : {}),
+        }),
+      },
+      token
+    ),
+
+  moveWallPost: (token: string, postId: string, position: WallPosition | null) =>
+    apiRequest<{ ok: boolean }>(
+      `/api/v1/posts/${encodeURIComponent(postId)}/position`,
+      { method: "PATCH", body: JSON.stringify(position) },
+      token
+    ),
+
+  updateMyWallDrawing: (token: string, strokes: WallDrawingStroke[]) =>
+    apiRequest<{ ok: boolean }>(
+      "/api/v1/me/wall-drawing",
+      { method: "PUT", body: JSON.stringify({ strokes }) },
+      token
+    ),
+
+  getPlayerWallDrawing: (token: string, playerId: string) =>
+    apiRequest<{ strokes: WallDrawingStroke[] }>(
+      `/api/v1/players/${encodeURIComponent(playerId)}/wall-drawing`,
+      { method: "GET" },
       token
     ),
 

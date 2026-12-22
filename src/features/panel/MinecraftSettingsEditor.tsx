@@ -43,7 +43,7 @@ import { useLauncherStore, useT } from "@/app/store";
 import { RangeSlider } from "@/shared/ui/RangeSlider";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
-import { INPUT_BASE, INPUT_SM, SEGMENT_TRACK_SURFACE, segmentTabClass } from "@/shared/ui/ui";
+import { INPUT_SM, SEARCH_INPUT_BASE, SEGMENT_TRACK_SURFACE, segmentTabClass } from "@/shared/ui/ui";
 
 export interface MinecraftSettingsEditorProps {
   scope: "global" | "instance";
@@ -112,6 +112,14 @@ export function MinecraftSettingsEditor({
   const [activeCategory, setActiveCategory] = useState<McOptionCategory>("video");
   const [search, setSearch] = useState("");
   const [onlyConfigured, setOnlyConfigured] = useState(false);
+
+  const searchTarget = useLauncherStore((s) => s.searchTarget);
+  useEffect(() => {
+    if (scope !== "global" || searchTarget?.view !== "minecraft") return;
+    setOnlyConfigured(false);
+    setSearch(searchTarget.value);
+    useLauncherStore.setState({ searchTarget: null });
+  }, [scope, searchTarget]);
 
   // Interactive keybind recorder state
   const [recordingKey, setRecordingKey] = useState<string | null>(null);
@@ -329,7 +337,7 @@ export function MinecraftSettingsEditor({
           </span>
         )}
         {badge === "custom" && (
-          <span className="h-4 px-1.5 rounded bg-white/[0.08] text-white/75 text-[9.5px] font-medium uppercase tracking-wide inline-flex items-center">
+          <span className="h-4 px-1.5 rounded bg-ink/[0.08] text-(color:--text-secondary) text-[9.5px] font-medium uppercase tracking-wide inline-flex items-center">
             {t("mcSettingsCustomBadge")}
           </span>
         )}
@@ -355,7 +363,7 @@ export function MinecraftSettingsEditor({
                 ? t("mcSettingsRemoveFromPreset")
                 : t("mcSettingsResetDefault")
             }
-            className="w-5 h-5 rounded-md flex items-center justify-center text-white/35 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+            className="w-5 h-5 rounded-md flex items-center justify-center text-(color:--text-muted)/75 hover:text-(color:--text-primary) hover:bg-ink/[0.08] transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" />
           </button>
@@ -375,8 +383,8 @@ export function MinecraftSettingsEditor({
         key={def.key}
         className={`rounded-xl border p-3 space-y-2 transition-colors ${
           active
-            ? "bg-white/[0.032] border-white/[0.095]"
-            : "bg-white/[0.018] border-white/[0.055]"
+            ? "bg-ink/[0.032] border-(--border-default)"
+            : "bg-ink/[0.018] border-(--border-subtle)"
         } ${def.featured ? "@[640px]:col-span-2" : ""}`}
       >
         <div className="flex items-start justify-between gap-2">
@@ -393,10 +401,10 @@ export function MinecraftSettingsEditor({
                 title={isMuted ? "Unmute" : "Mute"}
                 className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                   isMuted
-                    ? "bg-white/[0.04] text-white/35 hover:text-white/70"
+                    ? "bg-ink/[0.04] text-(color:--text-muted)/75 hover:text-(color:--text-secondary)"
                     : active
                       ? "bg-accent/15 text-accent-text hover:bg-accent/22"
-                      : "bg-white/[0.05] text-white/60 hover:text-white"
+                      : "bg-ink/[0.05] text-(color:--text-secondary) hover:text-(color:--text-primary)"
                 }`}
               >
                 {isMuted ? (
@@ -413,14 +421,14 @@ export function MinecraftSettingsEditor({
                 )}
                 <span
                   className={`text-[12.5px] font-medium truncate ${
-                    active ? "text-(color:--text-primary)" : "text-white/75"
+                    active ? "text-(color:--text-primary)" : "text-(color:--text-secondary)"
                   }`}
                 >
                   {def.label[lang]}
                 </span>
               </div>
               {def.hint && (
-                <div className="text-[10.5px] text-white/35 truncate mt-0.5">
+                <div className="text-[10.5px] text-(color:--text-muted)/75 truncate mt-0.5">
                   {def.hint[lang]}
                 </div>
               )}
@@ -432,8 +440,8 @@ export function MinecraftSettingsEditor({
             <span
               className={`px-2 py-0.5 rounded-md text-[11.5px] font-semibold tabular-nums ${
                 active
-                  ? "bg-white/[0.08] text-(color:--text-primary)"
-                  : "bg-white/[0.04] text-white/55"
+                  ? "bg-ink/[0.08] text-(color:--text-primary)"
+                  : "bg-ink/[0.04] text-(color:--text-muted)"
               }`}
             >
               {def.formatDisplay(numericVal, lang)}
@@ -452,7 +460,7 @@ export function MinecraftSettingsEditor({
 
         {def.key === "fov" && (
           <div className="flex items-center justify-between gap-2 pt-0.5">
-            <span className="text-[10.5px] text-white/30 tabular-nums">30°</span>
+            <span className="text-[10.5px] text-(color:--text-muted)/70 tabular-nums">30°</span>
             <div className="flex flex-wrap items-center justify-center gap-1">
               {FOV_QUICK_PRESETS.map((deg) => {
                 const selected = numericVal === deg && active;
@@ -464,7 +472,7 @@ export function MinecraftSettingsEditor({
                     className={`h-5 px-2 rounded-md text-[10.5px] tabular-nums transition-colors cursor-pointer ${
                       selected
                         ? "bg-accent text-on-accent font-medium"
-                        : "bg-white/[0.045] hover:bg-white/[0.1] text-white/55 hover:text-white"
+                        : "bg-ink/[0.045] hover:bg-ink/[0.1] text-(color:--text-muted) hover:text-(color:--text-primary)"
                     }`}
                   >
                     {deg}°
@@ -472,7 +480,7 @@ export function MinecraftSettingsEditor({
                 );
               })}
             </div>
-            <span className="text-[10.5px] text-white/30 tabular-nums">110°</span>
+            <span className="text-[10.5px] text-(color:--text-muted)/70 tabular-nums">110°</span>
           </div>
         )}
       </div>
@@ -489,8 +497,8 @@ export function MinecraftSettingsEditor({
         key={def.key}
         className={`rounded-xl border p-3 flex flex-col justify-between gap-2.5 transition-colors ${
           active
-            ? "bg-white/[0.032] border-white/[0.095]"
-            : "bg-white/[0.018] border-white/[0.055]"
+            ? "bg-ink/[0.032] border-(--border-default)"
+            : "bg-ink/[0.018] border-(--border-subtle)"
         }`}
       >
         <div className="flex items-start justify-between gap-2">
@@ -501,14 +509,14 @@ export function MinecraftSettingsEditor({
               )}
               <span
                 className={`text-[12.5px] font-medium truncate ${
-                  active ? "text-(color:--text-primary)" : "text-white/75"
+                  active ? "text-(color:--text-primary)" : "text-(color:--text-secondary)"
                 }`}
               >
                 {def.label[lang]}
               </span>
             </div>
             {def.hint && (
-              <div className="text-[10.5px] text-white/35 truncate mt-0.5">
+              <div className="text-[10.5px] text-(color:--text-muted)/75 truncate mt-0.5">
                 {def.hint[lang]}
               </div>
             )}
@@ -516,7 +524,7 @@ export function MinecraftSettingsEditor({
           {renderBadgeAndReset(def.key, def.defaultRaw)}
         </div>
 
-        <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-(--bg-recessed) border border-white/[0.06]">
+        <div className={`flex items-center gap-0.5 ${SEGMENT_TRACK_SURFACE}`}>
           {def.choices.map((choice) => {
             const isSelected = normalized === choice.value;
             return (
@@ -525,12 +533,12 @@ export function MinecraftSettingsEditor({
                 type="button"
                 onClick={() => onSetOption(def.key, choice.value)}
                 title={choice.label[lang]}
-                className={`flex-1 min-w-0 h-7 px-2 rounded-md text-[11.5px] transition-colors cursor-pointer truncate ${
+                className={`flex-1 min-w-0 h-7 px-2 rounded-[9px] text-[11.5px] transition-colors cursor-pointer truncate ${
                   isSelected
                     ? active
                       ? "bg-(--bg-selected) text-(color:--text-primary) font-medium"
-                      : "bg-white/[0.08] text-white/80 font-medium"
-                    : "text-white/42 hover:text-white/80"
+                      : "bg-ink/[0.08] text-(color:--text-primary) font-medium"
+                    : "text-(color:--text-muted) hover:text-(color:--text-primary)"
                 }`}
               >
                 {choice.label[lang]}
@@ -552,8 +560,8 @@ export function MinecraftSettingsEditor({
         key={def.key}
         className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-3 transition-colors ${
           active
-            ? "bg-white/[0.032] border-white/[0.095]"
-            : "bg-white/[0.018] border-white/[0.055]"
+            ? "bg-ink/[0.032] border-(--border-default)"
+            : "bg-ink/[0.018] border-(--border-subtle)"
         }`}
       >
         <div className="min-w-0 flex-1">
@@ -563,14 +571,14 @@ export function MinecraftSettingsEditor({
             )}
             <span
               className={`text-[12.5px] font-medium truncate ${
-                active ? "text-(color:--text-primary)" : "text-white/75"
+                active ? "text-(color:--text-primary)" : "text-(color:--text-secondary)"
               }`}
             >
               {def.label[lang]}
             </span>
           </div>
           {def.hint && (
-            <div className="text-[10.5px] text-white/35 truncate mt-0.5">
+            <div className="text-[10.5px] text-(color:--text-muted)/75 truncate mt-0.5">
               {def.hint[lang]}
             </div>
           )}
@@ -598,13 +606,13 @@ export function MinecraftSettingsEditor({
         key={def.key}
         className={`rounded-xl border p-3 space-y-2.5 @[640px]:col-span-2 transition-colors ${
           active
-            ? "bg-white/[0.032] border-white/[0.095]"
-            : "bg-white/[0.018] border-white/[0.055]"
+            ? "bg-ink/[0.032] border-(--border-default)"
+            : "bg-ink/[0.018] border-(--border-subtle)"
         }`}
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <Globe className="w-3.5 h-3.5 text-white/45 shrink-0" />
+            <Globe className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 {active && (
@@ -615,7 +623,7 @@ export function MinecraftSettingsEditor({
                 </span>
               </div>
               {def.hint && (
-                <div className="text-[10.5px] text-white/35 mt-0.5">
+                <div className="text-[10.5px] text-(color:--text-muted)/75 mt-0.5">
                   {def.hint[lang]}
                 </div>
               )}
@@ -624,7 +632,7 @@ export function MinecraftSettingsEditor({
 
           <div className="flex items-center gap-1.5 shrink-0">
             {renderBadgeAndReset(def.key, def.defaultRaw)}
-            <span className="px-2 py-0.5 rounded-md bg-white/[0.06] text-[11px] font-mono text-white/80">
+            <span className="px-2 py-0.5 rounded-md bg-ink/[0.06] text-[11px] font-mono text-(color:--text-primary)">
               {currentVal}
             </span>
           </div>
@@ -642,8 +650,8 @@ export function MinecraftSettingsEditor({
                   selected
                     ? active
                       ? "bg-accent/18 border-accent/45 text-(color:--text-primary) font-medium"
-                      : "bg-white/[0.09] border-white/[0.15] text-white font-medium"
-                    : "bg-white/[0.025] border-white/[0.06] text-white/60 hover:bg-white/[0.07] hover:text-white"
+                      : "bg-ink/[0.09] border-(--border-default) text-(color:--text-primary) font-medium"
+                    : "bg-ink/[0.025] border-(--border-subtle) text-(color:--text-secondary) hover:bg-ink/[0.07] hover:text-(color:--text-primary)"
                 }`}
               >
                 {lp.label}
@@ -668,12 +676,12 @@ export function MinecraftSettingsEditor({
             onChange={(e) => setCustomLangInput(e.target.value)}
             placeholder={t("mcSettingsCustomLangPlaceholder")}
             spellCheck={false}
-            className="flex-1 max-w-[240px] h-7 px-2.5 rounded-lg bg-(--bg-recessed) border border-white/[0.07] text-[11.5px] font-mono text-(color:--text-primary) placeholder:text-white/28 focus:outline-none focus:border-white/22"
+            className="flex-1 max-w-[240px] h-7 px-2.5 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[11.5px] font-mono text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus:outline-none focus:border-(--border-strong)"
           />
           {customLangInput.trim() && (
             <button
               type="submit"
-              className="h-7 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-[11.5px] leading-none text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+              className="h-7 px-2.5 rounded-lg bg-ink/[0.08] hover:bg-ink/[0.14] text-[11.5px] leading-none text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer"
             >
               {t("mcSettingsAddBtn")}
             </button>
@@ -726,8 +734,8 @@ export function MinecraftSettingsEditor({
           isRecording
             ? "bg-accent/[0.09] border-accent/45"
             : active
-              ? "bg-white/[0.032] border-white/[0.09]"
-              : "bg-white/[0.018] border-white/[0.05]"
+              ? "bg-ink/[0.032] border-(--border-default)"
+              : "bg-ink/[0.018] border-(--border-subtle)"
         }`}
       >
         <div className="min-w-0 flex-1">
@@ -737,7 +745,7 @@ export function MinecraftSettingsEditor({
             )}
             <span
               className={`text-[12.5px] font-medium truncate ${
-                active ? "text-(color:--text-primary)" : "text-white/72"
+                active ? "text-(color:--text-primary)" : "text-(color:--text-secondary)"
               }`}
               title={key}
             >
@@ -746,14 +754,14 @@ export function MinecraftSettingsEditor({
             {hasConflict && (
               <span
                 title={`${t("mcSettingsKeyConflict")}: ${conflicts!.join(", ")}`}
-                className="inline-flex items-center gap-1 px-1.5 h-4 rounded bg-amber-400/12 border border-amber-400/30 text-[9.5px] text-amber-300 shrink-0"
+                className="inline-flex items-center gap-1 px-1.5 h-4 rounded bg-amber-500/12 border border-amber-500/30 text-[9.5px] text-tone-warn shrink-0"
               >
                 <AlertTriangle className="w-2.5 h-2.5" />
               </span>
             )}
           </div>
           {isModKey && (
-            <div className="text-[10px] font-mono text-white/30 truncate mt-0.5">
+            <div className="text-[10px] font-mono text-(color:--text-muted)/65 truncate mt-0.5">
               {key}
             </div>
           )}
@@ -766,7 +774,7 @@ export function MinecraftSettingsEditor({
             </span>
           )}
           {badge === "custom" && (
-            <span className="hidden @[500px]:inline-flex h-4 px-1.5 rounded bg-white/[0.08] text-white/75 text-[9.5px] font-medium uppercase tracking-wide items-center">
+            <span className="hidden @[500px]:inline-flex h-4 px-1.5 rounded bg-ink/[0.08] text-(color:--text-secondary) text-[9.5px] font-medium uppercase tracking-wide items-center">
               {t("mcSettingsCustomBadge")}
             </span>
           )}
@@ -780,12 +788,12 @@ export function MinecraftSettingsEditor({
               isRecording
                 ? "bg-accent text-on-accent border-transparent font-semibold animate-pulse"
                 : hasConflict
-                  ? "bg-amber-400/12 border-amber-400/40 text-amber-200 hover:bg-amber-400/18"
+                  ? "bg-amber-500/12 border-amber-500/30 text-tone-warn-strong hover:bg-amber-500/18"
                   : isUnbound
-                    ? "bg-(--bg-recessed) border-white/[0.07] text-white/35 hover:text-white/70 hover:border-white/[0.15]"
+                    ? "bg-(--bg-recessed) border-(--border-subtle) text-(color:--text-muted)/75 hover:text-(color:--text-secondary) hover:border-(--border-default)"
                     : active
-                      ? "bg-(--bg-selected) border-white/[0.16] text-(color:--text-primary) hover:border-white/[0.28]"
-                      : "bg-(--bg-control) border-white/[0.08] text-white/72 hover:bg-white/[0.08] hover:text-white"
+                      ? "bg-(--bg-selected) border-(--border-default) text-(color:--text-primary) hover:border-(--border-strong)"
+                      : "bg-(--bg-control) border-(--border-subtle) text-(color:--text-secondary) hover:bg-ink/[0.08] hover:text-(color:--text-primary)"
             }`}
           >
             {isRecording ? t("mcSettingsPressKey") : formatMcKeyLabel(rawVal, lang)}
@@ -798,7 +806,7 @@ export function MinecraftSettingsEditor({
               onClick={() => onSetOption(key, "key.keyboard.unknown")}
               title={t("mcSettingsUnbindKey")}
               aria-label={t("mcSettingsUnbindKey")}
-              className="w-6 h-6 rounded-md flex items-center justify-center text-white/30 hover:text-white hover:bg-white/[0.08] opacity-60 group-hover:opacity-100 transition-all cursor-pointer"
+              className="w-6 h-6 rounded-md flex items-center justify-center text-(color:--text-muted)/70 hover:text-(color:--text-primary) hover:bg-ink/[0.08] opacity-60 group-hover:opacity-100 transition-all cursor-pointer"
             >
               <X className="w-3 h-3" />
             </button>
@@ -825,7 +833,7 @@ export function MinecraftSettingsEditor({
                   ? t("mcSettingsRemoveFromPreset")
                   : t("mcSettingsResetDefault")
               }
-              className="w-6 h-6 rounded-md flex items-center justify-center text-white/35 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+              className="w-6 h-6 rounded-md flex items-center justify-center text-(color:--text-muted)/75 hover:text-(color:--text-primary) hover:bg-ink/[0.08] transition-colors cursor-pointer"
             >
               {isModKey ? (
                 <Trash2 className="w-3 h-3" />
@@ -956,7 +964,7 @@ export function MinecraftSettingsEditor({
                       className={`text-[10px] font-mono tabular-nums px-1 rounded shrink-0 ${
                         isActive
                           ? "bg-accent/20 text-accent-text"
-                          : "bg-white/[0.06] text-white/45"
+                          : "bg-ink/[0.06] text-(color:--text-muted)"
                       }`}
                     >
                       {count}
@@ -970,20 +978,20 @@ export function MinecraftSettingsEditor({
           {/* Search & Configured filter */}
           <div className="w-full max-w-[440px] @[1080px]:w-auto @[1080px]:max-w-none flex items-center justify-center @[1080px]:justify-end gap-1.5 shrink-0">
             <div className="relative flex-1 min-w-0 @[1080px]:w-[208px] @[1140px]:w-[236px] @[1080px]:flex-initial">
-              <Search className="w-3.5 h-3.5 text-white/35 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-(color:--text-muted)/75 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t("mcSettingsSearchPlaceholder")}
-                className={`w-full ${INPUT_BASE} pl-8 pr-7 text-[12px]`}
+                className={`w-full ${SEARCH_INPUT_BASE} pl-8 pr-7 text-[12px]`}
               />
               {search && (
                 <button
                   type="button"
                   onClick={() => setSearch("")}
                   aria-label={t("clear")}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-white/35 hover:text-white cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-(color:--text-muted)/75 hover:text-(color:--text-primary) cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -993,10 +1001,10 @@ export function MinecraftSettingsEditor({
             <button
               type="button"
               onClick={() => setOnlyConfigured((v) => !v)}
-              className={`h-9 px-2.5 rounded-[10px] border text-[11.5px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+              className={`h-9 px-2.5 rounded-xl border text-[11.5px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
                 onlyConfigured
                   ? "bg-accent/15 border-accent/35 text-accent-text"
-                  : "bg-(--bg-recessed) border-white/[0.075] text-(color:--text-muted) hover:text-(color:--text-primary)"
+                  : "bg-(--bg-recessed) border-(--border-subtle) text-(color:--text-muted) hover:text-(color:--text-primary)"
               }`}
             >
               <span>{t("mcSettingsFilterModified")}</span>
@@ -1019,14 +1027,14 @@ export function MinecraftSettingsEditor({
         {topSlot}
         {/* Helpful empty-state hint for instances without options.txt yet */}
         {scope === "instance" && !fileExists && totalConfigured === 0 && (
-          <div className="rounded-xl bg-white/[0.025] border border-white/[0.06] px-3 py-2 text-[11.5px] text-white/50">
+          <div className="rounded-xl bg-ink/[0.025] border border-(--border-subtle) px-3 py-2 text-[11.5px] text-(color:--text-muted)">
             {t("mcSettingsEmptyFileHint")}
           </div>
         )}
         {isSearching && searchResults ? (
           searchResults.total === 0 ? (
             <div className="py-12 text-center space-y-2">
-              <div className="text-[12.5px] text-white/45">
+              <div className="text-[12.5px] text-(color:--text-muted)">
                 {t("mcSettingsNoMatches")}
               </div>
               <button
@@ -1053,7 +1061,7 @@ export function MinecraftSettingsEditor({
               {(searchResults.matchedKeybinds.length > 0 ||
                 searchResults.matchedModKeys.length > 0) && (
                 <div className="space-y-2">
-                  <div className="text-[10.5px] font-medium uppercase tracking-wider text-white/38 px-0.5">
+                  <div className="text-[10.5px] font-medium uppercase tracking-wider text-(color:--text-muted)/80 px-0.5">
                     {t("mcSettingsCatKeybinds")}
                   </div>
                   <div className="grid grid-cols-1 @[720px]:grid-cols-2 gap-1.5">
@@ -1069,28 +1077,28 @@ export function MinecraftSettingsEditor({
 
               {searchResults.matchedExtraRaw.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="text-[10.5px] font-medium uppercase tracking-wider text-white/38 px-0.5">
+                  <div className="text-[10.5px] font-medium uppercase tracking-wider text-(color:--text-muted)/80 px-0.5">
                     options.txt
                   </div>
                   {searchResults.matchedExtraRaw.map((k) => (
                     <div
                       key={k}
-                      className="rounded-xl bg-white/[0.025] border border-white/[0.065] px-3 py-2 flex items-center gap-2"
+                      className="rounded-xl bg-ink/[0.025] border border-(--border-subtle) px-3 py-2 flex items-center gap-2"
                     >
-                      <span className="text-[12px] font-mono text-white/75 truncate flex-1">
+                      <span className="text-[12px] font-mono text-(color:--text-secondary) truncate flex-1">
                         {k}
                       </span>
                       <input
                         type="text"
                         value={effectiveOptions[k] ?? ""}
                         onChange={(e) => onSetOption(k, e.target.value)}
-                        className="w-28 @[440px]:w-40 @[560px]:w-56 h-7 px-2 rounded-lg bg-(--bg-recessed) border border-white/[0.08] text-[12px] font-mono text-(color:--text-primary) focus:outline-none focus:border-white/24"
+                        className="w-28 @[440px]:w-40 @[560px]:w-56 h-7 px-2 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[12px] font-mono text-(color:--text-primary) focus:outline-none focus:border-(--border-strong)"
                       />
                       <button
                         type="button"
                         onClick={() => onRemoveOption(k)}
                         aria-label={t("delete")}
-                        className="w-7 h-7 rounded-lg flex items-center justify-center text-white/35 hover:text-red-400 hover:bg-red-500/12 cursor-pointer"
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted)/75 hover:text-tone-danger-icon hover:bg-red-500/12 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1105,7 +1113,7 @@ export function MinecraftSettingsEditor({
           activeCategory === "interface" ? (
           currentCategoryOptions.length === 0 ? (
             <div className="py-12 text-center space-y-2">
-              <div className="text-[12.5px] text-white/45">
+              <div className="text-[12.5px] text-(color:--text-muted)">
                 {t("mcSettingsNoMatches")}
               </div>
               {onlyConfigured && (
@@ -1126,7 +1134,7 @@ export function MinecraftSettingsEditor({
         ) : activeCategory === "audio" ? (
           currentCategoryOptions.length === 0 ? (
             <div className="py-12 text-center space-y-2">
-              <div className="text-[12.5px] text-white/45">
+              <div className="text-[12.5px] text-(color:--text-muted)">
                 {t("mcSettingsNoMatches")}
               </div>
               {onlyConfigured && (
@@ -1155,7 +1163,7 @@ export function MinecraftSettingsEditor({
               if (items.length === 0) return null;
               return (
                 <div key={group} className="space-y-2">
-                  <div className="text-[10.5px] font-medium uppercase tracking-wider text-white/38 px-0.5">
+                  <div className="text-[10.5px] font-medium uppercase tracking-wider text-(color:--text-muted)/80 px-0.5">
                     {MC_KEYBIND_GROUP_LABELS[group][lang]}
                   </div>
                   <div className="grid grid-cols-1 @[720px]:grid-cols-2 gap-1.5">
@@ -1168,13 +1176,13 @@ export function MinecraftSettingsEditor({
             })}
 
             {/* Modded & custom keybinds */}
-            <div className="space-y-2 pt-1 border-t border-white/[0.06]">
+            <div className="space-y-2 pt-1 border-t border-(--border-subtle)">
               <div className="flex items-center justify-between gap-2 px-0.5">
-                <span className="text-[10.5px] font-medium uppercase tracking-wider text-white/38">
+                <span className="text-[10.5px] font-medium uppercase tracking-wider text-(color:--text-muted)/80">
                   {t("mcSettingsModKeybinds")}
                 </span>
                 {moddedKeybinds.length > 0 && (
-                  <span className="text-[10.5px] font-mono tabular-nums text-white/30">
+                  <span className="text-[10.5px] font-mono tabular-nums text-(color:--text-muted)/70">
                     {moddedKeybinds.length}
                   </span>
                 )}
@@ -1203,7 +1211,7 @@ export function MinecraftSettingsEditor({
                 <button
                   type="submit"
                   disabled={!newModKeyName.trim()}
-                  className="h-8 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] disabled:opacity-40 border border-white/[0.08] text-[12px] leading-none text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  className="h-8 px-3 rounded-xl bg-ink/[0.06] hover:bg-ink/[0.11] disabled:opacity-40 border border-(--border-subtle) text-[12px] leading-none text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{t("mcSettingsAddCustomKeybind")}</span>
@@ -1217,7 +1225,7 @@ export function MinecraftSettingsEditor({
             {/* Add raw key-value pair */}
             <form
               onSubmit={handleAddRawOption}
-              className="rounded-xl bg-white/[0.025] border border-white/[0.065] p-3 flex flex-wrap items-center gap-2"
+              className="rounded-xl bg-ink/[0.025] border border-(--border-subtle) p-3 flex flex-wrap items-center gap-2"
             >
               <input
                 type="text"
@@ -1225,21 +1233,21 @@ export function MinecraftSettingsEditor({
                 onChange={(e) => setRawNewKey(e.target.value)}
                 placeholder={t("mcSettingsRawKeyPlaceholder")}
                 spellCheck={false}
-                className="flex-1 min-w-[140px] h-8 px-2.5 rounded-lg bg-(--bg-recessed) border border-white/[0.075] text-[12px] font-mono text-(color:--text-primary) placeholder:text-white/26 focus:outline-none focus:border-white/22"
+                className="flex-1 min-w-[140px] h-8 px-2.5 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) text-[12px] font-mono text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus:outline-none focus:border-(--border-strong)"
               />
-              <span className="text-white/30 font-mono">:</span>
+              <span className="text-(color:--text-muted)/65 font-mono">:</span>
               <input
                 type="text"
                 value={rawNewVal}
                 onChange={(e) => setRawNewVal(e.target.value)}
                 placeholder={t("mcSettingsRawValPlaceholder")}
                 spellCheck={false}
-                className="flex-1 min-w-[120px] h-8 px-2.5 rounded-lg bg-(--bg-recessed) border border-white/[0.075] text-[12px] font-mono text-(color:--text-primary) placeholder:text-white/26 focus:outline-none focus:border-white/22"
+                className="flex-1 min-w-[120px] h-8 px-2.5 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) text-[12px] font-mono text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus:outline-none focus:border-(--border-strong)"
               />
               <button
                 type="submit"
                 disabled={!rawNewKey.trim() || rawNewKey.includes(":")}
-                className="h-8 px-3 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-40 text-[12px] leading-none font-medium text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                className="h-8 px-3 rounded-xl bg-ink/[0.08] hover:bg-ink/[0.14] disabled:opacity-40 text-[12px] leading-none font-medium text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("mcSettingsAddBtn")}</span>
@@ -1248,7 +1256,7 @@ export function MinecraftSettingsEditor({
                 <button
                   type="button"
                   onClick={() => void handleCopyOptionsTxt()}
-                  className="h-8 px-2.5 rounded-lg bg-white/[0.045] hover:bg-white/[0.09] border border-white/[0.07] text-[11.5px] text-white/70 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  className="h-8 px-2.5 rounded-xl bg-ink/[0.045] hover:bg-ink/[0.09] border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   <span>{t("mcSettingsCopyOptionsTxt")}</span>
@@ -1258,23 +1266,23 @@ export function MinecraftSettingsEditor({
 
             {rawSortedKeys.length === 0 ? (
               <div className="py-10 text-center space-y-1.5">
-                <div className="text-[13px] font-medium text-white/60">
+                <div className="text-[13px] font-medium text-(color:--text-secondary)">
                   {t("mcSettingsEmptyPresetTitle")}
                 </div>
-                <p className="text-[11.5px] text-white/38 max-w-[360px] mx-auto leading-relaxed">
+                <p className="text-[11.5px] text-(color:--text-muted)/80 max-w-[360px] mx-auto leading-relaxed">
                   {t("mcSettingsEmptyPresetHint")}
                 </p>
               </div>
             ) : (
-              <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] divide-y divide-white/[0.05] overflow-hidden">
+              <div className="rounded-xl bg-ink/[0.02] border border-(--border-subtle) divide-y divide-(--border-subtle) overflow-hidden">
                 {rawSortedKeys.map((key) => {
                   const badge = getKeyStatusBadge(key);
                   return (
                     <div
                       key={key}
-                      className="px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.02] transition-colors"
+                      className="px-3 py-1.5 flex items-center gap-2 hover:bg-ink/[0.02] transition-colors"
                     >
-                      <span className="text-[12px] font-mono text-white/78 truncate flex-1 select-text">
+                      <span className="text-[12px] font-mono text-(color:--text-secondary) truncate flex-1 select-text">
                         {key}
                       </span>
                       {badge === "preset" && scope === "instance" && (
@@ -1287,7 +1295,7 @@ export function MinecraftSettingsEditor({
                         value={effectiveOptions[key] ?? ""}
                         onChange={(e) => onSetOption(key, e.target.value)}
                         spellCheck={false}
-                        className="w-28 @[440px]:w-40 @[560px]:w-56 h-7 px-2 rounded-lg bg-(--bg-recessed) border border-white/[0.07] text-[12px] font-mono text-(color:--text-primary) focus:outline-none focus:border-white/24 transition-colors"
+                        className="w-28 @[440px]:w-40 @[560px]:w-56 h-7 px-2 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[12px] font-mono text-(color:--text-primary) focus:outline-none focus:border-(--border-strong) transition-colors"
                       />
                       <button
                         type="button"
@@ -1298,7 +1306,7 @@ export function MinecraftSettingsEditor({
                             : t("delete")
                         }
                         aria-label={t("delete")}
-                        className="w-7 h-7 rounded-lg flex items-center justify-center text-white/32 hover:text-red-400 hover:bg-red-500/12 transition-colors cursor-pointer shrink-0"
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted)/70 hover:text-tone-danger-icon hover:bg-red-500/12 transition-colors cursor-pointer shrink-0"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

@@ -583,47 +583,48 @@ pub(crate) async fn download_bytes_with_cancel(
     cancel: &Arc<AtomicBool>,
     on_pct: Option<&(dyn Fn(u8) + Send + Sync)>,
 ) -> RiftResult<Vec<u8>> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err(RiftError::Cancelled);
-    }
-
-    let mut resp = client.get(url).send().await?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        return Err(RiftError::Validation(format!(
-            "download failed with HTTP {status}"
-        )));
-    }
-
-    let total = resp.content_length().unwrap_or(expected_size);
-    let mut bytes = Vec::with_capacity(total.min(32 * 1024 * 1024) as usize);
-    let mut downloaded = 0u64;
-    let mut last_pct = 0u8;
-    let mut last_emit = Instant::now();
-
-    while let Some(chunk) = resp.chunk().await? {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(RiftError::Cancelled);
-        }
-        bytes.extend_from_slice(&chunk);
-        downloaded += chunk.len() as u64;
-        if let Some(cb) = on_pct {
-            if total > 0 {
-                let pct = ((downloaded as f64 / total as f64) * 100.0)
-                    .round()
-                    .clamp(0.0, 100.0) as u8;
-                if (pct >= last_pct + 2 && last_emit.elapsed() >= Duration::from_millis(45))
-                    || pct == 100
-                {
-                    last_pct = pct;
-                    last_emit = Instant::now();
-                    cb(pct);
+    let progress_state = std::sync::Mutex::new((0u8, Instant::now()));
+    let cb = |p: crate::http_retry::DownloadProgress| {
+        if let Some(out) = on_pct {
+            if let Some(total) = p.total_bytes {
+                if total > 0 {
+                    let pct = ((p.downloaded_bytes as f64 / total as f64) * 100.0)
+                        .round()
+                        .clamp(0.0, 100.0) as u8;
+                    if let Ok(mut guard) = progress_state.lock() {
+                        if p.reset {
+                            *guard = (pct, Instant::now());
+                            out(pct);
+                        } else if (pct >= guard.0.saturating_add(2)
+                            && guard.1.elapsed() >= Duration::from_millis(45))
+                            || (pct == 100 && guard.0 != 100)
+                        {
+                            *guard = (pct, Instant::now());
+                            out(pct);
+                        }
+                    }
                 }
             }
         }
-    }
+    };
 
-    Ok(bytes)
+    let label = url
+        .split('?')
+        .next()
+        .and_then(|s| s.rsplit('/').next())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("file");
+
+    crate::http_retry::download_bytes_resumable(
+        client,
+        url,
+        (expected_size > 0).then_some(expected_size),
+        Some(cancel),
+        label,
+        false,
+        on_pct.is_some().then_some(&cb),
+    )
+    .await
 }
 
 async fn download_single_mrpack_file(
@@ -683,7 +684,10 @@ async fn download_single_mrpack_file(
                 },
                 Err(RiftError::Cancelled) => return Err(RiftError::Cancelled),
                 Err(e) => {
+                    // download_bytes_with_cancel already retried transient errors with Range resume;
+                    // move straight to the next mirror URL instead of multiplying retries.
                     last_err = Some(e);
+                    break;
                 }
             }
             if attempt == 0 {

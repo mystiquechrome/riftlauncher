@@ -2,6 +2,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import * as MenuIcon from "@/shared/ui/menuIcons";
+import { FixedMenu } from "@/shared/ui/FixedMenu";
 import {
   AlertCircle,
   AlertTriangle,
@@ -12,7 +14,6 @@ import {
   Cpu,
   Download,
   Droplets,
-  ExternalLink,
   Eye,
   Globe,
   Grid2x2,
@@ -36,7 +37,7 @@ import {
   Zap,
 } from "@/shared/ui/icons";
 import { isTauriRuntime, riftApi } from "@/shared/api/rift";
-import { getFixedMenuCoords } from "@/shared/zoom";
+import { getFixedPoint } from "@/shared/zoom";
 import {
   formatCompactNumber,
   formatFileSize,
@@ -66,10 +67,9 @@ import { ScrollArea } from "@/shared/ui/ScrollArea";
 import {
   BTN_PRIMARY,
   BTN_SECONDARY_SM,
-  MENU_DIVIDER,
   MENU_ITEM,
   MENU_ITEM_DANGER,
-  POPOVER_SURFACE,
+  MENU_SURFACE,
   SEGMENT_TRACK,
   segmentTabClass,
 } from "@/shared/ui/ui";
@@ -175,14 +175,14 @@ function ModIcon({
         alt={alt}
         loading="lazy"
         onError={() => setFailed(true)}
-        className="w-12 h-12 rounded-xl object-cover border border-white/[0.08] shrink-0 bg-black/20"
+        className="w-12 h-12 rounded-xl object-cover border border-(--border-subtle) shrink-0 bg-(--bg-recessed)"
       />
     );
   }
 
   return (
-    <div className="w-12 h-12 rounded-xl bg-white/[0.04] border border-white/[0.06] flex items-center justify-center shrink-0">
-      <Package className="w-5 h-5 text-white/38" />
+    <div className="w-12 h-12 rounded-xl bg-ink/[0.04] border border-(--border-subtle) flex items-center justify-center shrink-0">
+      <Package className="w-5 h-5 text-(color:--text-muted)" />
     </div>
   );
 }
@@ -212,12 +212,12 @@ function hitFromProjectDetails(d: ModrinthProjectDetails): ModrinthSearchHit {
 
 function getPreReleaseTone(vtype: string): string {
   if (vtype === "beta") {
-    return "text-amber-300 bg-amber-400/12 border-amber-400/25";
+    return "text-tone-warn bg-amber-500/12 border-amber-500/30";
   }
   if (vtype === "alpha") {
-    return "text-red-300 bg-red-400/12 border-red-400/25";
+    return "text-tone-danger bg-red-500/12 border-red-500/25";
   }
-  return "text-white/55 bg-white/[0.05] border-white/[0.08]";
+  return "text-(color:--text-muted) bg-ink/[0.05] border-(--border-subtle)";
 }
 
 interface CatalogActionButtonProps {
@@ -260,13 +260,13 @@ function CatalogActionButton({
         aria-valuenow={pct}
         aria-valuemin={0}
         aria-valuemax={100}
-        className={`relative overflow-hidden ${dimClass} shrink-0 select-none border border-white/[0.09] bg-white/[0.04] flex items-center justify-center`}
+        className={`relative overflow-hidden ${dimClass} shrink-0 select-none border border-(--border-subtle) bg-ink/[0.04] flex items-center justify-center`}
       >
         <div
           className="absolute inset-y-0 left-0 bg-accent/14 motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out"
           style={{ width: `${pct}%` }}
         />
-        <span className="relative flex items-center gap-1.5 whitespace-nowrap leading-none font-medium text-white/85 tabular-nums">
+        <span className="relative flex items-center gap-1.5 whitespace-nowrap leading-none font-medium text-(color:--text-primary) tabular-nums">
           <Loader2 aria-hidden="true" className="w-3 h-3 shrink-0 text-accent-text motion-safe:animate-spin" />
           <span className="w-[4ch] text-center">{pct}%</span>
         </span>
@@ -281,7 +281,7 @@ function CatalogActionButton({
         disabled={isDeleting}
         onClick={onRemove}
         title={removeLabel}
-        className={`group/btn ${dimClass} bg-accent/12 hover:bg-red-500/16 border border-accent-text/20 hover:border-red-400/32 font-medium text-accent-text hover:text-red-300 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 shrink-0`}
+        className={`group/btn ${dimClass} bg-accent/12 hover:bg-red-500/16 border border-accent-text/20 hover:border-red-500/30 font-medium text-accent-text hover:text-tone-danger flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 shrink-0`}
       >
         <span className="flex items-center gap-1.5 group-hover/btn:hidden">
           <Check className="w-3 h-3 shrink-0" />
@@ -307,7 +307,7 @@ function CatalogActionButton({
       className={`${
         size === "md"
           ? `${BTN_PRIMARY}`
-          : `${dimClass} bg-white/[0.08] hover:bg-white/[0.15] active:bg-white/[0.12] text-white/90 hover:text-white font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0`
+          : `${dimClass} bg-ink/[0.08] hover:bg-ink/[0.15] active:bg-ink/[0.12] text-(color:--text-primary) font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0`
       } disabled:opacity-40 disabled:pointer-events-none shrink-0`}
     >
       <Download className={size === "md" ? "w-3.5 h-3.5 shrink-0" : "w-3 h-3 shrink-0"} />
@@ -324,7 +324,7 @@ function CatalogDependencyStatus({ name }: { name: string }) {
     <span
       role="status"
       title={`${label} ${name}`}
-      className="flex min-w-0 items-center gap-1.5 leading-4 text-[11.5px] text-white/65"
+      className="flex min-w-0 items-center gap-1.5 leading-4 text-[11.5px] text-(color:--text-secondary)"
     >
       <Library aria-hidden="true" className="w-3 h-3 shrink-0 text-accent-text/75" />
       <span className="truncate">{t("catalogDependency")} · {name}</span>
@@ -437,6 +437,20 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
     setResolvingTarget(false);
     setCatalogContextMenu(null);
   }, [instance.id, catalogKind]);
+
+  const searchTarget = useLauncherStore((s) => s.searchTarget);
+  useEffect(() => {
+    if (searchTarget?.view !== "catalog") return;
+    setSelectedHit(null);
+    setResolvingTarget(false);
+    setSelectedCategory(null);
+    setExtraHits([]);
+    setRawQuery(searchTarget.value);
+    setDebouncedQuery(searchTarget.value);
+    setSort("relevance");
+    setSortTouched(false);
+    useLauncherStore.setState({ searchTarget: null });
+  }, [searchTarget]);
 
   // Open the catalog detail from the instance's installed content tab.
   useEffect(() => {
@@ -1002,6 +1016,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
     const versionId = explicitVersionId ?? null;
     if (modInstalls[instanceId]?.[projectId]) return;
     setModInstall(instanceId, projectId, {
+      title: hit.title,
       versionId,
       progress: { progress: 4, dependency: null },
     });
@@ -1022,7 +1037,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
           iconUrl: hit.iconUrl,
           onProgress: (progress) => {
             if (finished) return;
-            setModInstall(instanceId, projectId, { versionId, progress });
+            setModInstall(instanceId, projectId, { title: hit.title, versionId, progress });
             if (progress.dependency && !notified) {
               notified = true;
               const { language } = useLauncherStore.getState();
@@ -1062,7 +1077,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
           },
           (progress) => {
             if (finished) return;
-            setModInstall(instanceId, projectId, { versionId, progress });
+            setModInstall(instanceId, projectId, { title: hit.title, versionId, progress });
           }
         );
 
@@ -1133,7 +1148,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
     hit: ModrinthSearchHit
   ) => {
     e.preventDefault();
-    const { x, y } = getFixedMenuCoords(e, 194, 160);
+    const { x, y } = getFixedPoint(e);
     setCatalogContextMenu({ hit, x, y });
   };
 
@@ -1207,7 +1222,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
       className="relative h-full flex flex-col gap-3"
     >
       {isDraggingMods && (
-        <div className="pointer-events-none absolute inset-0 z-30 rounded-xl border-2 border-dashed border-white/30 bg-(--bg-panel)/90 flex flex-col items-center justify-center gap-2 text-white/85">
+        <div className="pointer-events-none absolute inset-0 z-30 rounded-xl border-2 border-dashed border-(--border-strong) bg-(--bg-panel)/90 flex flex-col items-center justify-center gap-2 text-(color:--text-primary)">
           <Upload className="w-6 h-6" />
           <span className="text-[13px] font-medium">{dropHintText}</span>
         </div>
@@ -1238,7 +1253,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                 className={`${segmentTabClass(!isCurseForge, "sm")} gap-1.5 whitespace-nowrap`}
               >
                 <ModrinthMark
-                  className={`w-3 h-3 shrink-0 ${!isCurseForge ? "text-[#1bd96a]" : "opacity-55"}`}
+                  className={`w-3 h-3 shrink-0 ${!isCurseForge ? "text-[#1bd96a] light:text-[#0f9d4c]" : "opacity-55"}`}
                 />
                 <span>Modrinth</span>
               </button>
@@ -1249,7 +1264,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                 className={`${segmentTabClass(isCurseForge, "sm")} gap-1.5 whitespace-nowrap`}
               >
                 <CurseForgeMark
-                  className={`w-3 h-3 shrink-0 ${isCurseForge ? "text-[#f16436]" : "opacity-55"}`}
+                  className={`w-3 h-3 shrink-0 ${isCurseForge ? "text-[#f16436] light:text-[#d94d20]" : "opacity-55"}`}
                 />
                 <span>CurseForge</span>
               </button>
@@ -1297,9 +1312,9 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
 
       {/* Quiet vanilla notice (only for mods) */}
       {catalogKind === "mod" && instance.loader === "vanilla" && (
-        <div className="rounded-xl bg-amber-500/[0.07] border border-amber-400/18 px-3 py-2 flex items-center gap-2 shrink-0">
-          <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-          <span className="text-[11.5px] text-amber-200/82 truncate">
+        <div className="rounded-xl bg-amber-500/12 border border-amber-500/30 px-3 py-2 flex items-center gap-2 shrink-0">
+          <AlertTriangle className="w-3.5 h-3.5 text-tone-warn-icon shrink-0" />
+          <span className="text-[11.5px] text-tone-warn truncate">
             {t("catalogVanillaNotice")}
           </span>
         </div>
@@ -1309,8 +1324,8 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
       {isCurseForge && cfKeyStatus && !cfKeyStatus.configured ? (
         <CurseForgeApiKeySetup />
       ) : resolvingTarget ? (
-        <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 text-[12.5px] text-white/48 view-enter">
-          <Loader2 className="w-5 h-5 animate-spin text-white/45" />
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 text-[12.5px] text-(color:--text-muted) view-enter">
+          <Loader2 className="w-5 h-5 animate-spin text-(color:--text-muted)" />
           <span>{t("catalogLoading")}</span>
         </div>
       ) : selectedHit ? (
@@ -1360,7 +1375,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
           }
           noticeSlot={
             detailNoExactNotice ? (
-              <div className="rounded-xl bg-amber-500/[0.07] border border-amber-400/18 px-3 py-1.5 text-[11.5px] text-amber-200/82">
+              <div className="rounded-xl bg-amber-500/12 border border-amber-500/30 px-3 py-1.5 text-[11.5px] text-tone-warn">
                 {t("catalogNoExactBuild")}
               </div>
             ) : undefined
@@ -1371,8 +1386,8 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
               onClick={() => setDetailFilterVersion((v) => !v)}
               className={`h-7 px-2.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer ${
                 detailFilterVersion
-                  ? "bg-white/[0.08] border-white/[0.14] text-white/85"
-                  : "bg-transparent border-white/[0.07] text-white/48 hover:text-white/80"
+                  ? "bg-ink/[0.08] border-(--border-default) text-(color:--text-primary)"
+                  : "bg-transparent border-(--border-subtle) text-(color:--text-muted) hover:text-(color:--text-primary)"
               }`}
             >
               {detailFilterVersion
@@ -1386,31 +1401,31 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                 {[1, 2, 3, 4].map((n) => (
                   <div
                     key={n}
-                    className="h-12 rounded-lg bg-white/[0.03]"
+                    className="h-12 rounded-lg bg-ink/[0.03]"
                   />
                 ))}
               </div>
             ) : versionsError ? (
-              <div className="py-10 px-4 text-center text-[12px] text-white/45">
+              <div className="py-10 px-4 text-center text-[12px] text-(color:--text-muted)">
                 {t("catalogError")}
               </div>
             ) : projectVersions.length === 0 ? (
               <div className="py-10 px-4 flex flex-col items-center justify-center gap-2.5 text-center">
-                <span className="text-[12.5px] text-white/48">
+                <span className="text-[12.5px] text-(color:--text-muted)">
                   {t("catalogVersionsEmpty")}
                 </span>
                 {detailFilterVersion && (
                   <button
                     type="button"
                     onClick={() => setDetailFilterVersion(false)}
-                    className="h-7 px-3 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.09] text-[11.5px] text-white/85 transition-colors cursor-pointer"
+                    className="h-7 px-3 rounded-lg bg-ink/[0.07] hover:bg-ink/[0.12] border border-(--border-subtle) text-[11.5px] text-(color:--text-primary) transition-colors cursor-pointer"
                   >
                     {t("catalogShowAllBuilds")}
                   </button>
                 )}
               </div>
             ) : (
-              <div className="divide-y divide-white/[0.045]">
+              <div className="divide-y divide-(--border-subtle)">
                 {projectVersions.map((ver: ModrinthVersion) => {
                   const primaryFile =
                     ver.files.find((f) => f.primary) ?? ver.files[0];
@@ -1422,7 +1437,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                   return (
                     <div
                       key={ver.id}
-                      className="py-2.5 px-1.5 hover:bg-white/[0.025] rounded-lg transition-colors"
+                      className="py-2.5 px-1.5 hover:bg-ink/[0.025] rounded-lg transition-colors"
                     >
                       <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0 flex-1">
@@ -1441,7 +1456,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                             )}
                           </div>
                           <div className="relative mt-1">
-                            <div className={`flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-white/38 font-mono tabular-nums ${dependency ? "invisible" : ""}`}>
+                            <div className={`flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-(color:--text-muted) font-mono tabular-nums ${dependency ? "invisible" : ""}`}>
                               <span className="truncate max-w-[180px]">
                                 {ver.versionNumber}
                               </span>
@@ -1519,21 +1534,21 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
               }}
             />
             <div className="relative flex-1 min-w-0">
-              <Search className="w-3.5 h-3.5 text-white/32 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-(color:--text-muted)/70 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={rawQuery}
                 onChange={(e) => setRawQuery(e.target.value)}
                 placeholder={searchPlaceholder}
-                className="w-full h-9 pl-8 pr-7 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) text-[12.5px] text-(color:--text-primary) placeholder:text-white/30 focus:outline-none focus:border-(--border-strong) transition-colors"
+                className="w-full h-9 pl-8 pr-7 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus:outline-none transition-colors"
               />
               {rawQuery && (
                 <button
                   type="button"
                   onClick={() => setRawQuery("")}
                   aria-label={t("clear")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/35 hover:text-white cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-(color:--text-muted) hover:text-(color:--text-primary) cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -1551,8 +1566,8 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
               }
               className={`h-9 px-2.5 rounded-xl border text-[11.5px] font-mono tabular-nums transition-colors cursor-pointer shrink-0 ${
                 filterByMcVersion
-                  ? "bg-white/[0.1] border-white/[0.16] text-white"
-                  : "bg-transparent border-white/[0.075] text-white/45 hover:text-white/85"
+                  ? "bg-ink/[0.1] border-(--border-default) text-(color:--text-primary)"
+                  : "bg-transparent border-(--border-subtle) text-(color:--text-muted) hover:text-(color:--text-primary)"
               }`}
             >
               {filterByMcVersion ? instance.mcVersion : t("catalogAllVersions")}
@@ -1567,16 +1582,16 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                 aria-label={t(currentSortLabel)}
                 className={`h-9 px-2.5 rounded-xl border text-[11.5px] flex items-center gap-1.5 transition-colors cursor-pointer ${
                   sortMenuOpen
-                    ? "bg-white/[0.09] border-white/[0.16] text-white"
-                    : "bg-transparent hover:bg-white/[0.05] border-white/[0.075] text-white/68 hover:text-white"
+                    ? "bg-ink/[0.09] border-(--border-default) text-(color:--text-primary)"
+                    : "bg-transparent hover:bg-ink/[0.05] border-(--border-subtle) text-(color:--text-secondary) hover:text-(color:--text-primary)"
                 }`}
               >
-                <ArrowDownUp className="w-3 h-3 text-white/45" />
+                <ArrowDownUp className="w-3 h-3 text-(color:--text-muted)" />
                 <span className="hidden @[500px]:inline">{t(currentSortLabel)}</span>
               </button>
 
               {sortMenuOpen && (
-                <div className={`absolute right-0 top-full mt-1.5 z-40 w-[156px] ${POPOVER_SURFACE}`}>
+                <div className={`absolute right-0 top-full mt-1.5 z-40 max-w-[calc(100cqw-16px)] ${MENU_SURFACE}`}>
                   {SORT_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
@@ -1586,11 +1601,11 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                         setSortTouched(true);
                         setSortMenuOpen(false);
                       }}
-                      className={`${MENU_ITEM} justify-between h-7 text-[12px]`}
+                      className={`${MENU_ITEM} justify-between`}
                     >
                       <span>{t(opt.labelKey)}</span>
                       {sort === opt.id && (
-                        <Check className="w-3.5 h-3.5 text-white/85" />
+                        <Check className="w-3.5 h-3.5 text-(color:--text-primary)" />
                       )}
                     </button>
                   ))}
@@ -1617,24 +1632,24 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                   {[1, 2, 3, 4, 5, 6].map((n) => (
                     <div
                       key={n}
-                      className="h-[64px] rounded-xl bg-white/[0.025] px-2 flex items-center gap-3"
+                      className="h-[64px] rounded-2xl bg-ink/[0.025] px-2 flex items-center gap-3"
                     >
-                      <div className="w-12 h-12 rounded-xl bg-white/[0.04] shrink-0" />
+                      <div className="w-12 h-12 rounded-xl bg-ink/[0.04] shrink-0" />
                       <div className="flex-1 space-y-2">
-                        <div className="h-3.5 w-40 rounded bg-white/[0.05]" />
-                        <div className="h-3 w-72 max-w-full rounded bg-white/[0.03]" />
+                        <div className="h-3.5 w-40 rounded bg-ink/[0.05]" />
+                        <div className="h-3 w-72 max-w-full rounded bg-ink/[0.03]" />
                       </div>
-                      <div className="w-16 h-7 rounded-lg bg-white/[0.04] shrink-0" />
+                      <div className="w-16 h-7 rounded-lg bg-ink/[0.04] shrink-0" />
                     </div>
                   ))}
                 </div>
               ) : isSearchError ? (
                 <div className="flex-1 min-h-[180px] flex flex-col items-center justify-center text-center px-4 py-8 gap-2.5">
-                  <AlertCircle className="w-5 h-5 text-red-400/80" />
-                  <p className="text-[13px] text-white/68">
+                  <AlertCircle className="w-5 h-5 text-tone-danger-icon" />
+                  <p className="text-[13px] text-(color:--text-secondary)">
                     {t("catalogError")}
                   </p>
-                  <p className="text-[11px] text-white/35 max-w-[320px] truncate">
+                  <p className="text-[11px] text-(color:--text-muted) max-w-[320px] truncate">
                     {searchError instanceof Error
                       ? searchError.message
                       : String(searchError)}
@@ -1642,7 +1657,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                   <button
                     type="button"
                     onClick={() => void refetchSearch()}
-                    className="mt-1 h-7 px-3 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.09] text-[12px] text-white/85 flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="mt-1 h-7 px-3 rounded-lg bg-ink/[0.07] hover:bg-ink/[0.12] border border-(--border-subtle) text-[12px] text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <RefreshCw className="w-3 h-3" />
                     <span>{t("catalogRetry")}</span>
@@ -1650,10 +1665,10 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                 </div>
               ) : allHits.length === 0 ? (
                 <div className="flex-1 min-h-[180px] flex flex-col items-center justify-center text-center px-4 py-8 gap-2">
-                  <div className="w-9 h-9 rounded-xl bg-white/[0.04] border border-white/[0.06] flex items-center justify-center text-white/32 mb-1">
+                  <div className="w-9 h-9 rounded-xl bg-ink/[0.04] border border-(--border-subtle) flex items-center justify-center text-(color:--text-muted) mb-1">
                     <Package className="w-4 h-4" />
                   </div>
-                  <p className="text-[13px] text-white/58">
+                  <p className="text-[13px] text-(color:--text-secondary)">
                     {filterByMcVersion && !debouncedQuery && !selectedCategory
                       ? `${t("catalogNoVersionHint")} ${instance.mcVersion}`
                       : t("catalogNoResults")}
@@ -1663,7 +1678,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                       <button
                         type="button"
                         onClick={() => setFilterByMcVersion(false)}
-                        className="h-7 px-3 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-[11.5px] text-white/88 transition-colors cursor-pointer"
+                        className="h-7 px-3 rounded-lg bg-ink/[0.08] hover:bg-ink/[0.14] border border-(--border-default) text-[11.5px] text-(color:--text-primary) transition-colors cursor-pointer"
                       >
                         {t("catalogShowAllVersions")}
                       </button>
@@ -1675,7 +1690,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                           setRawQuery("");
                           setSelectedCategory(null);
                         }}
-                        className="h-7 px-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-[11.5px] text-white/70 hover:text-white transition-colors cursor-pointer"
+                        className="h-7 px-3 rounded-lg bg-ink/[0.05] hover:bg-ink/[0.1] text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
                       >
                         {t("resetFilter")}
                       </button>
@@ -1684,7 +1699,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                 </div>
               ) : (
                 <>
-                  <div className="divide-y divide-white/[0.045]">
+                  <div className="divide-y divide-(--border-subtle)">
                     {allHits.map((hit) => {
                       const installed = findInstalledForHit(hit);
                       const progress = activeInstalls?.[hit.projectId]?.progress;
@@ -1720,10 +1735,10 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                               openModDetail(hit);
                             }
                           }}
-                          className="group px-2 py-2.5 hover:bg-white/[0.03] rounded-lg flex items-center gap-3 text-left transition-colors cursor-pointer"
+                          className="group px-2 py-2.5 hover:bg-ink/[0.03] rounded-2xl flex items-center gap-3 text-left transition-colors cursor-pointer"
                         >
                           {previewImg ? (
-                            <div className="relative w-[92px] h-[54px] rounded-xl overflow-hidden border border-white/[0.1] bg-black/30 shrink-0">
+                            <div className="relative w-[92px] h-[54px] rounded-xl overflow-hidden border border-(--border-subtle) bg-(--bg-recessed) shrink-0">
                               <img
                                 src={previewImg}
                                 alt={hit.title}
@@ -1735,7 +1750,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                                   src={hit.iconUrl}
                                   alt=""
                                   aria-hidden="true"
-                                  className="w-5 h-5 rounded-md object-cover border border-white/25 shadow absolute bottom-1 left-1 bg-black/40"
+                                  className="w-5 h-5 rounded-[7px] object-cover border border-white/25 shadow absolute bottom-1 left-1 bg-black/40"
                                 />
                               )}
                             </div>
@@ -1745,10 +1760,10 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
 
                           <div className="min-w-0 flex-1">
                             <div className="flex items-baseline gap-1.5 min-w-0">
-                              <span className="text-[13px] font-medium text-(color:--text-primary) group-hover:text-white truncate">
+                              <span className="text-[13px] font-medium text-(color:--text-primary) truncate">
                                 {hit.title}
                               </span>
-                              <span className="text-[11px] text-white/32 truncate max-w-[40%] shrink">
+                              <span className="text-[11px] text-(color:--text-muted)/80 truncate max-w-[40%] shrink">
                                 {hit.author}
                               </span>
                             </div>
@@ -1757,21 +1772,21 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                               {progress?.dependency ? (
                                 <CatalogDependencyStatus name={progress.dependency} />
                               ) : (
-                                <p className="truncate leading-4 text-[11.5px] text-white/48">
+                                <p className="truncate leading-4 text-[11.5px] text-(color:--text-muted)">
                                   {hit.description}
                                 </p>
                               )}
                             </div>
 
-                            <div className="flex items-center flex-wrap gap-x-2 gap-y-1 mt-1 text-[10.5px] text-white/36">
-                              <span className="inline-flex items-center gap-1 font-mono tabular-nums text-white/44">
+                            <div className="flex items-center flex-wrap gap-x-2 gap-y-1 mt-1 text-[10.5px] text-(color:--text-muted)">
+                              <span className="inline-flex items-center gap-1 font-mono tabular-nums text-(color:--text-muted)">
                                 <Download className="w-2.5 h-2.5" />
                                 {formatCompactNumber(hit.downloads)}
                               </span>
                               {visibleCats.map((cat) => (
                                 <span
                                   key={cat}
-                                  className="px-1.5 py-0.5 rounded bg-white/[0.04] text-white/40 leading-none"
+                                  className="px-1.5 py-0.5 rounded bg-ink/[0.04] text-(color:--text-muted) leading-none"
                                 >
                                   {cat}
                                 </span>
@@ -1807,12 +1822,12 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                   </div>
 
                   {canLoadMore && (
-                    <div className="py-3 flex justify-center border-t border-white/[0.045]">
+                    <div className="py-3 flex justify-center border-t border-(--border-subtle)">
                       <button
                         type="button"
                         disabled={loadingMore}
                         onClick={() => void handleLoadMore()}
-                        className="h-8 px-4 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] text-[12px] text-white/78 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                        className="h-8 px-4 rounded-lg bg-ink/[0.06] hover:bg-ink/[0.11] border border-(--border-subtle) text-[12px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                       >
                         {loadingMore && (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1827,7 +1842,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
           </CatalogFilterLayout>
 
           {/* Quiet status footer */}
-          <div className="pt-1.5 border-t border-white/[0.05] flex items-center justify-between gap-3 text-[11px] text-white/32 shrink-0">
+          <div className="pt-1.5 border-t border-(--border-subtle) flex items-center justify-between gap-3 text-[11px] text-(color:--text-muted)/80 shrink-0">
             <span className="font-mono tabular-nums truncate">
               {isFetchingSearch && !isSearching
                 ? t("catalogLoading")
@@ -1848,17 +1863,10 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
             const installed = findInstalledForHit(hit);
             const isInstalling = Boolean(activeInstalls?.[hit.projectId]);
             return (
-              <div
-                ref={catalogContextMenuRef}
-                role="menu"
-                style={{
-                  top: catalogContextMenu.y,
-                  left: catalogContextMenu.x,
-                }}
-                className={`fixed z-50 w-[194px] ${POPOVER_SURFACE}`}
-              >
+              <FixedMenu ref={catalogContextMenuRef} point={catalogContextMenu}>
                 {!installed && !isInstalling && (
                   <button
+                    role="menuitem"
                     type="button"
                     onClick={() => {
                       setCatalogContextMenu(null);
@@ -1866,12 +1874,13 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                     }}
                     className={MENU_ITEM}
                   >
-                    <Download className="w-3.5 h-3.5 text-white/65" />
+                    <Download className="text-(color:--text-secondary)" />
                     <span>{t("catalogInstall")}</span>
                   </button>
                 )}
 
                 <button
+                  role="menuitem"
                   type="button"
                   onClick={() => {
                     setCatalogContextMenu(null);
@@ -1879,11 +1888,12 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                   }}
                   className={MENU_ITEM}
                 >
-                  <Package className="w-3.5 h-3.5 text-white/55" />
+                  <MenuIcon.Package className="text-(color:--text-muted)" />
                   <span>{t("details")}</span>
                 </button>
 
                 <button
+                  role="menuitem"
                   type="button"
                   onClick={() => {
                     setCatalogContextMenu(null);
@@ -1900,7 +1910,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                   }}
                   className={MENU_ITEM}
                 >
-                  <ExternalLink className="w-3.5 h-3.5 text-white/55" />
+                  <MenuIcon.ExternalLink className="text-(color:--text-muted)" />
                   <span>
                     {isCurseForge
                       ? t("catalogOpenCurseforge")
@@ -1909,22 +1919,20 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                 </button>
 
                 {installed && (
-                  <>
-                    <div className={MENU_DIVIDER} />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCatalogContextMenu(null);
-                        void removeInstalledItem(installed, hit.title);
-                      }}
-                      className={MENU_ITEM_DANGER}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>{t("delete")}</span>
-                    </button>
-                  </>
+                  <button
+                    role="menuitem"
+                    type="button"
+                    onClick={() => {
+                      setCatalogContextMenu(null);
+                      void removeInstalledItem(installed, hit.title);
+                    }}
+                    className={MENU_ITEM_DANGER}
+                  >
+                    <MenuIcon.Trash2 />
+                    <span>{t("delete")}</span>
+                  </button>
                 )}
-              </div>
+              </FixedMenu>
             );
           })(),
           document.body

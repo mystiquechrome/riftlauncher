@@ -98,7 +98,12 @@ export function AccountAvatar({
     };
   }, [skinUrl]);
 
-  const shape = rounded === "full" ? "rounded-full" : "rounded-lg";
+  const shape =
+    rounded === "full"
+      ? "rounded-full"
+      : size === "xs"
+        ? "rounded-[4px]"
+        : "rounded-lg";
   const initials = account?.username
     ? account.username.slice(0, 2).toUpperCase()
     : "?";
@@ -116,7 +121,7 @@ export function AccountAvatar({
 
   return (
     <span
-      className={`${SIZE_CLASSES[size]} ${shape} bg-white/[0.09] flex items-center justify-center font-semibold text-white shrink-0 ${className}`}
+      className={`${SIZE_CLASSES[size]} ${shape} bg-ink/[0.09] flex items-center justify-center font-semibold text-(color:--text-primary) shrink-0 ${className}`}
     >
       {initials}
     </span>

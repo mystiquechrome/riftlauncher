@@ -19,7 +19,7 @@ import {
   InstanceAvatar,
   resizeImageToDataUrl,
 } from "@/shared/ui/InstanceAvatar";
-import { LoaderIcon } from "@/shared/ui/LoaderIcon";
+import { LOADER_VISUALS, LoaderIcon } from "@/shared/ui/LoaderIcon";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
@@ -105,6 +105,7 @@ export function MrpackImportView({
           mrpackName: info.name,
           mrpackDescription: info.summary ?? "",
           mrpackIconData: info.iconData,
+          mrpackIconAccent: LOADER_VISUALS[info.loader]?.accent ?? LOADER_VISUALS.vanilla.accent,
         });
       } catch (err) {
         pushToast(err, "error");
@@ -212,8 +213,8 @@ export function MrpackImportView({
       />
 
       {inspecting ? (
-        <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 text-[12.5px] text-white/48">
-          <Loader2 className="w-5 h-5 animate-spin text-white/45" />
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 text-[12.5px] text-(color:--text-muted)">
+          <Loader2 className="w-5 h-5 animate-spin text-(color:--text-muted)" />
           <span>{t("mrpackInspecting")}</span>
         </div>
       ) : !inspectInfo ? (
@@ -226,9 +227,9 @@ export function MrpackImportView({
           <button
             type="button"
             onClick={() => void handlePickFile()}
-            className="group w-full max-w-[420px] rounded-2xl border border-dashed border-white/[0.14] hover:border-white/[0.28] bg-white/[0.02] hover:bg-white/[0.04] px-6 py-10 flex flex-col items-center justify-center text-center gap-3 transition-colors cursor-pointer"
+            className="group w-full max-w-[420px] rounded-2xl border border-dashed border-(--border-default) hover:border-(--border-strong) bg-ink/[0.02] hover:bg-ink/[0.04] px-6 py-10 flex flex-col items-center justify-center text-center gap-3 transition-colors cursor-pointer"
           >
-            <div className="w-12 h-12 rounded-2xl bg-white/[0.05] group-hover:bg-white/[0.08] border border-white/[0.08] flex items-center justify-center text-white/65 group-hover:text-white transition-colors">
+            <div className="w-12 h-12 rounded-2xl bg-ink/[0.05] group-hover:bg-ink/[0.08] border border-(--border-subtle) flex items-center justify-center text-(color:--text-secondary) group-hover:text-(color:--text-primary) transition-colors">
               <FileArchive className="w-5 h-5" />
             </div>
 
@@ -236,7 +237,7 @@ export function MrpackImportView({
               <p className="text-[14px] font-medium text-(color:--text-primary)">
                 {t("mrpackDropTitle")}
               </p>
-              <p className="text-[12px] text-white/44 leading-relaxed max-w-[290px]">
+              <p className="text-[12px] text-(color:--text-muted) leading-relaxed max-w-[290px]">
                 {t("mrpackDropSubtitle")}
               </p>
             </div>
@@ -264,7 +265,7 @@ export function MrpackImportView({
                     type="button"
                     onClick={() => iconFileInputRef.current?.click()}
                     title={t("chooseIcon")}
-                    className="relative rounded-[20px] border border-white/[0.09] hover:border-white/25 overflow-hidden block cursor-pointer transition-colors focus-visible:outline-none"
+                    className="relative rounded-[20px] border border-(--border-subtle) hover:border-(--border-strong) overflow-hidden block cursor-pointer transition-colors focus-visible:outline-none"
                   >
                     <InstanceAvatar
                       instance={{
@@ -275,7 +276,7 @@ export function MrpackImportView({
                       }}
                       size="xl"
                     />
-                    <span className="absolute inset-0 rounded-[20px] bg-black/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white">
+                    <span className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white">
                       <Upload className="w-5 h-5" />
                     </span>
                   </button>
@@ -286,7 +287,7 @@ export function MrpackImportView({
                       onClick={() => setIconData(null)}
                       title={t("removeImage")}
                       aria-label={t("removeImage")}
-                      className="w-5 h-5 rounded-full bg-(--bg-recessed) border border-white/25 text-white/75 hover:text-white flex items-center justify-center absolute -top-1.5 -right-1.5 cursor-pointer"
+                      className="w-5 h-5 rounded-full bg-(--bg-recessed) border border-(--border-strong) text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center justify-center absolute -top-1.5 -right-1.5 cursor-pointer"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -325,37 +326,37 @@ export function MrpackImportView({
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder={t("descriptionPlaceholder")}
-                  className="w-full flex-1 px-3 py-2 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) text-[12.5px] leading-relaxed text-(color:--text-primary) placeholder:text-white/28 focus:outline-none focus:border-(--border-strong) resize-none transition-colors"
+                  className="w-full flex-1 px-3 py-2 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) text-[12.5px] leading-relaxed text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus:outline-none focus:border-(--border-strong) resize-none transition-colors"
                 />
               </div>
             </div>
 
             {/* Manifest breakdown card */}
-            <div className="rounded-xl bg-(--bg-recessed) border border-white/[0.06] divide-y divide-white/[0.05]">
+            <div className="rounded-xl bg-(--bg-recessed) border border-(--border-subtle) divide-y divide-(--border-subtle)">
               <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 min-w-0 text-[12px] text-white/55">
-                  <FileArchive className="w-3.5 h-3.5 text-white/40 shrink-0" />
+                <div className="flex items-center gap-2 min-w-0 text-[12px] text-(color:--text-secondary)">
+                  <FileArchive className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
                   <span className="font-mono truncate">{fileBaseName}</span>
                   <span
                     className={`text-[10px] px-1.5 py-0.5 rounded border leading-none shrink-0 ${
                       isCurseForgeZip
                         ? "bg-[#f16436]/12 border-[#f16436]/25 text-[#f16436]"
-                        : "bg-[#1bd96a]/10 border-[#1bd96a]/22 text-[#1bd96a]"
+                        : "bg-[#1bd96a]/10 border-[#1bd96a]/22 text-[#1bd96a] light:text-[#119c4d] light:border-[#119c4d]/25"
                     }`}
                   >
                     {isCurseForgeZip ? "CurseForge" : ".mrpack"}
                   </span>
                 </div>
                 {inspectInfo.versionId && (
-                  <span className="text-[11px] font-mono text-white/40 shrink-0">
+                  <span className="text-[11px] font-mono text-(color:--text-muted) shrink-0">
                     v{inspectInfo.versionId}
                   </span>
                 )}
               </div>
 
-              <div className="grid grid-cols-2 divide-x divide-white/[0.05]">
+              <div className="grid grid-cols-2 divide-x divide-(--border-subtle)">
                 <div className="px-3.5 py-2.5 space-y-0.5">
-                  <div className="text-[11px] text-white/38">
+                  <div className="text-[11px] text-(color:--text-muted)">
                     {t("minecraftVersion")}
                   </div>
                   <div className="text-[13px] font-mono tabular-nums text-(color:--text-primary)">
@@ -364,11 +365,11 @@ export function MrpackImportView({
                 </div>
 
                 <div className="px-3.5 py-2.5 space-y-0.5">
-                  <div className="text-[11px] text-white/38">{t("loader")}</div>
+                  <div className="text-[11px] text-(color:--text-muted)">{t("loader")}</div>
                   <div className="text-[13px] text-(color:--text-primary) flex items-center gap-1.5 min-w-0">
                     <LoaderIcon
                       loader={inspectInfo.loader}
-                      className="w-3.5 h-3.5 text-white/65 shrink-0"
+                      className="w-3.5 h-3.5 text-(color:--text-secondary) shrink-0"
                     />
                     <span className="truncate">
                       {inspectInfo.loader}
@@ -380,16 +381,16 @@ export function MrpackImportView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 divide-x divide-white/[0.05]">
+              <div className="grid grid-cols-2 divide-x divide-(--border-subtle)">
                 <div className="px-3.5 py-2.5 space-y-0.5">
-                  <div className="text-[11px] text-white/38 flex items-center gap-1">
+                  <div className="text-[11px] text-(color:--text-muted) flex items-center gap-1">
                     <Download className="w-3 h-3" />
                     <span>{t("mrpackFilesLabel")}</span>
                   </div>
-                  <div className="text-[12.5px] font-mono tabular-nums text-white/80">
+                  <div className="text-[12.5px] font-mono tabular-nums text-(color:--text-primary)">
                     {inspectInfo.fileCount}
                     {inspectInfo.totalDownloadBytes > 0 && (
-                      <span className="text-white/40">
+                      <span className="text-(color:--text-muted)">
                         {" "}
                         · {formatFileSize(inspectInfo.totalDownloadBytes)}
                       </span>
@@ -398,11 +399,11 @@ export function MrpackImportView({
                 </div>
 
                 <div className="px-3.5 py-2.5 space-y-0.5">
-                  <div className="text-[11px] text-white/38 flex items-center gap-1">
+                  <div className="text-[11px] text-(color:--text-muted) flex items-center gap-1">
                     <FolderCog className="w-3 h-3" />
                     <span>{t("mrpackOverridesLabel")}</span>
                   </div>
-                  <div className="text-[12.5px] font-mono tabular-nums text-white/80">
+                  <div className="text-[12.5px] font-mono tabular-nums text-(color:--text-primary)">
                     {inspectInfo.overridesCount}
                   </div>
                 </div>
@@ -410,7 +411,7 @@ export function MrpackImportView({
             </div>
 
             {/* Apply global Minecraft settings preset toggle */}
-            <div className="rounded-xl bg-(--bg-recessed) border border-white/[0.06] px-3.5 py-2.5 flex items-center justify-between gap-3">
+            <div className="rounded-xl bg-(--bg-recessed) border border-(--border-subtle) px-3.5 py-2.5 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <SlidersHorizontal className="w-3.5 h-3.5 text-accent-text/80 shrink-0" />
                 <div className="min-w-0">
@@ -424,7 +425,7 @@ export function MrpackImportView({
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] text-white/40 truncate mt-0.5">
+                  <div className="text-[11px] text-(color:--text-muted) truncate mt-0.5">
                     {globalMcCount > 0
                       ? globalMcPreset?.defaultMode === "sync"
                         ? t("mcSettingsModeSyncDesc")
@@ -438,7 +439,7 @@ export function MrpackImportView({
                 <button
                   type="button"
                   onClick={openGameSettings}
-                  className="h-6.5 pl-2.5 pr-2 rounded-md bg-white/[0.05] hover:bg-white/[0.11] text-[11px] leading-none text-white/70 hover:text-white inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                  className="h-6.5 pl-2.5 pr-2 rounded-md bg-ink/[0.05] hover:bg-ink/[0.11] text-[11px] leading-none text-(color:--text-secondary) hover:text-(color:--text-primary) inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
                 >
                   <span>{t("mcSettingsConfigure")}</span>
                   <ArrowUpRight className="w-3 h-3 opacity-65 shrink-0" />

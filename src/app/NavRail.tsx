@@ -34,7 +34,6 @@ export function isInstancesSectionMode(mode: RightPanelMode): boolean {
     mode === "overview" ||
     mode === "add_mods" ||
     mode === "instance_settings" ||
-    mode === "game_settings" ||
     mode === "create_instance" ||
     mode === "modpack_import" ||
     mode === "console"
@@ -64,7 +63,7 @@ export function NavRail({
   const inSkins = effectiveMode === "skins";
   const inScreenshots = effectiveMode === "screenshots";
   const inPlayers = effectiveMode === "players";
-  const inSettings = effectiveMode === "profile_settings";
+  const inSettings = effectiveMode === "profile_settings" || effectiveMode === "game_settings";
   const hasRunningSession = Object.keys(sessions).length > 0;
 
   const handleOpenInstances = () => {
@@ -79,17 +78,17 @@ export function NavRail({
   };
 
   const navBtnClass = (active: boolean) =>
-    `relative w-9 h-9 shrink-0 rounded-xl flex items-center justify-center transition-colors duration-150 cursor-pointer ${
+    `relative w-9 h-9 shrink-0 rounded-[9px] flex items-center justify-center transition-colors duration-150 cursor-pointer ${
       active
         ? "bg-accent text-on-accent border border-transparent btn-bevel"
-        : "bg-white/[0.03] border border-(--border-subtle) text-(color:--text-secondary) hover:bg-white/[0.08] hover:border-(--border-default) hover:text-(color:--text-primary)"
+        : "bg-ink/[0.03] border border-(--border-subtle) text-(color:--text-secondary) hover:bg-ink/[0.08] hover:border-(--border-default) hover:text-(color:--text-primary)"
     }`;
 
   return (
     <nav
       ref={railRef}
       aria-label="Primary navigation"
-      className="w-[50px] shrink-0 h-full rounded-2xl bg-(--bg-panel) py-2 flex flex-col items-center justify-between gap-2"
+      className="w-[50px] shrink-0 h-full rounded-2xl bg-(--bg-panel) panel-surface py-[7px] flex flex-col items-center justify-between gap-2"
     >
       {/* Top primary sections */}
       <div className="-my-1 flex min-h-0 w-full flex-col items-center gap-1.5 overflow-y-auto py-1 [scrollbar-width:none]">

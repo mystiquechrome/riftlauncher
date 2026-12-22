@@ -427,7 +427,7 @@ export function ModrinthProjectDetail({
         <div className="shrink-0">
           {/* Banner Canvas */}
           <div
-            className="relative h-[136px] @[520px]:h-[148px] w-full rounded-2xl overflow-hidden border border-white/[0.08] bg-(--bg-recessed) select-none"
+            className="relative h-[136px] @[520px]:h-[148px] w-full rounded-2xl overflow-hidden border border-(--border-subtle) bg-(--bg-recessed) select-none"
             style={{
               backgroundImage: `
                 radial-gradient(ellipse 75% 115% at 18% 15%, rgba(${palette.primaryRgb}, 0.42) 0%, rgba(${palette.primaryRgb}, 0.14) 48%, transparent 80%),
@@ -453,7 +453,7 @@ export function ModrinthProjectDetail({
                 className="pointer-events-none absolute inset-0 opacity-[0.22]"
                 style={{
                   backgroundImage:
-                    "radial-gradient(rgba(255,255,255,0.22) 0.75px, transparent 0.75px)",
+                    "radial-gradient(color-mix(in srgb, var(--ink) 22%, transparent) 0.75px, transparent 0.75px)",
                   backgroundSize: "16px 16px",
                   maskImage:
                     "linear-gradient(to bottom, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.25) 65%, transparent 100%)",
@@ -516,7 +516,7 @@ export function ModrinthProjectDetail({
                   type="button"
                   onClick={() => openGalleryLightbox(activeBanner.galleryIndex!)}
                   title={t("catalogScreenshots")}
-                  className="absolute top-2.5 right-2.5 h-7 px-2.5 rounded-lg bg-(--bg-recessed)/65 hover:bg-(--bg-recessed)/85 backdrop-blur-md border border-white/[0.12] text-[11px] text-white/80 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="absolute top-2 right-2 h-7 px-2.5 rounded-[7px] bg-[#1c1c1c]/65 hover:bg-[#1c1c1c]/85 backdrop-blur-md border border-white/[0.12] text-[11px] text-white/80 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <ImageIcon className="w-3 h-3" />
                   <span className="font-mono tabular-nums">
@@ -531,17 +531,17 @@ export function ModrinthProjectDetail({
           <div className="px-3.5 @[520px]:px-4 -mt-10 relative z-10 flex flex-col @[460px]:flex-row @[460px]:items-start @[460px]:justify-between gap-x-4 gap-y-2.5">
             <div className="flex items-start gap-3.5 min-w-0 flex-1">
               {/* Large 84x84 project icon */}
-              <div className="relative shrink-0 rounded-[20px] ring-[4px] ring-(color:--bg-panel) bg-(--bg-panel) shadow-[0_12px_28px_rgba(0,0,0,0.58)]">
+              <div className="relative shrink-0 rounded-[20px] ring-[4px] ring-(color:--bg-panel) bg-(--bg-panel) shadow-(--shadow-card)">
                 {iconUrl && !iconFailed ? (
                   <img
                     src={iconUrl}
                     alt={title}
                     onError={() => setIconFailed(true)}
-                    className="w-[68px] h-[68px] @[460px]:w-[84px] @[460px]:h-[84px] rounded-[20px] object-cover border border-white/[0.14] bg-(--bg-control) block"
+                    className="w-[68px] h-[68px] @[460px]:w-[84px] @[460px]:h-[84px] rounded-[20px] object-cover border border-(--border-default) bg-(--bg-control) block"
                   />
                 ) : (
                   <div
-                    className="w-[68px] h-[68px] @[460px]:w-[84px] @[460px]:h-[84px] rounded-[20px] border border-white/[0.12] flex items-center justify-center"
+                    className="w-[68px] h-[68px] @[460px]:w-[84px] @[460px]:h-[84px] rounded-[20px] border border-(--border-default) flex items-center justify-center"
                     style={{
                       backgroundColor: `rgba(${palette.primaryRgb}, 0.16)`,
                       color: palette.primary,
@@ -559,7 +559,7 @@ export function ModrinthProjectDetail({
                     {title}
                   </h2>
                   {hit.author && (
-                    <span className="text-[12px] text-white/44">
+                    <span className="text-[12px] text-(color:--text-muted)">
                       {t("catalogByAuthor")} {hit.author}
                     </span>
                   )}
@@ -567,41 +567,41 @@ export function ModrinthProjectDetail({
 
                 {/* Quantitative & compatibility stats */}
                 <div className="relative mt-1.5">
-                  <div className={`flex items-center flex-wrap gap-x-3 gap-y-1 text-[11.5px] text-white/46 ${installStatusSlot ? "invisible" : ""}`}>
+                  <div className={`flex items-center flex-wrap gap-x-3 gap-y-1 text-[11.5px] text-(color:--text-muted) ${installStatusSlot ? "invisible" : ""}`}>
                     {(details || downloads > 0) && (
-                      <span className="inline-flex items-center gap-1 font-mono tabular-nums text-white/62">
-                        <Download className="w-3 h-3 text-white/40" />
+                      <span className="inline-flex items-center gap-1 font-mono tabular-nums text-(color:--text-secondary)">
+                        <Download className="w-3 h-3 text-(color:--text-muted)" />
                         {formatCompactNumber(downloads)}
                       </span>
                     )}
                     {followers > 0 && (
-                      <span className="inline-flex items-center gap-1 font-mono tabular-nums text-white/62">
-                        <Heart className="w-3 h-3 text-white/40" />
+                      <span className="inline-flex items-center gap-1 font-mono tabular-nums text-(color:--text-secondary)">
+                        <Heart className="w-3 h-3 text-(color:--text-muted)" />
                         {formatCompactNumber(followers)}
                       </span>
                     )}
                     {updatedAt && (
                       <span
                         title={t("catalogUpdated")}
-                        className="inline-flex items-center gap-1 text-white/44"
+                        className="inline-flex items-center gap-1 text-(color:--text-muted)"
                       >
-                        <Clock className="w-3 h-3 text-white/34" />
+                        <Clock className="w-3 h-3 text-(color:--text-muted)/80" />
                         <span>{formatRelativeDate(updatedAt, lang)}</span>
                       </span>
                     )}
                     {environmentLabel && (
-                      <span className="inline-flex items-center gap-1 text-white/44">
+                      <span className="inline-flex items-center gap-1 text-(color:--text-muted)">
                         {environmentLabel.icon === "server" ? (
-                          <Server className="w-3 h-3 text-white/34" />
+                          <Server className="w-3 h-3 text-(color:--text-muted)/80" />
                         ) : (
-                          <Monitor className="w-3 h-3 text-white/34" />
+                          <Monitor className="w-3 h-3 text-(color:--text-muted)/80" />
                         )}
                         <span>{environmentLabel.label}</span>
                       </span>
                     )}
                     {details?.licenseId && (
-                      <span className="inline-flex items-center gap-1 font-mono text-white/40">
-                        <Scale className="w-3 h-3 text-white/30" />
+                      <span className="inline-flex items-center gap-1 font-mono text-(color:--text-muted)">
+                        <Scale className="w-3 h-3 text-(color:--text-muted)/75" />
                         <span>{formatLicenseId(details.licenseId)}</span>
                       </span>
                     )}
@@ -619,7 +619,7 @@ export function ModrinthProjectDetail({
           {/* Summary, Loaders/Categories & External Links */}
           <div className="px-3.5 @[520px]:px-4 pt-3 pb-3.5 space-y-2.5">
             {summary && (
-              <p className="text-[12.5px] text-white/62 leading-relaxed">
+              <p className="text-[12.5px] text-(color:--text-secondary) leading-relaxed">
                 {summary}
               </p>
             )}
@@ -630,7 +630,7 @@ export function ModrinthProjectDetail({
                 {loaders.map((l) => (
                   <span
                     key={l}
-                    className="h-6 px-2 rounded-md bg-white/[0.06] border border-white/[0.075] text-[10.5px] font-medium text-white/72 inline-flex items-center gap-1"
+                    className="h-6 px-2 rounded-md bg-ink/[0.06] border border-(--border-subtle) text-[10.5px] font-medium text-(color:--text-secondary) inline-flex items-center gap-1"
                   >
                     <LoaderIcon loader={l} className="w-2.5 h-2.5" />
                     <span>{l}</span>
@@ -639,7 +639,7 @@ export function ModrinthProjectDetail({
                 {categories.map((cat) => (
                   <span
                     key={cat}
-                    className="h-6 px-2 rounded-md bg-white/[0.035] border border-white/[0.05] text-[10.5px] text-white/46 inline-flex items-center"
+                    className="h-6 px-2 rounded-md bg-ink/[0.035] border border-(--border-subtle) text-[10.5px] text-(color:--text-muted) inline-flex items-center"
                   >
                     {cat}
                   </span>
@@ -650,7 +650,7 @@ export function ModrinthProjectDetail({
                 <button
                   type="button"
                   onClick={() => void riftApi.openUrl(externalPageUrl)}
-                  className="h-6 px-2 rounded-md bg-white/[0.045] hover:bg-white/[0.09] border border-white/[0.06] text-[11px] text-white/65 hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  className="h-6 px-2 rounded-md bg-ink/[0.045] hover:bg-ink/[0.09] border border-(--border-subtle) text-[11px] text-(color:--text-secondary) hover:text-(color:--text-primary) inline-flex items-center gap-1 transition-colors cursor-pointer"
                 >
                   <span>{externalPageLabel}</span>
                   <ExternalLink className="w-2.5 h-2.5 opacity-65" />
@@ -659,7 +659,7 @@ export function ModrinthProjectDetail({
                   <button
                     type="button"
                     onClick={() => void riftApi.openUrl(details.sourceUrl!)}
-                    className="h-6 px-2 rounded-md bg-white/[0.035] hover:bg-white/[0.08] border border-white/[0.055] text-[11px] text-white/55 hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
+                    className="h-6 px-2 rounded-md bg-ink/[0.035] hover:bg-ink/[0.08] border border-(--border-subtle) text-[11px] text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center gap-1 transition-colors cursor-pointer"
                   >
                     <span>{t("catalogSourceCode")}</span>
                     <ExternalLink className="w-2.5 h-2.5 opacity-60" />
@@ -669,7 +669,7 @@ export function ModrinthProjectDetail({
                   <button
                     type="button"
                     onClick={() => void riftApi.openUrl(details.wikiUrl!)}
-                    className="h-6 px-2 rounded-md bg-white/[0.035] hover:bg-white/[0.08] border border-white/[0.055] text-[11px] text-white/55 hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
+                    className="h-6 px-2 rounded-md bg-ink/[0.035] hover:bg-ink/[0.08] border border-(--border-subtle) text-[11px] text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center gap-1 transition-colors cursor-pointer"
                   >
                     <span>{t("catalogWiki")}</span>
                     <ExternalLink className="w-2.5 h-2.5 opacity-60" />
@@ -679,7 +679,7 @@ export function ModrinthProjectDetail({
                   <button
                     type="button"
                     onClick={() => void riftApi.openUrl(details.issuesUrl!)}
-                    className="h-6 px-2 rounded-md bg-white/[0.035] hover:bg-white/[0.08] border border-white/[0.055] text-[11px] text-white/55 hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
+                    className="h-6 px-2 rounded-md bg-ink/[0.035] hover:bg-ink/[0.08] border border-(--border-subtle) text-[11px] text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center gap-1 transition-colors cursor-pointer"
                   >
                     <span>{t("catalogIssues")}</span>
                     <ExternalLink className="w-2.5 h-2.5 opacity-60" />
@@ -689,7 +689,7 @@ export function ModrinthProjectDetail({
                   <button
                     type="button"
                     onClick={() => void riftApi.openUrl(details.discordUrl!)}
-                    className="h-6 px-2 rounded-md bg-white/[0.035] hover:bg-white/[0.08] border border-white/[0.055] text-[11px] text-white/55 hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
+                    className="h-6 px-2 rounded-md bg-ink/[0.035] hover:bg-ink/[0.08] border border-(--border-subtle) text-[11px] text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center gap-1 transition-colors cursor-pointer"
                   >
                     <MessageCircle className="w-2.5 h-2.5 opacity-70" />
                     <span>{t("catalogDiscord")}</span>
@@ -718,7 +718,7 @@ export function ModrinthProjectDetail({
                   {typeof tab.count === "number" && (
                     <span
                       className={`text-[10.5px] font-mono tabular-nums ${
-                        active ? "text-white/65" : "text-white/32"
+                        active ? "text-(color:--text-secondary)" : "text-(color:--text-muted)/70"
                       }`}
                     >
                       {tab.count}
@@ -741,10 +741,10 @@ export function ModrinthProjectDetail({
                 <section className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-medium uppercase tracking-wider text-white/40">
+                      <span className="text-[11px] font-medium uppercase tracking-wider text-(color:--text-muted)">
                         {t("catalogScreenshots")}
                       </span>
-                      <span className="text-[11px] font-mono tabular-nums text-white/30">
+                      <span className="text-[11px] font-mono tabular-nums text-(color:--text-muted)/70">
                         {galleryItems.length}
                       </span>
                     </div>
@@ -757,7 +757,7 @@ export function ModrinthProjectDetail({
                             disabled={!railScrollState.left}
                             onClick={() => scrollGalleryRail(-1)}
                             aria-label={t("catalogPrevImage")}
-                            className="w-6 h-6 rounded-md bg-white/[0.04] hover:bg-white/[0.1] disabled:opacity-25 disabled:pointer-events-none text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                            className="w-6 h-6 rounded-md bg-ink/[0.04] hover:bg-ink/[0.1] disabled:opacity-25 disabled:pointer-events-none text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
                           >
                             <ChevronLeft className="w-3.5 h-3.5" />
                           </button>
@@ -766,7 +766,7 @@ export function ModrinthProjectDetail({
                             disabled={!railScrollState.right}
                             onClick={() => scrollGalleryRail(1)}
                             aria-label={t("catalogNextImage")}
-                            className="w-6 h-6 rounded-md bg-white/[0.04] hover:bg-white/[0.1] disabled:opacity-25 disabled:pointer-events-none text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                            className="w-6 h-6 rounded-md bg-ink/[0.04] hover:bg-ink/[0.1] disabled:opacity-25 disabled:pointer-events-none text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
                           >
                             <ChevronRight className="w-3.5 h-3.5" />
                           </button>
@@ -777,7 +777,7 @@ export function ModrinthProjectDetail({
                         <button
                           type="button"
                           onClick={() => onTabChange("gallery")}
-                          className="h-6 px-2 rounded-md hover:bg-white/[0.06] text-[11px] text-white/46 hover:text-white/85 transition-colors cursor-pointer"
+                          className="h-6 px-2 rounded-md hover:bg-ink/[0.06] text-[11px] text-(color:--text-muted) hover:text-(color:--text-primary) transition-colors cursor-pointer"
                         >
                           {t("catalogViewAll")}
                         </button>
@@ -789,7 +789,7 @@ export function ModrinthProjectDetail({
                     <button
                       type="button"
                       onClick={() => openGalleryLightbox(0)}
-                      className="group relative block w-full max-w-[460px] aspect-[16/9] rounded-xl overflow-hidden border border-white/[0.08] hover:border-white/[0.22] bg-(--bg-recessed) text-left cursor-pointer transition-colors"
+                      className="group relative block w-full max-w-[460px] aspect-[16/9] rounded-xl overflow-hidden border border-(--border-subtle) hover:border-(--border-strong) bg-(--bg-recessed) text-left cursor-pointer transition-colors"
                     >
                       <img
                         src={galleryItems[0].url}
@@ -797,7 +797,7 @@ export function ModrinthProjectDetail({
                         loading="lazy"
                         className="w-full h-full object-cover group-hover:scale-[1.025] transition-transform duration-300"
                       />
-                      <span className="absolute top-2 right-2 w-7 h-7 rounded-lg bg-(--bg-recessed)/70 border border-white/[0.12] text-white/85 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                      <span className="absolute top-1.5 right-1.5 w-6.5 h-6.5 rounded-[5px] bg-[#1c1c1c]/70 border border-white/[0.12] text-white/85 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                         <Maximize2 className="w-3.5 h-3.5" />
                       </span>
                       {galleryItems[0].title && (
@@ -815,7 +815,7 @@ export function ModrinthProjectDetail({
                           key={`${img.url}-${i}`}
                           type="button"
                           onClick={() => openGalleryLightbox(i)}
-                          className="group relative aspect-[16/10] rounded-xl overflow-hidden border border-white/[0.08] hover:border-white/[0.22] bg-(--bg-recessed) text-left cursor-pointer transition-colors"
+                          className="group relative aspect-[16/10] rounded-xl overflow-hidden border border-(--border-subtle) hover:border-(--border-strong) bg-(--bg-recessed) text-left cursor-pointer transition-colors"
                         >
                           <img
                             src={img.url}
@@ -823,7 +823,7 @@ export function ModrinthProjectDetail({
                             loading="lazy"
                             className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                           />
-                          <span className="absolute top-2 right-2 w-7 h-7 rounded-lg bg-(--bg-recessed)/70 border border-white/[0.12] text-white/85 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                          <span className="absolute top-1.5 right-1.5 w-6.5 h-6.5 rounded-[5px] bg-[#1c1c1c]/70 border border-white/[0.12] text-white/85 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                             <Maximize2 className="w-3.5 h-3.5" />
                           </span>
                           {img.title && (
@@ -847,7 +847,7 @@ export function ModrinthProjectDetail({
                           key={`${img.url}-${i}`}
                           type="button"
                           onClick={() => openGalleryLightbox(i)}
-                          className="group relative w-[236px] @[520px]:w-[258px] aspect-[16/10] rounded-xl overflow-hidden border border-white/[0.08] hover:border-white/[0.22] bg-(--bg-recessed) shrink-0 snap-start text-left cursor-pointer transition-colors"
+                          className="group relative w-[236px] @[520px]:w-[258px] aspect-[16/10] rounded-xl overflow-hidden border border-(--border-subtle) hover:border-(--border-strong) bg-(--bg-recessed) shrink-0 snap-start text-left cursor-pointer transition-colors"
                         >
                           <img
                             src={img.url}
@@ -855,8 +855,8 @@ export function ModrinthProjectDetail({
                             loading="lazy"
                             className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                           />
-                          <span className="absolute top-2 right-2 w-6 h-6 rounded-md bg-(--bg-recessed)/70 border border-white/[0.12] text-white/85 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                            <Maximize2 className="w-3 h-3" />
+                          <span className="absolute top-1.5 right-1.5 w-6.5 h-6.5 rounded-[5px] bg-[#1c1c1c]/70 border border-white/[0.12] text-white/85 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                            <Maximize2 className="w-3.5 h-3.5" />
                           </span>
                           {img.title && (
                             <div className="absolute inset-x-0 bottom-0 px-2.5 py-1.5 bg-gradient-to-t from-black/82 via-black/45 to-transparent">
@@ -875,11 +875,11 @@ export function ModrinthProjectDetail({
               {/* Rich Markdown Body */}
               {loadingDetails && !details?.body ? (
                 <div className="space-y-3 animate-pulse pt-1">
-                  <div className="h-4 w-44 rounded bg-white/[0.05]" />
-                  <div className="h-3.5 w-full rounded bg-white/[0.035]" />
-                  <div className="h-3.5 w-11/12 rounded bg-white/[0.035]" />
-                  <div className="h-3.5 w-3/4 rounded bg-white/[0.03]" />
-                  <div className="h-24 w-full rounded-xl bg-white/[0.025] mt-2" />
+                  <div className="h-4 w-44 rounded bg-ink/[0.05]" />
+                  <div className="h-3.5 w-full rounded bg-ink/[0.035]" />
+                  <div className="h-3.5 w-11/12 rounded bg-ink/[0.035]" />
+                  <div className="h-3.5 w-3/4 rounded bg-ink/[0.03]" />
+                  <div className="h-24 w-full rounded-xl bg-ink/[0.025] mt-2" />
                 </div>
               ) : markdownContent ? (
                 <div className="px-0.5 max-w-[820px]">
@@ -889,7 +889,7 @@ export function ModrinthProjectDetail({
                   />
                 </div>
               ) : (
-                <div className="py-8 text-center text-[12px] text-white/38">
+                <div className="py-8 text-center text-[12px] text-(color:--text-muted)">
                   {t("catalogNoDescription")}
                 </div>
               )}
@@ -902,7 +902,7 @@ export function ModrinthProjectDetail({
                   key={`${img.url}-${i}`}
                   type="button"
                   onClick={() => openGalleryLightbox(i)}
-                  className="group rounded-xl overflow-hidden bg-white/[0.025] border border-white/[0.075] hover:border-white/[0.2] flex flex-col text-left transition-colors cursor-pointer"
+                  className="group rounded-xl overflow-hidden bg-ink/[0.025] border border-(--border-subtle) hover:border-(--border-strong) flex flex-col text-left transition-colors cursor-pointer"
                 >
                   <div className="relative aspect-[16/9] w-full overflow-hidden bg-(--bg-recessed)">
                     <img
@@ -911,7 +911,7 @@ export function ModrinthProjectDetail({
                       loading="lazy"
                       className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                     />
-                    <span className="absolute top-2 right-2 w-7 h-7 rounded-lg bg-(--bg-recessed)/72 border border-white/[0.12] text-white/85 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                    <span className="absolute top-1.5 right-1.5 w-6.5 h-6.5 rounded-[5px] bg-[#1c1c1c]/72 border border-white/[0.12] text-white/85 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                       <Maximize2 className="w-3.5 h-3.5" />
                     </span>
                   </div>
@@ -923,7 +923,7 @@ export function ModrinthProjectDetail({
                         </div>
                       )}
                       {img.description && (
-                        <p className="text-[11.5px] text-white/48 line-clamp-2 leading-relaxed">
+                        <p className="text-[11.5px] text-(color:--text-muted) line-clamp-2 leading-relaxed">
                           {img.description}
                         </p>
                       )}
@@ -973,7 +973,7 @@ export function VersionChangelogExpander({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-1 text-[11px] text-white/40 hover:text-white/75 transition-colors cursor-pointer"
+        className="inline-flex items-center gap-1 text-[11px] text-(color:--text-muted) hover:text-(color:--text-secondary) transition-colors cursor-pointer"
       >
         <ChevronDown
           className={`w-3 h-3 transition-transform duration-150 ${
@@ -983,7 +983,7 @@ export function VersionChangelogExpander({
         <span>{t("catalogChangelog")}</span>
       </button>
       {open && (
-        <div className="mt-2 p-3 rounded-xl bg-white/[0.025] border border-white/[0.06] view-enter">
+        <div className="mt-2 p-3 rounded-xl bg-ink/[0.025] border border-(--border-subtle) view-enter">
           <MarkdownBody markdown={trimmed} compact />
         </div>
       )}

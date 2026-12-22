@@ -28,6 +28,7 @@ import {
   BTN_SECONDARY,
   BTN_SECONDARY_SM,
   INPUT_SM,
+  SEARCH_INPUT_SM,
   SEGMENT_TRACK,
   checkboxClass,
   segmentTabClass,
@@ -115,7 +116,7 @@ export function SharedPackDetail({
         <button
           type="button"
           onClick={closePackDetail}
-          className="h-8 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] text-[12px] leading-none text-(color:--text-primary) inline-flex items-center justify-center cursor-pointer"
+          className="h-8 px-3 rounded-xl bg-ink/[0.06] hover:bg-ink/[0.11] text-[12px] leading-none text-(color:--text-primary) inline-flex items-center justify-center cursor-pointer"
         >
           {t("back")}
         </button>
@@ -219,7 +220,7 @@ export function SharedPackDetail({
         }
         title={pack.name}
         titleBadge={
-          <span className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-(--border-subtle) text-[11px] font-mono text-(color:--text-secondary) shrink-0">
+          <span className="px-2 py-0.5 rounded-md bg-ink/[0.06] border border-(--border-subtle) text-[11px] font-mono text-(color:--text-secondary) shrink-0">
             v{pack.revision}
           </span>
         }
@@ -237,8 +238,7 @@ export function SharedPackDetail({
                 customAvatarData={
                   isOwn ? myProfile.customAvatarData : owner?.customAvatarData
                 }
-                size="xs"
-                className="!w-4 !h-4 !rounded-[4px]"
+                size="2xs"
               />
               <span className="font-medium">{ownerName}</span>
             </button>
@@ -261,7 +261,7 @@ export function SharedPackDetail({
               onClick={() => togglePackLike(pack.id)}
               className={`h-8 px-2.5 rounded-xl border text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                 pack.likedByMe
-                  ? "bg-[#ef6c6c]/15 border-[#ef6c6c]/30 text-[#ef6c6c]"
+                  ? "dark:bg-[#ef6c6c]/15 dark:border-[#ef6c6c]/30 dark:text-[#ef6c6c] light:bg-rose-500/12 light:border-rose-500/30 light:text-rose-600"
                   : "bg-(--bg-control) hover:bg-(--bg-selected) border-(--border-subtle) hover:border-(--border-default) text-(color:--text-secondary) hover:text-(color:--text-primary)"
               }`}
             >
@@ -309,7 +309,7 @@ export function SharedPackDetail({
 
         {/* Sync / Install / Author management panel */}
         {isOwn ? (
-          <div className="rounded-2xl bg-white/[0.025] border border-white/[0.07] p-3.5 space-y-3">
+          <div className="rounded-2xl bg-ink/[0.025] border border-(--border-subtle) p-3.5 space-y-3">
             <div className="flex flex-col items-center gap-2.5 @[780px]:flex-row @[780px]:items-center @[780px]:justify-between">
               <div className={`${SEGMENT_TRACK} flex-wrap justify-center`}>
                 {visibilityOptions.map((opt) => {
@@ -344,7 +344,7 @@ export function SharedPackDetail({
                   <button
                     type="button"
                     onClick={() => selectInstance(realLocalInstance.id)}
-                    className="h-7.5 px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
+                    className="h-8 px-2.5 rounded-xl bg-ink/[0.05] hover:bg-ink/[0.1] border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
                   >
                     {t("playersPackOpenLocal")}
                   </button>
@@ -355,7 +355,7 @@ export function SharedPackDetail({
                     unpublishPack(pack.id);
                     closePackDetail();
                   }}
-                  className="h-7.5 px-2.5 rounded-lg bg-red-500/10 hover:bg-red-500/18 border border-red-400/20 text-[11.5px] text-red-300 transition-colors cursor-pointer"
+                  className="h-8 px-2.5 rounded-xl bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-[11.5px] text-tone-danger transition-colors cursor-pointer"
                 >
                   {t("playersPackHideFromProfile")}
                 </button>
@@ -363,7 +363,7 @@ export function SharedPackDetail({
             </div>
 
             {pack.visibility === "selected" && (
-              <div className="rounded-xl bg-(--bg-recessed) border border-white/[0.06] p-2.5 space-y-2">
+              <div className="rounded-xl bg-(--bg-recessed) border border-(--border-subtle) p-2.5 space-y-2">
                 <div className="text-[11px] text-(color:--text-muted)">
                   {t("playersPackSelectFriendsHint")}
                 </div>
@@ -384,15 +384,14 @@ export function SharedPackDetail({
                         className={`h-7 px-2 rounded-lg border text-[11.5px] flex items-center gap-1.5 transition-colors cursor-pointer ${
                           checked
                             ? "bg-accent/[0.15] border-accent/40 text-(color:--text-primary)"
-                            : "bg-white/[0.03] border-white/[0.08] text-(color:--text-secondary) hover:bg-white/[0.07]"
+                            : "bg-ink/[0.03] border-(--border-subtle) text-(color:--text-secondary) hover:bg-ink/[0.07]"
                         }`}
                       >
                         <PlayerAvatar
                           username={f.username}
                           skinHeadData={f.skinHeadData}
                           customAvatarData={f.customAvatarData}
-                          size="xs"
-                          className="!w-4 !h-4"
+                          size="2xs"
                         />
                         <span>{f.username}</span>
                         {checked && <Check className="w-3 h-3 text-accent-text" />}
@@ -404,7 +403,7 @@ export function SharedPackDetail({
             )}
 
             {/* Publish new revision for friends to sync */}
-            <div className="pt-2.5 border-t border-white/[0.06] space-y-2">
+            <div className="pt-2.5 border-t border-(--border-subtle) space-y-2">
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="text"
@@ -483,7 +482,7 @@ export function SharedPackDetail({
                 {pack.pendingDiff.added.map((item) => (
                   <span
                     key={`a-${item}`}
-                    className="px-2 py-0.5 rounded-lg bg-emerald-400/12 border border-emerald-400/25 text-[11px] text-emerald-300"
+                    className="px-2 py-0.5 rounded-lg bg-emerald-500/12 border border-emerald-500/25 text-[11px] text-tone-success"
                   >
                     + {item}
                   </span>
@@ -491,7 +490,7 @@ export function SharedPackDetail({
                 {pack.pendingDiff.updated.map((item) => (
                   <span
                     key={`u-${item}`}
-                    className="px-2 py-0.5 rounded-lg bg-sky-400/12 border border-sky-400/25 text-[11px] text-sky-300"
+                    className="px-2 py-0.5 rounded-lg bg-sky-500/12 border border-sky-500/25 text-[11px] text-tone-info"
                   >
                     ~ {item}
                   </span>
@@ -499,7 +498,7 @@ export function SharedPackDetail({
                 {pack.pendingDiff.removed.map((item) => (
                   <span
                     key={`r-${item}`}
-                    className="px-2 py-0.5 rounded-lg bg-red-400/12 border border-red-400/25 text-[11px] text-red-300"
+                    className="px-2 py-0.5 rounded-lg bg-red-500/12 border border-red-500/25 text-[11px] text-tone-danger"
                   >
                     − {item}
                   </span>
@@ -508,7 +507,7 @@ export function SharedPackDetail({
             )}
           </div>
         ) : isInstalled ? (
-          <div className="rounded-2xl bg-white/[0.03] border border-white/[0.07] p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="rounded-2xl bg-ink/[0.03] border border-(--border-subtle) p-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-accent/15 text-accent-text flex items-center justify-center">
                 <Check className="w-4 h-4" />
@@ -537,7 +536,7 @@ export function SharedPackDetail({
                     detachSyncedPack(pack.id);
                     pushToast(t("playersPackDetachedToast"));
                   }}
-                  className="h-8.5 px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[12px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="h-8.5 px-3 rounded-xl bg-ink/[0.05] hover:bg-ink/[0.1] border border-(--border-subtle) text-[12px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Link2Off className="w-3.5 h-3.5" />
                   <span>{t("playersPackDetach")}</span>
@@ -546,7 +545,7 @@ export function SharedPackDetail({
             </div>
           </div>
         ) : (
-          <div className="rounded-2xl bg-white/[0.03] border border-white/[0.07] p-3.5 space-y-3">
+          <div className="rounded-2xl bg-ink/[0.03] border border-(--border-subtle) p-3.5 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -597,7 +596,7 @@ export function SharedPackDetail({
                 <button
                   type="button"
                   onClick={openGameSettings}
-                  className="h-6 pl-2.5 pr-2 rounded-md bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.07] text-[11px] leading-none text-white/70 hover:text-white inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                  className="h-6 pl-2.5 pr-2 rounded-md bg-ink/[0.05] hover:bg-ink/[0.11] border border-(--border-subtle) text-[11px] leading-none text-(color:--text-secondary) hover:text-(color:--text-primary) inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
                 >
                   <span>{t("mcSettingsConfigure")}</span>
                   <ArrowUpRight className="w-3 h-3 opacity-65 shrink-0" />
@@ -609,8 +608,8 @@ export function SharedPackDetail({
 
         {/* Latest changelog */}
         {pack.changelog && !needsUpdate && (
-          <div className="rounded-xl bg-(--bg-recessed) border border-white/[0.055] px-3.5 py-2.5">
-            <div className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-white/40">
+          <div className="rounded-xl bg-(--bg-recessed) border border-(--border-subtle) px-3.5 py-2.5">
+            <div className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-(color:--text-muted)">
               {t("playersPackChangelog")} · v{pack.revision}
             </div>
             <p className="text-[12px] text-(color:--text-secondary) mt-1 leading-relaxed">
@@ -623,28 +622,28 @@ export function SharedPackDetail({
         <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-1.5">
-              <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-white/45">
+              <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)">
                 {t("playersPackModsHeading")}
               </span>
-              <span className="text-[11px] font-mono tabular-nums text-white/30">
+              <span className="text-[11px] font-mono tabular-nums text-(color:--text-muted)/70">
                 {pack.modCount}
               </span>
             </div>
 
             <div className="relative w-36 @[480px]:w-48">
-              <Search className="w-3.5 h-3.5 text-white/35 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-(color:--text-muted)/75 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={modSearch}
                 onChange={(e) => setModSearch(e.target.value)}
                 placeholder={t("modsSearchPlaceholder")}
-                className={`w-full ${INPUT_SM} pl-8 pr-6`}
+                className={`w-full ${SEARCH_INPUT_SM} pl-8 pr-6`}
               />
               {modSearch && (
                 <button
                   type="button"
                   onClick={() => setModSearch("")}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-white/35 hover:text-white cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-(color:--text-muted)/75 hover:text-(color:--text-primary) cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -656,11 +655,11 @@ export function SharedPackDetail({
             {visibleMods.map((mod) => (
               <div
                 key={`${mod.name}-${mod.version}`}
-                className="rounded-xl px-3 py-2 bg-white/[0.025] border border-white/[0.055] flex items-center justify-between gap-2"
+                className="rounded-xl px-3 py-2 bg-ink/[0.025] border border-(--border-subtle) flex items-center justify-between gap-2"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-7 h-7 rounded-lg bg-white/[0.045] flex items-center justify-center shrink-0">
-                    <Package className="w-3.5 h-3.5 text-white/45" />
+                  <div className="w-7 h-7 rounded-lg bg-ink/[0.045] flex items-center justify-center shrink-0">
+                    <Package className="w-3.5 h-3.5 text-(color:--text-muted)" />
                   </div>
                   <div className="min-w-0">
                     <div className="text-[12.5px] font-medium text-(color:--text-primary) truncate">
@@ -674,12 +673,12 @@ export function SharedPackDetail({
                 </div>
 
                 {mod.status === "added" && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-emerald-400/15 text-emerald-300 text-[10px] font-medium shrink-0">
+                  <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/12 text-tone-success text-[10px] font-medium shrink-0">
                     +{t("playersPackDiffAdded")}
                   </span>
                 )}
                 {mod.status === "updated" && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-sky-400/15 text-sky-300 text-[10px] font-medium shrink-0">
+                  <span className="px-1.5 py-0.5 rounded-md bg-sky-500/12 text-tone-info text-[10px] font-medium shrink-0">
                     ~{t("playersPackDiffUpdated")}
                   </span>
                 )}
