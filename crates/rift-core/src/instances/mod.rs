@@ -1529,6 +1529,7 @@ mod tests {
         assert_eq!(cleared.quick_play_server, None);
         assert_eq!(cleared.close_on_launch, None);
 
+        drop(db);
         std::fs::remove_dir_all(root).expect("clean up test files");
     }
 }
