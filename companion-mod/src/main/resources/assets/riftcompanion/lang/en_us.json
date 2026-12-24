@@ -64,7 +64,6 @@
   "riftcompanion.chats.delete": "Delete",
   "riftcompanion.chats.pin": "Pin",
   "riftcompanion.chats.unpin": "Unpin",
-  "riftcompanion.chats.react": "React",
   "riftcompanion.chats.forward": "Forward",
   "riftcompanion.chats.forwarded_from": "Forwarded from %s",
   "riftcompanion.chats.forwarded_notice": "Forwarded to %s",

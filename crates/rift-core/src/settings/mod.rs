@@ -7,8 +7,8 @@ use crate::storage::{AppPaths, Database};
 pub const MIN_UI_SCALE: f64 = 0.85;
 pub const MAX_UI_SCALE: f64 = 1.25;
 pub const DEFAULT_UI_SCALE: f64 = 1.1;
-pub const DEFAULT_ACCENT_COLOR: &str = "#cfe391";
 pub const DEFAULT_THEME: &str = "dark";
+pub const DEFAULT_WINDOW_TRANSPARENCY: bool = true;
 
 pub fn clamp_ui_scale(scale: f64) -> f64 {
     if !scale.is_finite() {
@@ -29,10 +29,10 @@ pub struct AppSettings {
     pub language: String,
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f64,
-    #[serde(default = "default_accent_color")]
-    pub accent_color: String,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_window_transparency")]
+    pub window_transparency: bool,
     pub data_dir: String,
 }
 
@@ -44,12 +44,12 @@ fn default_ui_scale() -> f64 {
     DEFAULT_UI_SCALE
 }
 
-fn default_accent_color() -> String {
-    DEFAULT_ACCENT_COLOR.to_owned()
-}
-
 fn default_theme() -> String {
     DEFAULT_THEME.to_owned()
+}
+
+fn default_window_transparency() -> bool {
+    DEFAULT_WINDOW_TRANSPARENCY
 }
 
 pub fn normalize_theme(theme: &str) -> Option<String> {
@@ -61,12 +61,6 @@ pub fn normalize_theme(theme: &str) -> Option<String> {
     }
 }
 
-fn normalize_accent_color(color: &str) -> Option<String> {
-    let hex = color.trim().strip_prefix('#')?;
-    (hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .then(|| format!("#{}", hex.to_ascii_lowercase()))
-}
-
 impl AppSettings {
     pub fn defaults(paths: &AppPaths) -> Self {
         Self {
@@ -76,8 +70,8 @@ impl AppSettings {
             custom_java_path: None,
             language: default_language(),
             ui_scale: default_ui_scale(),
-            accent_color: default_accent_color(),
             theme: default_theme(),
+            window_transparency: default_window_transparency(),
             data_dir: paths.root.to_string_lossy().to_string(),
         }
     }
@@ -95,9 +89,9 @@ pub struct UpdateSettingsInput {
     #[serde(default)]
     pub ui_scale: Option<f64>,
     #[serde(default)]
-    pub accent_color: Option<String>,
-    #[serde(default)]
     pub theme: Option<String>,
+    #[serde(default)]
+    pub window_transparency: Option<bool>,
 }
 
 const SETTINGS_KEY: &str = "app_settings";
@@ -118,10 +112,9 @@ fn read_settings(conn: &Connection, paths: &AppPaths) -> RiftResult<AppSettings>
     if let Some(raw) = stored {
         if let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw) {
             parsed.ui_scale = clamp_ui_scale(parsed.ui_scale);
-            parsed.accent_color =
-                normalize_accent_color(&parsed.accent_color).unwrap_or_else(default_accent_color);
             parsed.theme = normalize_theme(&parsed.theme).unwrap_or_else(default_theme);
             parsed.data_dir = paths.root.to_string_lossy().to_string();
+
             return Ok(parsed);
         }
     }
@@ -162,11 +155,11 @@ pub fn save_settings(
         if let Some(scale) = input.ui_scale {
             settings.ui_scale = clamp_ui_scale(scale);
         }
-        if let Some(color) = input.accent_color.as_deref().and_then(normalize_accent_color) {
-            settings.accent_color = color;
-        }
         if let Some(theme) = input.theme.as_deref().and_then(normalize_theme) {
             settings.theme = theme;
+        }
+        if let Some(window_transparency) = input.window_transparency {
+            settings.window_transparency = window_transparency;
         }
         persist_settings(conn, &settings)?;
         Ok(settings)
@@ -211,8 +204,57 @@ mod tests {
         }"#;
         let parsed: AppSettings = serde_json::from_str(legacy).expect("valid legacy settings");
         assert_eq!(parsed.ui_scale, DEFAULT_UI_SCALE);
-        assert_eq!(parsed.accent_color, DEFAULT_ACCENT_COLOR);
         assert_eq!(parsed.theme, DEFAULT_THEME);
+        assert_eq!(parsed.window_transparency, DEFAULT_WINDOW_TRANSPARENCY);
         assert_eq!(parsed.language, "ru");
+    }
+
+    #[test]
+    fn ignores_obsolete_accent_and_preserves_other_preferences_on_save() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("rift-settings-test-{}", uuid::Uuid::new_v4()));
+        let paths = AppPaths::new(temp_dir.clone()).expect("init paths");
+        let db = Database::open(&paths.db_path).expect("open db");
+
+        let legacy_json = r##"{
+            "defaultMemoryMb": 4096,
+            "maxConcurrentDownloads": 8,
+            "closeOnLaunch": false,
+            "customJavaPath": null,
+            "language": "ru",
+            "uiScale": 1.1,
+            "accentColor": "#72a9f0",
+            "theme": "light",
+            "windowTransparency": false,
+            "dataDir": "/tmp/rift"
+        }"##;
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)",
+                params![SETTINGS_KEY, legacy_json],
+            )?;
+            Ok(())
+        })
+        .expect("seed legacy settings");
+
+        save_ui_scale(&db, &paths, 1.2).expect("save scale");
+        let reloaded = load_settings(&db, &paths).expect("reload");
+        assert_eq!(reloaded.ui_scale, 1.2);
+        assert_eq!(reloaded.language, "ru");
+        assert_eq!(reloaded.theme, "light");
+        assert!(!reloaded.window_transparency);
+        let stored: String = db
+            .with_conn(|conn| {
+                Ok(conn.query_row(
+                    "SELECT value FROM settings WHERE key = ?1",
+                    params![SETTINGS_KEY],
+                    |row| row.get(0),
+                )?)
+            })
+            .expect("read saved settings");
+        assert!(!stored.contains("accentColor"));
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(temp_dir);
     }
 }

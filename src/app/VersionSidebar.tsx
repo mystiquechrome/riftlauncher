@@ -12,7 +12,6 @@ import {
   MENU_ITEM_DANGER,
   MODAL_BACKDROP,
   MODAL_CARD,
-  sidebarItemClass,
 } from "@/shared/ui/ui";
 import { riftApi } from "@/shared/api/rift";
 import type { Account, Instance } from "@/shared/types";
@@ -29,6 +28,11 @@ import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { useConfirmShortcuts } from "@/shared/useConfirmShortcuts";
 import { getFixedPoint } from "@/shared/zoom";
 import { useCompanionOverview } from "@/features/panel/useCompanionStatus";
+import {
+  beginInstancePointerDrag,
+  useInstanceDragStore,
+  wasInstanceRecentlyDragged,
+} from "@/app/instanceDrag";
 
 interface VersionSidebarProps {
   instances: Instance[];
@@ -38,10 +42,29 @@ interface VersionSidebarProps {
 }
 
 export function sortInstancesFavoritesFirst(instances: Instance[]): Instance[] {
-  return [...instances].sort((a, b) => Number(b.isFavorite) - Number(a.isFavorite));
+  return [...instances].sort((a, b) => {
+    const aHasOrder = a.sortOrder !== null && a.sortOrder !== undefined;
+    const bHasOrder = b.sortOrder !== null && b.sortOrder !== undefined;
+    if (aHasOrder && bHasOrder) {
+      return a.sortOrder! - b.sortOrder!;
+    }
+    if (aHasOrder !== bHasOrder) {
+      return aHasOrder ? -1 : 1;
+    }
+    return Number(b.isFavorite) - Number(a.isFavorite);
+  });
 }
 
+const ROW_HEIGHT = 54;
+const ROW_GAP = 6;
+const ROW_STRIDE = ROW_HEIGHT + ROW_GAP;
 const ROW_SIZE = "w-full h-[54px] shrink-0";
+
+function instanceRowClass(selected: boolean): string {
+  return `rounded-xl transition-all cursor-pointer ${
+    selected ? "bg-(--bg-selected)" : "hover:bg-ink/[0.05]"
+  }`;
+}
 
 interface ContextMenuState {
   instance: Instance;
@@ -104,8 +127,13 @@ export function VersionSidebar({
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [confirmDeleteInst, setConfirmDeleteInst] = useState<Instance | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const listViewportRef = useRef<HTMLDivElement>(null);
   const deleteDialogRef = useRef<HTMLDivElement>(null);
   const cancelDeleteBtnRef = useRef<HTMLButtonElement>(null);
+
+  const draggingInstance = useInstanceDragStore((s) => s.draggingInstance);
+  const reorderFromIndex = useInstanceDragStore((s) => s.reorderFromIndex);
+  const reorderTargetIndex = useInstanceDragStore((s) => s.reorderTargetIndex);
 
   const sortedInstances = useMemo(
     () => sortInstancesFavoritesFirst(instances),
@@ -148,6 +176,35 @@ export function VersionSidebar({
       queryClient.invalidateQueries({ queryKey: ["instances"] });
     },
     onError: (err) => pushToast(err, "error"),
+  });
+
+  const reorderMutation = useMutation({
+    mutationFn: riftApi.reorderInstances,
+    onMutate: async (orderedIds: string[]) => {
+      await queryClient.cancelQueries({ queryKey: ["instances"] });
+      const previous = queryClient.getQueryData<Instance[]>(["instances"]);
+      if (previous) {
+        const rank = new Map(orderedIds.map((id, idx) => [id, idx]));
+        let tail = orderedIds.length;
+        const next = [...previous]
+          .map((inst) => ({
+            ...inst,
+            sortOrder: rank.get(inst.id) ?? tail++,
+          }))
+          .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+        queryClient.setQueryData<Instance[]>(["instances"], next);
+      }
+      return { previous };
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData<Instance[]>(["instances"], updated);
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.previous) {
+        queryClient.setQueryData(["instances"], ctx.previous);
+      }
+      pushToast(err, "error");
+    },
   });
 
   const duplicateMutation = useMutation({
@@ -238,6 +295,7 @@ export function VersionSidebar({
         contentClassName="gap-1.5"
         trackInset={4}
         fadeEdges
+        viewportRef={listViewportRef}
       >
         {activeImports.map((job) => {
           const isImportSelected =
@@ -254,7 +312,7 @@ export function VersionSidebar({
               key={job.importId}
               type="button"
               onClick={() => selectModpackImport(job.importId)}
-              className={`relative overflow-hidden ${ROW_SIZE} px-2.5 text-left flex items-center gap-2.5 ${sidebarItemClass(isImportSelected)} ${
+              className={`relative overflow-hidden ${ROW_SIZE} px-2.5 text-left flex items-center gap-2.5 ${instanceRowClass(isImportSelected)} ${
                 isImportSelected
                   ? "text-(color:--text-primary)"
                   : "text-(color:--text-secondary) hover:text-(color:--text-primary)"
@@ -269,7 +327,6 @@ export function VersionSidebar({
                     iconData: job.iconSrc,
                   }}
                   size="sm"
-                  progress={pct}
                 />
               </div>
 
@@ -278,7 +335,7 @@ export function VersionSidebar({
                   <span className="text-[13px] font-medium truncate leading-tight">
                     {job.title}
                   </span>
-                  <span className="text-[10.5px] font-mono tabular-nums text-accent-text shrink-0">
+                  <span className="text-[10.5px] font-mono tabular-nums text-tone-info shrink-0">
                     {pct}%
                   </span>
                 </div>
@@ -290,7 +347,7 @@ export function VersionSidebar({
               {/* Subtle 2px bottom progress hairline */}
               <div className="pointer-events-none absolute bottom-0 inset-x-2.5 h-[2px] rounded-full bg-ink/[0.07] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-accent-text/85 transition-[width] duration-200 ease-out"
+                  className="h-full rounded-full bg-tone-info/85 transition-[width] duration-200 ease-out"
                   style={{ width: `${Math.max(5, pct)}%` }}
                 />
               </div>
@@ -303,12 +360,12 @@ export function VersionSidebar({
             {[1, 2].map((n) => (
               <div
                 key={n}
-                className={`${ROW_SIZE} rounded-xl bg-ink/[0.035] border border-(--border-subtle) animate-pulse`}
+                className={`${ROW_SIZE} rounded-xl bg-ink/[0.035] animate-pulse`}
               />
             ))}
           </div>
         ) : (
-          visibleInstances.map((inst) => {
+          visibleInstances.map((inst, idx) => {
             const isSelected =
               selectedId === inst.id &&
               panelMode !== "create_instance" &&
@@ -332,6 +389,34 @@ export function VersionSidebar({
             const hasCompanionUpdate = Boolean(
               companionOverview?.instances[inst.id]?.updateAvailable
             );
+            const isBeingDragged = draggingInstance?.id === inst.id;
+            const isReorderingActive =
+              draggingInstance !== null &&
+              reorderFromIndex !== null &&
+              reorderTargetIndex !== null;
+
+            let shiftY = 0;
+            if (isReorderingActive) {
+              if (isBeingDragged) {
+                shiftY = (reorderTargetIndex - reorderFromIndex) * ROW_STRIDE;
+              } else if (
+                reorderFromIndex < reorderTargetIndex &&
+                idx > reorderFromIndex &&
+                idx <= reorderTargetIndex
+              ) {
+                shiftY = -ROW_STRIDE;
+              } else if (
+                reorderFromIndex > reorderTargetIndex &&
+                idx >= reorderTargetIndex &&
+                idx < reorderFromIndex
+              ) {
+                shiftY = ROW_STRIDE;
+              }
+            }
+
+            const canReorderList =
+              !(showSearch && search.trim().length > 0) &&
+              visibleInstances.length > 1;
 
             return (
               <div
@@ -339,9 +424,34 @@ export function VersionSidebar({
                 role="button"
                 tabIndex={0}
                 data-selected={isSelected}
+                data-instance-row-id={inst.id}
                 title={inst.name}
-                onClick={() => selectInstance(inst.id)}
-                onDoubleClick={() => launchInstance(inst, true)}
+                style={
+                  shiftY !== 0
+                    ? { transform: `translate3d(0, ${shiftY}px, 0)` }
+                    : undefined
+                }
+                onPointerDown={(e) => {
+                  beginInstancePointerDrag({
+                    instance: inst,
+                    event: e,
+                    canReorder: canReorderList,
+                    orderedIds: visibleInstances.map((item) => item.id),
+                    fromIndex: idx,
+                    viewportEl: listViewportRef.current,
+                    rowHeight: ROW_HEIGHT,
+                    rowGap: ROW_GAP,
+                    onCommitReorder: (nextIds) => reorderMutation.mutate(nextIds),
+                  });
+                }}
+                onClick={() => {
+                  if (wasInstanceRecentlyDragged()) return;
+                  selectInstance(inst.id);
+                }}
+                onDoubleClick={() => {
+                  if (wasInstanceRecentlyDragged()) return;
+                  launchInstance(inst, true);
+                }}
                 onKeyDown={(e) => {
                   if (e.target !== e.currentTarget) return;
                   if (e.key === "Enter" || e.key === " ") {
@@ -350,25 +460,36 @@ export function VersionSidebar({
                   }
                 }}
                 onContextMenu={(e) => openContextMenu(e, inst)}
-                className={`group relative ${ROW_SIZE} px-2.5 text-left flex items-center gap-2.5 ${sidebarItemClass(isSelected)} ${
-                  isSelected
-                    ? "text-(color:--text-primary)"
-                    : "text-(color:--text-secondary) hover:text-(color:--text-primary)"
+                className={`group relative ${ROW_SIZE} px-2.5 text-left flex items-center gap-2.5 select-none ${
+                  draggingInstance !== null
+                    ? "transition-[transform,opacity,border-color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    : ""
+                } ${
+                  isBeingDragged
+                    ? isReorderingActive
+                      ? "rounded-xl border border-dashed border-accent/55 bg-accent/[0.06] opacity-100"
+                      : `${instanceRowClass(isSelected)} opacity-35`
+                    : `${instanceRowClass(isSelected)} ${
+                        isSelected
+                          ? "text-(color:--text-primary)"
+                          : "text-(color:--text-secondary) hover:text-(color:--text-primary)"
+                      }`
                 }`}
               >
+                <div
+                  className={`contents ${
+                    isBeingDragged && isReorderingActive ? "invisible" : ""
+                  }`}
+                >
                 {/* Loader icon squircle + preparing progress / running / crash dot */}
-                <div className={`relative shrink-0 rounded-[9px] transition-shadow ${
-                  isSelected && !isPreparing
-                    ? "ring-[1.5px] ring-accent-text ring-offset-2 ring-offset-(color:--bg-selected)"
-                    : ""
-                }`}>
+                <div className={`relative shrink-0 ${isBeingDragged && isReorderingActive ? "opacity-0" : ""}`}>
                   <InstanceAvatar
                     instance={inst}
                     size="sm"
                     progress={isPreparing ? instSession.progress : undefined}
                   />
                   {isRunning && (
-                    <span className="w-2.5 h-2.5 rounded-full bg-accent-text ring-2 ring-(color:--bg-panel) group-data-[selected=true]:ring-(color:--bg-selected) absolute -bottom-0.5 -right-0.5" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-tone-success ring-2 ring-(color:--bg-panel) group-data-[selected=true]:ring-(color:--bg-selected) absolute -bottom-0.5 -right-0.5" />
                   )}
                   {hasCrash && (
                     <span className="w-2.5 h-2.5 rounded-full bg-tone-danger-icon ring-2 ring-(color:--bg-panel) group-data-[selected=true]:ring-(color:--bg-selected) absolute -bottom-0.5 -right-0.5" />
@@ -377,10 +498,10 @@ export function VersionSidebar({
 
                 <div
                   className={`min-w-0 flex-1 ${
-                    !instSession
+                    !instSession && !draggingInstance
                       ? "group-hover:pr-9 group-focus-within:pr-9"
                       : ""
-                  }`}
+                  } ${isBeingDragged && isReorderingActive ? "opacity-0" : ""}`}
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="text-[13px] font-medium truncate leading-tight">
@@ -392,7 +513,7 @@ export function VersionSidebar({
                     {hasCompanionUpdate && (
                       <span
                         title={t("companionUpdateBannerTitle")}
-                        className="w-1.5 h-1.5 rounded-full bg-accent-text shrink-0"
+                        className="w-1.5 h-1.5 rounded-full bg-tone-info shrink-0"
                       />
                     )}
                   </div>
@@ -404,17 +525,18 @@ export function VersionSidebar({
                 </div>
 
                 {/* Hover quick launch button (text reserves right padding on hover so it never collides) */}
-                {!instSession && (
+                {!instSession && !draggingInstance && (
                   <button
                     type="button"
                     onClick={(e) => handleQuickPlay(e, inst)}
                     title={t("play")}
                     aria-label={`${t("play")} ${inst.name}`}
-                    className="pointer-events-none group-hover:pointer-events-auto focus-visible:pointer-events-auto absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg bg-accent hover:bg-accent-hover active:bg-accent-active text-on-accent btn-bevel flex items-center justify-center opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100 focus-visible:opacity-100 focus-visible:scale-100 transition-[opacity,transform,background-color] duration-150 cursor-pointer"
+                    className="pointer-events-none group-hover:pointer-events-auto focus-visible:pointer-events-auto absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg btn-play flex items-center justify-center opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100 focus-visible:opacity-100 focus-visible:scale-100 transition-[opacity,transform,background-color] duration-150 cursor-pointer"
                   >
                     <Play className="w-3 h-3 fill-current translate-x-[0.5px]" />
                   </button>
                 )}
+                </div>
               </div>
             );
           })
@@ -452,7 +574,7 @@ export function VersionSidebar({
                   }}
                   className={MENU_ITEM}
                 >
-                  <MenuIcon.Play className="text-(color:--text-muted)" />
+                  <MenuIcon.Play className="text-play-icon" />
                   <span>{t("open")}</span>
                 </button>
                 <button
@@ -480,7 +602,7 @@ export function VersionSidebar({
                 }}
                 className={MENU_ITEM}
               >
-                <MenuIcon.Play className="text-(color:--text-muted)" />
+                <MenuIcon.Play className="text-play-icon" />
                 <span>{t("play")}</span>
               </button>
             )}

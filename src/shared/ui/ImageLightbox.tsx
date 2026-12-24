@@ -76,7 +76,7 @@ export function ImageLightbox({
       aria-modal="true"
       aria-label={current.title || t("catalogScreenshots")}
       onClick={onClose}
-      className="fixed inset-0 z-[80] pt-[var(--titlebar-height)] bg-(--bg-recessed)/90 backdrop-blur-md flex flex-col view-enter"
+      className="rift-titlebar-offset @container fixed inset-0 z-[80] pt-[var(--titlebar-height)] bg-(--bg-recessed)/90 backdrop-blur-md flex flex-col view-enter"
     >
       {/* Top chrome bar */}
       <div
@@ -105,7 +105,7 @@ export function ImageLightbox({
               className="h-8 px-2.5 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t("catalogOpenImage")}</span>
+              <span className="hidden @[640px]:inline">{t("catalogOpenImage")}</span>
             </button>
           )}
           <button

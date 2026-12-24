@@ -263,11 +263,11 @@ function CatalogActionButton({
         className={`relative overflow-hidden ${dimClass} shrink-0 select-none border border-(--border-subtle) bg-ink/[0.04] flex items-center justify-center`}
       >
         <div
-          className="absolute inset-y-0 left-0 bg-accent/14 motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out"
+          className="absolute inset-y-0 left-0 bg-tone-info/14 motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out"
           style={{ width: `${pct}%` }}
         />
         <span className="relative flex items-center gap-1.5 whitespace-nowrap leading-none font-medium text-(color:--text-primary) tabular-nums">
-          <Loader2 aria-hidden="true" className="w-3 h-3 shrink-0 text-accent-text motion-safe:animate-spin" />
+          <Loader2 aria-hidden="true" className="w-3 h-3 shrink-0 text-tone-info motion-safe:animate-spin" />
           <span className="w-[4ch] text-center">{pct}%</span>
         </span>
       </div>
@@ -281,7 +281,7 @@ function CatalogActionButton({
         disabled={isDeleting}
         onClick={onRemove}
         title={removeLabel}
-        className={`group/btn ${dimClass} bg-accent/12 hover:bg-red-500/16 border border-accent-text/20 hover:border-red-500/30 font-medium text-accent-text hover:text-tone-danger flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 shrink-0`}
+        className={`group/btn ${dimClass} bg-tone-success/12 hover:bg-red-500/16 border border-tone-success/20 hover:border-red-500/30 font-medium text-tone-success hover:text-tone-danger flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 shrink-0`}
       >
         <span className="flex items-center gap-1.5 group-hover/btn:hidden">
           <Check className="w-3 h-3 shrink-0" />
@@ -326,7 +326,7 @@ function CatalogDependencyStatus({ name }: { name: string }) {
       title={`${label} ${name}`}
       className="flex min-w-0 items-center gap-1.5 leading-4 text-[11.5px] text-(color:--text-secondary)"
     >
-      <Library aria-hidden="true" className="w-3 h-3 shrink-0 text-accent-text/75" />
+      <Library aria-hidden="true" className="w-3 h-3 shrink-0 text-tone-info/75" />
       <span className="truncate">{t("catalogDependency")} · {name}</span>
     </span>
   );

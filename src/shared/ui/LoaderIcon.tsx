@@ -18,32 +18,32 @@ export const LOADER_VISUALS: Record<ModLoader, LoaderVisual> = {
   vanilla: {
     label: "Vanilla",
     icon: vanillaIcon,
-    accent: "#62b44b",
-    bg: "#62b44b2a",
+    accent: "#98d494",
+    bg: "#98d49424",
   },
   fabric: {
     label: "Fabric",
     icon: fabricIcon,
     accent: "#c8b8a6",
-    bg: "#c8b8a626",
+    bg: "#c8b8a624",
   },
   forge: {
     label: "Forge",
     icon: forgeIcon,
-    accent: "#8b95a5",
-    bg: "#8b95a52a",
+    accent: "#9aa4b2",
+    bg: "#9aa4b226",
   },
   neoforge: {
     label: "NeoForge",
     icon: neoForgeIcon,
-    accent: "#dc895c",
-    bg: "#dc895c2a",
+    accent: "#e8a982",
+    bg: "#e8a98226",
   },
   quilt: {
     label: "Quilt",
     icon: quiltIcon,
-    accent: "#a86bff",
-    bg: "#a86bff28",
+    accent: "#c5a8f5",
+    bg: "#c5a8f526",
   },
 };
 

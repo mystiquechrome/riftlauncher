@@ -8,7 +8,20 @@ use rift_core::RiftCore;
 use tauri::{Emitter, LogicalSize, Manager, Size, Theme};
 use tauri::window::Color;
 
-pub(crate) fn sync_window_theme(webview: &tauri::WebviewWindow, theme: &str) {
+fn opaque_window_background(is_light: bool) -> Color {
+    if is_light {
+        Color(0xde, 0xda, 0xd1, 0xff)
+    } else {
+        Color(0x2a, 0x2a, 0x2a, 0xff)
+    }
+}
+
+pub(crate) fn sync_window_appearance(
+    webview: &tauri::WebviewWindow,
+    theme: &str,
+    window_transparency: bool,
+    reapply_macos_effect: bool,
+) {
     let target_theme = match theme {
         "light" => Some(Theme::Light),
         "dark" => Some(Theme::Dark),
@@ -21,19 +34,65 @@ pub(crate) fn sync_window_theme(webview: &tauri::WebviewWindow, theme: &str) {
         Some(_) => false,
         None => matches!(webview.theme(), Ok(Theme::Light)),
     };
+
     #[cfg(target_os = "macos")]
     {
-        let _ = is_light;
-        let _ = webview.set_background_color(Some(Color(0, 0, 0, 0)));
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let bg = if is_light {
-            Color(0xde, 0xda, 0xd1, 0xff)
+        use tauri::window::{Effect, EffectState, EffectsBuilder};
+        if window_transparency {
+            if reapply_macos_effect {
+                let _ = webview.set_effects(
+                    EffectsBuilder::new()
+                        .effect(Effect::HudWindow)
+                        .state(EffectState::Active)
+                        .build(),
+                );
+            }
+            let _ = webview.set_background_color(Some(Color(0, 0, 0, 0)));
         } else {
-            Color(0x2a, 0x2a, 0x2a, 0xff)
-        };
-        let _ = webview.set_background_color(Some(bg));
+            if reapply_macos_effect {
+                let _ = webview.set_effects(None);
+            }
+            let _ = webview.set_background_color(Some(opaque_window_background(is_light)));
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = reapply_macos_effect;
+        if window_transparency {
+            let acrylic_tint = if is_light {
+                (0xde, 0xda, 0xd1, 0x96)
+            } else {
+                (0x14, 0x14, 0x14, 0x8c)
+            };
+            // On Windows 11 22H2+, `apply_acrylic` uses hardware-accelerated DWM Acrylic
+            // (`DWMSBT_TRANSIENTWINDOW`). On Windows 10 1809+, it uses SWCA with `acrylic_tint`.
+            // Fall back to Mica / Blur if Acrylic fails, and keep an opaque surface if none work.
+            let applied = window_vibrancy::apply_acrylic(webview, Some(acrylic_tint)).is_ok()
+                || window_vibrancy::apply_mica(webview, Some(!is_light)).is_ok()
+                || window_vibrancy::apply_blur(webview, Some(acrylic_tint)).is_ok();
+            if applied {
+                let _ = webview.set_background_color(Some(Color(0, 0, 0, 0)));
+            } else {
+                let _ = webview.set_background_color(Some(opaque_window_background(is_light)));
+            }
+        } else {
+            let _ = window_vibrancy::clear_acrylic(webview);
+            let _ = window_vibrancy::clear_mica(webview);
+            let _ = window_vibrancy::clear_tabbed(webview);
+            let _ = window_vibrancy::clear_blur(webview);
+            let _ = webview.set_background_color(Some(opaque_window_background(is_light)));
+        }
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        let _ = reapply_macos_effect;
+        if window_transparency {
+            let _ = webview.set_background_color(Some(Color(0, 0, 0, 0)));
+        } else {
+            let _ = webview.set_background_color(Some(opaque_window_background(is_light)));
+        }
     }
 }
 
@@ -206,16 +265,6 @@ pub fn run() {
             }
 
             if let Some(webview) = app.get_webview_window("main") {
-                #[cfg(target_os = "macos")]
-                {
-                    use tauri::window::{Effect, EffectState, EffectsBuilder};
-                    let _ = webview.set_effects(
-                        EffectsBuilder::new()
-                            .effect(Effect::HudWindow)
-                            .state(EffectState::Active)
-                            .build(),
-                    );
-                }
                 #[cfg(not(target_os = "macos"))]
                 {
                     // macOS uses `titleBarStyle: "Overlay"` with native traffic lights.
@@ -224,13 +273,23 @@ pub fn run() {
                 }
 
                 if let Ok(initial) = rift_core::settings::load_settings(&core.db, &core.paths) {
-                    sync_window_theme(&webview, &initial.theme);
+                    sync_window_appearance(
+                        &webview,
+                        &initial.theme,
+                        initial.window_transparency,
+                        true,
+                    );
                     if (initial.ui_scale - 1.0).abs() > f64::EPSILON {
                         let _ = webview.set_zoom(initial.ui_scale);
                     }
                     sync_window_bounds_for_scale(&webview, initial.ui_scale, true);
                 } else {
-                    sync_window_theme(&webview, rift_core::settings::DEFAULT_THEME);
+                    sync_window_appearance(
+                        &webview,
+                        rift_core::settings::DEFAULT_THEME,
+                        rift_core::settings::DEFAULT_WINDOW_TRANSPARENCY,
+                        true,
+                    );
                     sync_window_bounds_for_scale(
                         &webview,
                         rift_core::settings::DEFAULT_UI_SCALE,
@@ -277,6 +336,9 @@ pub fn run() {
             commands::update_instance,
             commands::duplicate_instance,
             commands::toggle_favorite,
+            commands::reorder_instances,
+            commands::prepare_instance_drag_export,
+            commands::start_file_drag,
             commands::delete_instance,
             commands::list_instance_mods,
             commands::toggle_instance_mod,

@@ -504,7 +504,7 @@ export function AuthView({
                       >
                         {copiedCode ? (
                           <>
-                            <Check className="w-3.5 h-3.5 text-accent-text" />
+                            <Check className="w-3.5 h-3.5 text-tone-success" />
                             <span>{t("msCopiedBtn")}</span>
                           </>
                         ) : (

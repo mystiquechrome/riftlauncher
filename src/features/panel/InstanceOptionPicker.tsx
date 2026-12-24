@@ -95,7 +95,7 @@ function OptionDialog<Value extends string>({
     <InstancePickerDialog
       title={label}
       onDismiss={onDismiss}
-      className={searchable ? "h-[min(360px,76dvh)]" : undefined}
+      className={searchable ? "h-[min(360px,calc(76dvh/var(--app-preview-ratio,1)))]" : undefined}
       controls={searchable && (
         <div className="flex h-9 items-center gap-2 rounded-xl border border-(--border-subtle) bg-(--bg-recessed) px-2.5 transition-colors">
           <Search aria-hidden="true" className="size-3.5 shrink-0 text-(color:--text-muted)" />

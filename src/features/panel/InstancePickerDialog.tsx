@@ -86,7 +86,7 @@ export function InstancePickerDialog({
         onClick={(event) => event.stopPropagation()}
         className={`${MODAL_CARD} w-[420px] max-w-full overflow-hidden text-(color:--text-primary) popover-enter`}
       >
-        <div className={`flex max-h-[76dvh] flex-col ${className}`}>
+        <div className={`flex max-h-[calc(76dvh/var(--app-preview-ratio,1))] flex-col ${className}`}>
           <div className="shrink-0 px-4 pt-3.5 pb-3">
             <div className="flex items-center gap-1">
               <h2 id={titleId} className="mr-auto text-[15px] font-semibold tracking-tight">{title}</h2>

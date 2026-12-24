@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   Check,
+  ChevronDown,
   Copy,
   Download,
   ExternalLink,
@@ -36,7 +37,7 @@ import { PanelHeader } from "@/shared/ui/PanelHeader";
 import {
   BTN_DANGER,
   BTN_DANGER_SM,
-  BTN_PRIMARY,
+  BTN_PLAY,
   BTN_SECONDARY,
   BTN_SECONDARY_SM,
   MENU_ITEM,
@@ -85,7 +86,11 @@ import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
 import { formatElapsed } from "@/shared/time";
 import { useConfirmShortcuts } from "@/shared/useConfirmShortcuts";
-import { getFixedPoint } from "@/shared/zoom";
+import {
+  getFixedPoint,
+  isZoomTransitionActive,
+  subscribeZoomSettled,
+} from "@/shared/zoom";
 import { toggleContentSelection } from "@/features/panel/contentSelection";
 import {
   InstalledPacksTab,
@@ -131,19 +136,26 @@ const CONTENT_SECTION_CONFIG = {
 } as const;
 
 const OVERVIEW_BUTTON_SIZE = 32;
+const OVERVIEW_TOOL_SIZE = 28;
 const OVERVIEW_GAP = 3;
 const ACTION_GROUP_SPACING = 8 + 2 * OVERVIEW_GAP; // margin between groups plus both inset edges
 const OVERVIEW_STYLE = {
   "--overview-button": `${OVERVIEW_BUTTON_SIZE}px`,
   "--overview-gap": `${OVERVIEW_GAP}px`,
 } as React.CSSProperties;
+const OVERVIEW_TOOL_STYLE = {
+  "--overview-button": `${OVERVIEW_TOOL_SIZE}px`,
+} as React.CSSProperties;
 
 function actionWidth(count: number) {
-  return count * OVERVIEW_BUTTON_SIZE + Math.max(0, count - 1) * OVERVIEW_GAP;
+  return count * OVERVIEW_TOOL_SIZE + Math.max(0, count - 1) * OVERVIEW_GAP;
 }
 
 const LAUNCH_BUTTON_SIZE = "h-[38px]! rounded-[11px]!";
-const OVERVIEW_ICON_BUTTON = "overview-icon text-(color:--text-secondary) hover:text-(color:--text-primary) hover:bg-ink/[0.07]";
+const OVERVIEW_ICON_BUTTON =
+  "overview-icon text-(color:--text-secondary) hover:text-(color:--text-primary)";
+const FILTER_OPTION =
+  "inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors text-(color:--text-secondary) hover:text-(color:--text-primary) aria-checked:text-accent-text aria-checked:font-medium";
 
 function InstalledModIcon({ src, alt }: { src: string | null; alt: string }) {
   const [failed, setFailed] = useState(false);
@@ -185,7 +197,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     (s) => s.clearOfflineFallbackOffer
   );
   const pushToast = useLauncherStore((s) => s.pushToast);
-  const uiScale = useLauncherStore((s) => s.uiScale);
   const activeSession = useLauncherStore((s) => s.sessions[instance.id]);
   const lastRun = useLauncherStore((s) => s.lastRuns[instance.id]);
   const offlineFallbackOffer = useLauncherStore(
@@ -215,6 +226,8 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   >({});
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchExpandMode, setSearchExpandMode] = useState<"inline" | "overlay">("inline");
+  const searchExpandModeRef = useRef(searchExpandMode);
+  searchExpandModeRef.current = searchExpandMode;
   const [searchInlineWidth, setSearchInlineWidth] = useState(0);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
@@ -228,10 +241,10 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   const [filterOverflowOpen, setFilterOverflowOpen] = useState(false);
   const [filterExpandMode, setFilterExpandMode] = useState<"inline" | "dock">("inline");
   const [filterInlineWidth, setFilterInlineWidth] = useState(0);
-  const filterHoverTimerRef = useRef<number | null>(null);
   const filterOverflowTimerRef = useRef<number | null>(null);
   const filterMenuRef = useRef<HTMLDivElement>(null);
   const filterInlineInnerRef = useRef<HTMLDivElement>(null);
+  const filterDockRef = useRef<HTMLDivElement>(null);
   const tabRowRef = useRef<HTMLDivElement>(null);
 
   const [modUpdatesByFile, setModUpdatesByFile] = useState<
@@ -404,6 +417,19 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     [instance]
   );
 
+  const handleDescriptionClick = () => {
+    if (!descClamped && !descExpanded) return;
+    const selection = window.getSelection();
+    if (
+      selection &&
+      !selection.isCollapsed &&
+      selection.toString().length > 0
+    ) {
+      return;
+    }
+    setDescExpanded((v) => !v);
+  };
+
   useEffect(() => {
     if (!customDescription) {
       setDescClamped(false);
@@ -414,14 +440,30 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     const el = descRef.current;
     if (!el) return;
 
+    let deferredCheck = false;
     const checkOverflow = () => {
       setDescClamped(el.scrollHeight > el.clientHeight + 1);
     };
 
     checkOverflow();
-    const observer = new ResizeObserver(checkOverflow);
+    const observer = new ResizeObserver(() => {
+      if (isZoomTransitionActive()) {
+        deferredCheck = true;
+        return;
+      }
+      checkOverflow();
+    });
     observer.observe(el);
-    return () => observer.disconnect();
+    const unsubZoom = subscribeZoomSettled(() => {
+      if (deferredCheck) {
+        deferredCheck = false;
+        checkOverflow();
+      }
+    });
+    return () => {
+      observer.disconnect();
+      unsubZoom();
+    };
   }, [customDescription, sanitizedDescriptionHtml, descExpanded]);
 
   const { data: accounts = [] } = useQuery({
@@ -564,9 +606,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     mutationFn: (fileName: string) =>
       riftApi.toggleInstanceMod(instance.id, fileName),
     onMutate: async (fileName) => {
-      await queryClient.cancelQueries({
-        queryKey: ["instance-mods", instance.id],
-      });
       const previous = queryClient.getQueryData<InstalledMod[]>([
         "instance-mods",
         instance.id,
@@ -584,6 +623,9 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
           })
         );
       }
+      await queryClient.cancelQueries({
+        queryKey: ["instance-mods", instance.id],
+      });
       return { previous };
     },
     onSuccess: (updated) => {
@@ -719,9 +761,15 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     });
   }, [mods]);
 
-  // Close filter popover on outside click / Escape
+  // Close filter popover on outside click / Escape / cursor moving far away
   useEffect(() => {
     if (!filterMenuOpen) return;
+    const closeDistancePx = 96;
+    const distToRect = (x: number, y: number, rect: DOMRect) => {
+      const dx = Math.max(rect.left - x, 0, x - rect.right);
+      const dy = Math.max(rect.top - y, 0, y - rect.bottom);
+      return Math.hypot(dx, dy);
+    };
     const onDown = (e: MouseEvent) => {
       if (!filterMenuRef.current?.contains(e.target as Node)) {
         closeFilterPopover();
@@ -730,19 +778,41 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") closeFilterPopover();
     };
+    const onPointerMove = (e: PointerEvent) => {
+      const anchor = filterMenuRef.current;
+      if (!anchor) return;
+      let dist = distToRect(e.clientX, e.clientY, anchor.getBoundingClientRect());
+      if (filterExpandMode === "dock" && filterDockRef.current) {
+        dist = Math.min(
+          dist,
+          distToRect(
+            e.clientX,
+            e.clientY,
+            filterDockRef.current.getBoundingClientRect()
+          )
+        );
+      }
+      if (dist > closeDistancePx) {
+        closeFilterPopover();
+      }
+    };
+    const onMouseLeave = () => {
+      closeFilterPopover();
+    };
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
+    window.addEventListener("pointermove", onPointerMove);
+    document.documentElement.addEventListener("mouseleave", onMouseLeave);
     return () => {
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointermove", onPointerMove);
+      document.documentElement.removeEventListener("mouseleave", onMouseLeave);
     };
-  }, [filterMenuOpen]);
+  }, [filterMenuOpen, filterExpandMode]);
 
   useEffect(() => {
     return () => {
-      if (filterHoverTimerRef.current !== null) {
-        window.clearTimeout(filterHoverTimerRef.current);
-      }
       if (filterOverflowTimerRef.current !== null) {
         window.clearTimeout(filterOverflowTimerRef.current);
       }
@@ -803,6 +873,15 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       );
     });
   }, [mods, modSearch, modFilter]);
+
+  const modBaseKeyCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const m of filteredMods) {
+      const base = m.fileName.replace(/\.disabled$/i, "");
+      counts.set(base, (counts.get(base) ?? 0) + 1);
+    }
+    return counts;
+  }, [filteredMods]);
 
   const filteredModsRef = useRef(filteredMods);
   filteredModsRef.current = filteredMods;
@@ -875,7 +954,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     [activeTab]
   );
 
-  const measureSearchLayout = useCallback(() => {
+  const measureSearchLayout = useCallback((liveOnly = false) => {
     const rowWidth = tabRowRef.current?.clientWidth ?? 0;
     const tabsWidth = tabListRef.current?.offsetWidth ?? 0;
     const remPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -890,38 +969,60 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
         ? actionWidth(baseButtons) + OVERVIEW_GAP
         : 0;
     const safetyPx = 1.5 * remPx;
-    const freeForSearch = rowWidth - tabsWidth - ACTION_GROUP_SPACING - OVERVIEW_BUTTON_SIZE - otherTrayPx - safetyPx;
+    const freeForSearch = rowWidth - tabsWidth - ACTION_GROUP_SPACING - OVERVIEW_TOOL_SIZE - otherTrayPx - safetyPx;
     const minInlineDelta = 7 * remPx;
     const maxInlineWidth = 12.5 * remPx;
 
     if (rowWidth > 0 && freeForSearch >= minInlineDelta) {
-      setSearchExpandMode("inline");
-      setSearchInlineWidth(Math.floor(Math.min(maxInlineWidth, OVERVIEW_BUTTON_SIZE + freeForSearch)));
+      const nextWidth = Math.floor(Math.min(maxInlineWidth, OVERVIEW_TOOL_SIZE + freeForSearch));
+      if (liveOnly && searchExpandModeRef.current === "inline") {
+        searchContainerRef.current?.style.setProperty("--overview-search-width", `${nextWidth}px`);
+        return;
+      }
+      setSearchExpandMode((prev) => (prev === "inline" ? prev : "inline"));
+      setSearchInlineWidth((prev) => (prev === nextWidth ? prev : nextWidth));
     } else {
-      setSearchExpandMode("overlay");
-      setSearchInlineWidth(0);
+      setSearchExpandMode((prev) => (prev === "overlay" ? prev : "overlay"));
+      setSearchInlineWidth((prev) => (prev === 0 ? prev : 0));
     }
   }, [activeTab, activeTabCount, availableModUpdates.length]);
 
   useEffect(() => {
     if (!isSearchOpen) return;
-    measureSearchLayout();
-    const raf = window.requestAnimationFrame(measureSearchLayout);
-    window.addEventListener("resize", measureSearchLayout);
+    measureSearchLayout(false);
+    const raf = window.requestAnimationFrame(() => measureSearchLayout(false));
+    let deferredMeasure = false;
+    const onResize = () => {
+      if (isZoomTransitionActive()) {
+        deferredMeasure = true;
+        measureSearchLayout(true);
+        return;
+      }
+      measureSearchLayout(false);
+    };
+    window.addEventListener("resize", onResize);
 
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(measureSearchLayout);
+      ro = new ResizeObserver(onResize);
       if (tabRowRef.current) ro.observe(tabRowRef.current);
       if (tabListRef.current) ro.observe(tabListRef.current);
     }
 
+    const unsubZoom = subscribeZoomSettled(() => {
+      if (deferredMeasure) {
+        deferredMeasure = false;
+        measureSearchLayout(false);
+      }
+    });
+
     return () => {
       window.cancelAnimationFrame(raf);
-      window.removeEventListener("resize", measureSearchLayout);
+      window.removeEventListener("resize", onResize);
       ro?.disconnect();
+      unsubZoom();
     };
-  }, [isSearchOpen, uiScale, lang, activeTab, activeTabCount, measureSearchLayout]);
+  }, [isSearchOpen, lang, activeTab, activeTabCount, measureSearchLayout]);
 
   useLayoutEffect(() => {
     if (isSearchOpen) {
@@ -954,8 +1055,8 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   const measureFilterLayout = useCallback(() => {
     const neededWidth = filterInlineInnerRef.current?.scrollWidth ?? 0;
     const remPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    // Inline options replace the trigger, with 3px padding and a 1px border per side.
-    const inlineDelta = Math.max(0, neededWidth + 8 - OVERVIEW_BUTTON_SIZE);
+    // Inline options replace the trigger, with 4px padding per side.
+    const inlineDelta = Math.max(0, neededWidth + 8 - OVERVIEW_TOOL_SIZE);
     const rowWidth = tabRowRef.current?.clientWidth ?? 0;
     const tabsWidth = tabListRef.current?.offsetWidth ?? 0;
     const baseButtons = 3 + (availableModUpdates.length > 0 ? 1 : 0);
@@ -964,17 +1065,17 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       ? 0
       : isSearchOpen && searchExpandMode === "inline" && searchInlineWidth > 0
         ? searchInlineWidth + OVERVIEW_GAP
-        : OVERVIEW_BUTTON_SIZE + OVERVIEW_GAP;
+        : OVERVIEW_TOOL_SIZE + OVERVIEW_GAP;
     const fitsInline =
       neededWidth > 0 &&
       rowWidth - tabsWidth - trayBaseWidth - searchSlotWidth - 1.5 * remPx >= inlineDelta;
 
     if (fitsInline) {
-      setFilterExpandMode("inline");
-      setFilterInlineWidth(inlineDelta);
+      setFilterExpandMode((prev) => (prev === "inline" ? prev : "inline"));
+      setFilterInlineWidth((prev) => (prev === inlineDelta ? prev : inlineDelta));
     } else {
-      setFilterExpandMode("dock");
-      setFilterInlineWidth(0);
+      setFilterExpandMode((prev) => (prev === "dock" ? prev : "dock"));
+      setFilterInlineWidth((prev) => (prev === 0 ? prev : 0));
     }
   }, [
     availableModUpdates.length,
@@ -988,25 +1089,31 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     if (!filterMenuOpen) return;
     measureFilterLayout();
     const raf = window.requestAnimationFrame(measureFilterLayout);
-    const onResize = () => measureFilterLayout();
+    const onResize = () => {
+      measureFilterLayout();
+    };
     window.addEventListener("resize", onResize);
 
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(measureFilterLayout);
+      ro = new ResizeObserver(onResize);
       if (tabRowRef.current) ro.observe(tabRowRef.current);
       if (tabListRef.current) ro.observe(tabListRef.current);
       if (filterInlineInnerRef.current) ro.observe(filterInlineInnerRef.current);
     }
 
+    const unsubZoom = subscribeZoomSettled(() => {
+      measureFilterLayout();
+    });
+
     return () => {
       window.cancelAnimationFrame(raf);
       window.removeEventListener("resize", onResize);
       ro?.disconnect();
+      unsubZoom();
     };
   }, [
     filterMenuOpen,
-    uiScale,
     lang,
     mods.length,
     enabledModsCount,
@@ -1014,10 +1121,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   ]);
 
   const openFilterPopover = () => {
-    if (filterHoverTimerRef.current !== null) {
-      window.clearTimeout(filterHoverTimerRef.current);
-      filterHoverTimerRef.current = null;
-    }
     if (filterOverflowTimerRef.current !== null) {
       window.clearTimeout(filterOverflowTimerRef.current);
       filterOverflowTimerRef.current = null;
@@ -1029,10 +1132,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   };
 
   const closeFilterPopover = () => {
-    if (filterHoverTimerRef.current !== null) {
-      window.clearTimeout(filterHoverTimerRef.current);
-      filterHoverTimerRef.current = null;
-    }
     setFilterMenuOpen(false);
     if (filterOverflowTimerRef.current !== null) {
       window.clearTimeout(filterOverflowTimerRef.current);
@@ -1041,16 +1140,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       setFilterOverflowOpen(false);
       filterOverflowTimerRef.current = null;
     }, 220);
-  };
-
-  const scheduleCloseFilterPopover = () => {
-    if (filterHoverTimerRef.current !== null) {
-      window.clearTimeout(filterHoverTimerRef.current);
-    }
-    filterHoverTimerRef.current = window.setTimeout(() => {
-      filterHoverTimerRef.current = null;
-      closeFilterPopover();
-    }, 180);
   };
 
   const openContentSearch = () => {
@@ -1447,14 +1536,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   const hasActiveContent = contentTabDefs.some((tab) => tab.id === activeTab && tab.count > 0);
 
   const tabListRef = useRef<HTMLDivElement | null>(null);
-  const tabButtonRefs = useRef<Partial<Record<InstanceOverviewTab, HTMLButtonElement | null>>>({});
-  const prevTabInstanceIdRef = useRef(instance.id);
-  const prevMeasuredTabRef = useRef<InstanceOverviewTab>(activeTab);
-  const [tabIndicator, setTabIndicator] = useState<{
-    left: number;
-    width: number;
-    animated: boolean;
-  } | null>(null);
   const [tabMotion, setTabMotion] = useState<{
     instanceId: string;
     tab: InstanceOverviewTab;
@@ -1495,42 +1576,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       setRetainedActionState(null);
     }
   }, [currentActionMode, instance.id, currentSection, retainedActionState?.instanceId]);
-
-  const hasModUpdatesDot = availableModUpdates.length > 0;
-  const hasCompanionUpdateDot =
-    Boolean(companionStatus?.updateAvailable) || companionUpdatePhase !== "idle";
-
-  useLayoutEffect(() => {
-    const measure = (animated: boolean) => {
-      const btn = tabButtonRefs.current[activeTab];
-      if (!btn) return;
-      setTabIndicator((prev) => {
-        const nextLeft = btn.offsetLeft;
-        const nextWidth = btn.offsetWidth;
-        if (
-          prev &&
-          prev.left === nextLeft &&
-          prev.width === nextWidth
-        ) {
-          return prev;
-        }
-        return { left: nextLeft, width: nextWidth, animated };
-      });
-    };
-
-    const sameInstance = prevTabInstanceIdRef.current === instance.id;
-    const tabChanged = prevMeasuredTabRef.current !== activeTab;
-    prevTabInstanceIdRef.current = instance.id;
-    prevMeasuredTabRef.current = activeTab;
-
-    measure(sameInstance && tabChanged);
-
-    const el = tabListRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => measure(false));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [activeTab, instance.id, availableTabs, hasModUpdatesDot, hasCompanionUpdateDot]);
 
   const handleSelectTab = (nextTab: InstanceOverviewTab) => {
     if (nextTab === activeTab) return;
@@ -1660,7 +1705,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
             <button
               type="button"
               onClick={handleLaunchOfflineFallback}
-              className="h-7 px-3 rounded-lg bg-amber-500/18 hover:bg-amber-500/28 border border-amber-500/35 text-[11.5px] leading-none font-medium text-tone-warn-strong inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="h-7 px-3 rounded-lg btn-play text-[11.5px] leading-none font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <Play className="w-3 h-3 fill-current" />
               <span>{t("offlineFallbackLaunchBtn")}</span>
@@ -1730,7 +1775,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
 
       {/* Clean Hero Header with inline Preparing / Running state */}
       <PanelHeader
-        className="instance-heading border-b-0! pb-2!"
+        className="instance-heading border-b-0! pb-1!"
         leading={
           resolvedBanner.kind !== "none" ? (
             <div className="instance-cover-avatar">
@@ -1801,7 +1846,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                 type="button"
                 onClick={handlePlay}
                 title={`${t("play")} (${modKeyPrefix}↵)`}
-                className={`${BTN_PRIMARY} ${LAUNCH_BUTTON_SIZE} min-w-[86px]`}
+                className={`${BTN_PLAY} ${LAUNCH_BUTTON_SIZE} min-w-[86px]`}
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 <span>{t("play")}</span>
@@ -1812,7 +1857,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                 onClick={handleStopClick}
                 className={`${BTN_SECONDARY} ${LAUNCH_BUTTON_SIZE} tabular-nums`}
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-tone-warn-icon animate-pulse shrink-0" />
+                <span className="w-1.5 h-1.5 rounded-full bg-tone-info animate-pulse shrink-0" />
                 <span>
                   {t("cancelLaunch")} · {Math.round(activeSession.progress)}%
                 </span>
@@ -1823,7 +1868,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                 onClick={handleStopClick}
                 title={confirmStopArmed ? t("confirmStopDesc") : t("stop")}
                 className={`${BTN_DANGER} ${LAUNCH_BUTTON_SIZE} tabular-nums ${
-                  confirmStopArmed ? "bg-red-600 hover:bg-red-500" : ""
+                  confirmStopArmed ? "bg-danger-hover ring-1 ring-tone-danger/45" : ""
                 }`}
               >
                 <Square className="w-2.5 h-2.5 fill-current shrink-0" />
@@ -1831,7 +1876,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                   {confirmStopArmed ? t("confirmStopShort") : t("stop")}
                 </span>
                 {!confirmStopArmed && (
-                  <span className="text-white/75 font-normal">
+                  <span className="text-on-danger/75 font-normal">
                     {formatElapsed(activeSession.startedAt, nowTs)}
                   </span>
                 )}
@@ -1841,73 +1886,84 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
         }
         bottom={
           customDescription ? (
-            <div className="flex items-start gap-2.5">
-              <div className="min-w-0 flex-1">
-                {descExpanded ? (
-                  <ScrollArea
-                    className="max-h-[140px]"
-                    viewportClassName="pr-2"
-                    trackInset={2}
-                    fadeEdges
-                  >
-                    {sanitizedDescriptionHtml ? (
-                      <div
-                        className={`text-[12px] leading-[1.55] text-(color:--text-muted) ${WALL_POST_TEXT_LAYOUT} select-text`}
-                        dangerouslySetInnerHTML={{
-                          __html: sanitizedDescriptionHtml,
-                        }}
-                      />
-                    ) : (
-                      <div className="text-[12px] leading-[1.55] text-(color:--text-muted) [overflow-wrap:anywhere] whitespace-pre-line select-text">
-                        {customDescription}
-                      </div>
-                    )}
-                  </ScrollArea>
-                ) : sanitizedDescriptionHtml ? (
-                  <div
-                    ref={descRef}
-                    className={`text-[12px] leading-[1.55] text-(color:--text-muted) ${WALL_POST_TEXT_LAYOUT} line-clamp-2 select-text`}
-                    dangerouslySetInnerHTML={{
-                      __html: sanitizedDescriptionHtml,
-                    }}
-                  />
-                ) : (
-                  <div
-                    ref={descRef}
-                    className="text-[12px] leading-[1.55] text-(color:--text-muted) [overflow-wrap:anywhere] whitespace-pre-line line-clamp-2 select-text"
-                  >
-                    {customDescription}
-                  </div>
-                )}
-              </div>
+            <div className={`group/desc relative ${descExpanded ? "pr-6" : ""}`}>
+              {descExpanded ? (
+                <ScrollArea
+                  className="max-h-[140px]"
+                  viewportClassName="max-h-[140px] pr-2"
+                  trackInset={2}
+                  fadeEdges
+                >
+                  {sanitizedDescriptionHtml ? (
+                    <div
+                      onClick={handleDescriptionClick}
+                      className={`text-[12px] leading-[1.55] text-(color:--text-muted) ${WALL_POST_TEXT_LAYOUT} select-text cursor-pointer`}
+                      dangerouslySetInnerHTML={{
+                        __html: sanitizedDescriptionHtml,
+                      }}
+                    />
+                  ) : (
+                    <div
+                      onClick={handleDescriptionClick}
+                      className="text-[12px] leading-[1.55] text-(color:--text-muted) [overflow-wrap:anywhere] whitespace-pre-line select-text cursor-pointer"
+                    >
+                      {customDescription}
+                    </div>
+                  )}
+                </ScrollArea>
+              ) : sanitizedDescriptionHtml ? (
+                <div
+                  ref={descRef}
+                  onClick={handleDescriptionClick}
+                  className={`text-[12px] leading-[1.55] text-(color:--text-muted) ${WALL_POST_TEXT_LAYOUT} line-clamp-2 select-text ${
+                    descClamped ? "instance-desc-clamped cursor-pointer" : ""
+                  }`}
+                  dangerouslySetInnerHTML={{
+                    __html: sanitizedDescriptionHtml,
+                  }}
+                />
+              ) : (
+                <div
+                  ref={descRef}
+                  onClick={handleDescriptionClick}
+                  className={`text-[12px] leading-[1.55] text-(color:--text-muted) [overflow-wrap:anywhere] whitespace-pre-line line-clamp-2 select-text ${
+                    descClamped ? "instance-desc-clamped cursor-pointer" : ""
+                  }`}
+                >
+                  {customDescription}
+                </div>
+              )}
 
               {(descClamped || descExpanded) && (
                 <button
                   type="button"
                   onClick={() => setDescExpanded((v) => !v)}
-                  className="text-[11px] text-(color:--text-muted)/80 hover:text-(color:--text-primary) transition-colors shrink-0 pt-[1px] cursor-pointer"
+                  aria-expanded={descExpanded}
+                  aria-label={descExpanded ? t("showLess") : t("showMore")}
+                  title={descExpanded ? t("showLess") : t("showMore")}
+                  className="absolute bottom-0 right-0 text-[12px] h-[1.55em] w-5 inline-flex items-center justify-center rounded-md text-(color:--text-muted) group-hover/desc:text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
                 >
-                  {descExpanded ? t("showLess") : t("showMore")}
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                      descExpanded ? "rotate-180" : ""
+                    }`}
+                  />
                 </button>
               )}
             </div>
           ) : undefined
         }
-        progress={
-          isPreparing && activeSession
-            ? Math.min(100, Math.max(4, activeSession.progress))
-            : null
-        }
       />
 
       {/* Modpack update banner (when installed from Modrinth and newer version exists) */}
       {showModpackUpdateBanner && modpackUpdate && (
-        <div className="mt-2.5 rounded-xl bg-accent/[0.08] border border-accent-text/22 px-3 py-2 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2 shrink-0 view-enter">
+        <div className="mt-2.5 mb-1.5 rounded-xl bg-tone-info/[0.08] border border-tone-info/22 px-3 py-2 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2 shrink-0 view-enter">
           <div className="flex items-center gap-2 min-w-0">
-            <ArrowUpCircle className="w-3.5 h-3.5 text-accent-text shrink-0" />
+            <ArrowUpCircle className="w-3.5 h-3.5 text-tone-info shrink-0" />
             <span className="text-[12px] text-(color:--text-primary) truncate">
               {t("modpackUpdateBannerTitle")}:{" "}
-              <span className="font-mono tabular-nums text-accent-text font-medium">
+              <span className="font-mono tabular-nums text-tone-info font-medium">
                 {modpackUpdate.currentVersionName
                   ? `${modpackUpdate.currentVersionName} → ${modpackUpdate.latestVersionNumber}`
                   : modpackUpdate.latestVersionNumber}
@@ -1925,7 +1981,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                     : `https://modrinth.com/modpack/${modpackUpdate.projectId}/version/${modpackUpdate.latestVersionId}`
                 )
               }
-              className="h-6 px-2.5 rounded-md bg-accent/18 hover:bg-accent/28 text-[11px] font-medium text-accent-text flex items-center gap-1 transition-colors cursor-pointer"
+              className="h-6 px-2.5 rounded-md bg-tone-info/18 hover:bg-tone-info/28 text-[11px] font-medium text-tone-info flex items-center gap-1 transition-colors cursor-pointer"
             >
               <span>{t("modpackUpdateOpenCatalog")}</span>
               <ExternalLink className="w-2.5 h-2.5" />
@@ -1947,7 +2003,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       {/* Section picker and installed content actions */}
       <div
         ref={tabRowRef}
-        className="relative z-20 pt-3 pb-1 flex flex-nowrap items-center shrink-0"
+        className="relative z-20 pt-0 pb-1 flex flex-nowrap items-center shrink-0"
       >
         <div
           ref={tabListRef}
@@ -1960,17 +2016,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
               : "opacity-100 scale-100"
           }`}
         >
-          {tabIndicator && (
-            <span
-              aria-hidden="true"
-              data-animated={tabIndicator.animated ? "true" : "false"}
-              style={{
-                transform: `translate3d(${tabIndicator.left}px, 0, 0)`,
-                width: `${tabIndicator.width}px`,
-              }}
-              className="overview-tab-indicator"
-            />
-          )}
           {contentTabDefs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -1994,9 +2039,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
             return (
               <button
                 key={tab.id}
-                ref={(el) => {
-                  tabButtonRefs.current[tab.id] = el;
-                }}
                 type="button"
                 role="tab"
                 aria-selected={isActive}
@@ -2010,14 +2052,14 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                   }
                   handleSelectTab(tab.id);
                 }}
-                className={`group/tab relative z-[1] h-(--overview-button) min-w-(--overview-button) leading-none rounded-lg font-medium inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer select-none px-1.5 @[720px]:px-2 @[880px]:px-3 text-[11px] @[720px]:text-[11.5px] whitespace-nowrap shrink-0 overflow-hidden disabled:cursor-default ${
+                className={`group/tab relative z-[1] h-(--overview-button) min-w-(--overview-button) leading-none rounded-lg font-medium inline-flex items-center justify-center transition-[color,padding] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer select-none px-1.5 @[720px]:px-2 @[880px]:px-3 text-[11px] @[720px]:text-[11.5px] whitespace-nowrap shrink-0 overflow-hidden disabled:cursor-default ${
                   isActive
-                    ? "text-(color:--text-primary)"
-                    : "text-(color:--text-secondary) hover:text-(color:--text-primary) hover:bg-ink/[0.07]"
+                    ? "text-accent-text"
+                    : "text-(color:--text-secondary) hover:text-(color:--text-primary)"
                 }`}
               >
                 <span
-                  className={`inline-flex items-center justify-center gap-1.5 transition-[opacity,transform] duration-150 ${
+                  className={`inline-flex items-center justify-center transition-[opacity,transform] duration-150 ${
                     companionUpdateBusy
                       ? "opacity-0 scale-95"
                       : companionHasUpdate
@@ -2032,19 +2074,22 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                       isActive ? "text-accent-text scale-100" : "opacity-80"
                     }`}
                   />
-                  <span className={isCompanionInstalled ? "hidden @[680px]:inline" : "hidden @[560px]:inline"}>
-                    {tab.label}
+                  <span
+                    data-collapse={isCompanionInstalled ? "680" : "560"}
+                    className="overview-tab-label"
+                  >
+                    <span>{tab.label}</span>
                   </span>
                   {hasUpdatesBadge && (
                     <span
                       title={`${availableModUpdates.length} ${t("modUpdatesAvailable")}`}
-                      className="w-1.5 h-1.5 rounded-full bg-accent-text shrink-0"
+                      className="ml-1.5 w-1.5 h-1.5 rounded-full bg-tone-info shrink-0"
                     />
                   )}
                   {companionUpdateMode && (
-                    <span className="relative flex w-1.5 h-1.5 shrink-0">
-                      <span className="absolute inline-flex h-full w-full rounded-full bg-accent-text/60 animate-ping" />
-                      <span className="relative inline-flex w-1.5 h-1.5 rounded-full bg-accent-text" />
+                    <span className="ml-1.5 relative flex w-1.5 h-1.5 shrink-0">
+                      <span className="absolute inline-flex h-full w-full rounded-full bg-tone-info/60 animate-ping" />
+                      <span className="relative inline-flex w-1.5 h-1.5 rounded-full bg-tone-info" />
                     </span>
                   )}
                 </span>
@@ -2052,16 +2097,18 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                 {companionUpdateMode && (
                   <span
                     aria-hidden={!companionUpdateBusy}
-                    className={`absolute inset-0 rounded-lg inline-flex items-center justify-center gap-1 overflow-hidden transition-[opacity,transform,background-color,border-color] duration-150 ${
+                    className={`absolute inset-0 inline-flex items-center justify-center gap-1 overflow-hidden transition-[opacity,transform] duration-150 ${
+                      companionUpdatePhase === "done" ? "text-tone-success" : "text-tone-info"
+                    } ${
                       companionUpdateBusy
-                        ? "opacity-100 scale-100 bg-accent/14 border border-accent-text/30 text-accent-text"
-                        : "opacity-0 scale-95 pointer-events-none group-hover/tab:opacity-100 group-hover/tab:scale-100 group-focus-visible/tab:opacity-100 group-focus-visible/tab:scale-100 bg-accent text-on-accent font-semibold"
+                        ? "opacity-100 scale-100"
+                        : "opacity-0 scale-95 pointer-events-none group-hover/tab:opacity-100 group-hover/tab:scale-100 group-focus-visible/tab:opacity-100 group-focus-visible/tab:scale-100 font-semibold"
                     }`}
                   >
                     {companionUpdateBusy && (
                       <span
                         style={{ width: `${companionUpdateProgress}%` }}
-                        className="absolute inset-y-0 left-0 bg-accent/32 transition-[width] duration-150 ease-out"
+                        className="absolute bottom-0 left-0 h-0.5 rounded-full bg-current transition-[width] duration-150 ease-out"
                       />
                     )}
                     <span className="relative z-[1] inline-flex items-center justify-center gap-1">
@@ -2098,7 +2145,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
         <div className="flex-1" />
         <div
           className={hasActiveContent || showSearchControl ? "overview-control-group ml-2" : "flex"}
-          data-overlay={isSearchOverlayOpen}
+          style={hasActiveContent || showSearchControl ? OVERVIEW_TOOL_STYLE : undefined}
         >
           {showSearchControl && (
             <div
@@ -2129,7 +2176,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                 title={activeSearchPlaceholder}
                 className="overview-search-trigger"
               >
-                <MagnifierIcon aria-hidden="true" size={16} strokeWidth={1.85} />
+                <MagnifierIcon aria-hidden="true" size={14} strokeWidth={1.85} />
               </button>
 
               <div
@@ -2160,7 +2207,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                   onClick={() => closeContentSearch(true)}
                   title={t("close")}
                   aria-label={t("close")}
-                  className="size-5 shrink-0 rounded-md hover:bg-ink/[0.1] text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer"
+                  className="size-5 shrink-0 rounded-md text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <X aria-hidden="true" className="size-3" />
                 </button>
@@ -2204,7 +2251,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                         aria-label={displayedSectionActions.browseLabel}
                         className={OVERVIEW_ICON_BUTTON}
                       >
-                        <Plus className="size-4" />
+                        <Plus className="size-3.5" />
                       </button>
                       <button
                         type="button"
@@ -2213,7 +2260,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                         aria-label={displayedSectionActions.folderLabel}
                         className={OVERVIEW_ICON_BUTTON}
                       >
-                        <SolarFolderOpenIcon size={16} />
+                        <SolarFolderOpenIcon size={14} />
                       </button>
                     </>
                   ) : (
@@ -2230,7 +2277,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                             id: "enabled" as const,
                             label: t("modsFilterEnabled"),
                             count: enabledModsCount,
-                            dotClass: "bg-accent-text",
+                            dotClass: "bg-tone-success",
                           },
                           {
                             id: "disabled" as const,
@@ -2246,15 +2293,10 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                           <div
                             ref={filterMenuRef}
                             data-dock-open={dockOpen ? "true" : "false"}
-                            onMouseEnter={openFilterPopover}
-                            onMouseLeave={scheduleCloseFilterPopover}
                             className="mod-filter-anchor relative flex items-center"
                           >
                             <div
                               data-inline-open={inlineOpen ? "true" : "false"}
-                              data-active={
-                                modFilter !== "all" || dockOpen ? "true" : "false"
-                              }
                               className="mod-filter-pill"
                             >
                               <div
@@ -2283,16 +2325,16 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                                   }
                                   className={`relative overview-icon ${
                                     modFilter !== "all" || filterMenuOpen
-                                      ? "text-(color:--text-primary)"
+                                      ? "text-accent-text"
                                       : "text-(color:--text-secondary) hover:text-(color:--text-primary)"
                                   }`}
                                 >
-                                  <FilterIcon aria-hidden="true" size={16} strokeWidth={1.85} />
+                                  <FilterIcon aria-hidden="true" size={14} strokeWidth={1.85} />
                                   {modFilter !== "all" && !inlineOpen && (
                                     <span
                                       className={`w-1.5 h-1.5 rounded-full absolute top-0.5 right-0.5 ${
                                         modFilter === "enabled"
-                                          ? "bg-accent-text"
+                                          ? "bg-tone-success"
                                           : "bg-ink/55"
                                       }`}
                                     />
@@ -2320,11 +2362,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                                         role="menuitemradio"
                                         aria-checked={active}
                                         onClick={() => setModFilter(opt.id)}
-                                        className={`h-6 px-2 rounded-lg inline-flex items-center gap-1.5 text-[11.5px] whitespace-nowrap transition-colors cursor-pointer ${
-                                          active
-                                            ? "bg-ink/[0.11] text-(color:--text-primary) font-medium"
-                                            : "text-(color:--text-secondary) hover:text-(color:--text-primary) hover:bg-ink/[0.06]"
-                                        }`}
+                                        className={`${FILTER_OPTION} h-6 px-2 rounded-lg text-[11.5px]`}
                                       >
                                         <span
                                           className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dotClass}`}
@@ -2347,7 +2385,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                               inert={!dockOpen}
                               className="mod-filter-dock-wrap"
                             >
-                              <div className="mod-filter-dock">
+                              <div ref={filterDockRef} className="mod-filter-dock">
                                 {filterOptions.map((opt) => {
                                   const active = modFilter === opt.id;
                                   return (
@@ -2360,11 +2398,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                                         setModFilter(opt.id);
                                         closeFilterPopover();
                                       }}
-                                      className={`h-7 px-2.5 rounded-[9px] inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap transition-colors cursor-pointer ${
-                                        active
-                                          ? "bg-ink/[0.1] text-(color:--text-primary) font-medium"
-                                          : "text-(color:--text-secondary) hover:text-(color:--text-primary) hover:bg-ink/[0.06]"
-                                      }`}
+                                      className={`${FILTER_OPTION} h-7 px-2.5 rounded-[9px] text-[12px]`}
                                     >
                                       <span
                                         className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dotClass}`}
@@ -2389,12 +2423,12 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                           onClick={handleUpdateAllMods}
                           aria-label={updateAllModsLabel}
                           title={updateAllModsLabel}
-                          className="overview-icon bg-accent hover:bg-accent-hover text-on-accent btn-bevel disabled:opacity-50"
+                          className="overview-icon text-tone-info hover:text-(color:--text-primary) disabled:opacity-50"
                         >
                           {updatingModFile === "__all__" ? (
-                            <Loader2 className="size-4 animate-spin" />
+                            <Loader2 className="size-3.5 animate-spin" />
                           ) : (
-                            <Download className="size-4" />
+                            <Download className="size-3.5" />
                           )}
                         </button>
                       )}
@@ -2408,7 +2442,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                         className={`${OVERVIEW_ICON_BUTTON} disabled:opacity-50`}
                       >
                         <RefreshCw
-                          className={`size-4 ${
+                          className={`size-3.5 ${
                             checkModUpdatesMutation.isPending ? "animate-spin" : ""
                           }`}
                         />
@@ -2421,7 +2455,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                         title={t("addMods")}
                         className={OVERVIEW_ICON_BUTTON}
                       >
-                        <Plus className="size-4" />
+                        <Plus className="size-3.5" />
                       </button>
                     </>
                   )}
@@ -2515,6 +2549,11 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
               ) : (
                 <div className="flex flex-col gap-0.5">
                   {filteredMods.map((mod, idx) => {
+                    const baseFileName = mod.fileName.replace(/\.disabled$/i, "");
+                    const rowKey =
+                      (modBaseKeyCounts.get(baseFileName) ?? 0) > 1
+                        ? mod.fileName
+                        : baseFileName;
                     const iconSrc = mod.iconData ?? mod.iconUrl;
                     const isSelected = selectedModFiles.has(mod.fileName);
                     const isCompanionMod = mod.modId === "riftcompanion";
@@ -2532,7 +2571,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
 
                     return (
                       <div
-                        key={mod.fileName}
+                        key={rowKey}
                         ref={(el) => {
                           modRowRefs.current[idx] = el;
                         }}
@@ -2542,14 +2581,16 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                           isSelected
                             ? "bg-ink/[0.06] hover:bg-ink/[0.08]"
                             : "hover:bg-ink/[0.03]"
-                        } ${mod.enabled ? "opacity-100" : "opacity-50"}`}
+                        }`}
                       >
                         <button
                           type="button"
                           onClick={() => openModDescription(mod)}
                           title={mod.displayName}
                           aria-label={`${mod.displayName} — ${t("catalogTabOverview")}`}
-                          className="rounded-lg shrink-0 cursor-pointer transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-(--focus-ring)"
+                          className={`rounded-lg shrink-0 cursor-pointer transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-(--focus-ring) ${
+                            mod.enabled ? "" : "opacity-55"
+                          }`}
                         >
                           <InstalledModIcon src={iconSrc} alt={mod.displayName} />
                         </button>
@@ -2570,7 +2611,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                             {cleanVersion && (
                               <span
                                 title={cleanVersion}
-                                className="text-[11.5px] text-(color:--text-muted)/75 tabular-nums max-w-[140px] truncate shrink-0"
+                                className="text-[11.5px] text-(color:--text-muted) tabular-nums max-w-[140px] truncate shrink-0"
                               >
                                 {cleanVersion}
                               </span>
@@ -2581,7 +2622,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                               </span>
                             )}
                             {hasCompanionRowUpdate && companionStatus && (
-                              <span className="text-[11px] font-mono tabular-nums text-accent-text max-w-[120px] truncate shrink-0">
+                              <span className="text-[11px] font-mono tabular-nums text-tone-info max-w-[120px] truncate shrink-0">
                                 →{" "}
                                 {companionStatus.bundledVersion &&
                                 companionStatus.bundledVersion !==
@@ -2593,13 +2634,13 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                             {modUpdate && (
                               <span
                                 title={modUpdate.latestVersionNumber}
-                                className="text-[11px] font-mono tabular-nums text-accent-text max-w-[120px] truncate shrink-0"
+                                className="text-[11px] font-mono tabular-nums text-tone-info max-w-[120px] truncate shrink-0"
                               >
                                 → {modUpdate.latestVersionNumber}
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-(color:--text-muted)/85 group-hover:text-(color:--text-muted) transition-colors truncate mt-0.5">
+                          <div className="text-[11px] text-(color:--text-muted) group-hover:text-(color:--text-secondary) transition-colors truncate mt-0.5">
                             {mod.fileName}
                           </div>
                         </div>
@@ -2612,7 +2653,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                               companionInstallMutation.mutate(instance.id)
                             }
                             title={t("companionUpdateBannerTitle")}
-                            className="h-6 px-2 rounded-md bg-accent/16 hover:bg-accent/28 border border-accent-text/22 text-[11px] font-medium text-accent-text flex items-center gap-1 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                            className="h-6 px-2 rounded-md bg-tone-info/16 hover:bg-tone-info/28 border border-tone-info/22 text-[11px] font-medium text-tone-info flex items-center gap-1 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
                           >
                             {companionInstallMutation.isPending ? (
                               <Loader2 className="w-3 h-3 animate-spin" />
@@ -2629,7 +2670,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                             disabled={updateModsMutation.isPending}
                             onClick={() => handleUpdateSingleMod(modUpdate)}
                             title={`${t("updateModBtn")} → ${modUpdate.latestVersionNumber}`}
-                            className="h-6 px-2 rounded-md bg-accent/16 hover:bg-accent/28 border border-accent-text/22 text-[11px] font-medium text-accent-text flex items-center gap-1 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                            className="h-6 px-2 rounded-md bg-tone-info/16 hover:bg-tone-info/28 border border-tone-info/22 text-[11px] font-medium text-tone-info flex items-center gap-1 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
                           >
                             {isUpdatingThis ? (
                               <Loader2 className="w-3 h-3 animate-spin" />
@@ -2677,7 +2718,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                           onChange={() =>
                             toggleModMutation.mutate(mod.fileName)
                           }
-                          ariaLabel={`Toggle ${mod.displayName}`}
+                          ariaLabel={`${t(mod.enabled ? "disableMod" : "enableMod")} ${mod.displayName}`}
                         />
                       </div>
                     );
@@ -2727,7 +2768,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                       }
                       className="h-7 px-2.5 rounded-lg bg-ink/[0.06] hover:bg-ink/[0.12] text-[11.5px] text-(color:--text-primary) flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
                     >
-                      <Power className="w-3 h-3 text-accent-text" />
+                      <Power className="w-3 h-3 text-tone-success" />
                       <span>{t("enableMod")}</span>
                     </button>
                   )}

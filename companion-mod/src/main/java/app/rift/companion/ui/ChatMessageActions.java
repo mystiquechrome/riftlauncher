@@ -216,13 +216,7 @@ final class ChatMessageActions {
         CompanionState.ChatMessage message = target.message();
         String id = message.id();
         boolean pinned = id.equals(ctx.state.getPinnedMessageId(target.peerId()));
-        List<Action> actions = new ArrayList<>(7);
-        actions.add(new Action(RiftIcons.Icon.SMILE, "riftcompanion.chats.react", () -> {
-            ctx.closePopovers();
-            ctx.reactionPickerMsgId = id;
-            ctx.popoverX = anchorX;
-            ctx.popoverY = Math.max(ctx.islandY + 4, anchorY - 24);
-        }));
+        List<Action> actions = new ArrayList<>(6);
         actions.add(new Action(RiftIcons.Icon.REPLY, "riftcompanion.chats.reply", () -> {
             ctx.editingMessageId = null;
             ctx.replyToMessageId = id;

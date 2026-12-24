@@ -1,5 +1,5 @@
 import { useLayoutEffect, type ComponentPropsWithoutRef, type KeyboardEvent, type RefObject } from "react";
-import { getFixedAnchorRect, getFixedViewportSize } from "@/shared/zoom";
+import { getFixedAnchorRect, getFixedViewportSize, subscribeZoomFrame } from "@/shared/zoom";
 import { MENU_SURFACE } from "./ui";
 
 type MenuOrigin =
@@ -83,8 +83,10 @@ export function FixedMenu({
       window.addEventListener("scroll", position, true);
     }
     window.addEventListener("resize", position);
+    const unsubZoom = subscribeZoomFrame(position);
     return () => {
       observer.disconnect();
+      unsubZoom();
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
     };

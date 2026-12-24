@@ -63,6 +63,7 @@ export interface Instance {
   description: string | null;
   descriptionHtml: string | null;
   isFavorite: boolean;
+  sortOrder?: number | null;
   companionEnabled: boolean;
   mcOptionsMode: McOptionsMode;
   mcOptionsApplied: boolean;
@@ -342,8 +343,8 @@ export interface AppSettings {
   customJavaPath: string | null;
   language: Language;
   uiScale: number;
-  accentColor: string;
   theme: AppTheme;
+  windowTransparency: boolean;
   dataDir: string;
 }
 
@@ -354,8 +355,8 @@ export interface UpdateSettingsInput {
   customJavaPath: string | null;
   language?: Language;
   uiScale?: number;
-  accentColor?: string;
   theme?: AppTheme;
+  windowTransparency?: boolean;
 }
 
 export interface JavaInstallation {
@@ -533,6 +534,15 @@ export interface ExportMrpackResult {
   overrideFilesCount: number;
   totalSizeBytes: number;
 }
+
+export interface PreparedDragExport {
+  filePath: string;
+  fileName: string;
+  totalSizeBytes: number;
+  cached: boolean;
+}
+
+export type NativeDragOutcome = "dropped" | "cancelled";
 
 export interface InstalledResourcePack {
   fileName: string;

@@ -14,7 +14,7 @@ use crate::{
     auth::AuthUser,
     error::{ApiError, ApiResult},
     models::{
-        BootstrapResponse, DirectMessage, MeSummary, MediaVideo, MessageReaction,
+        BootstrapResponse, DirectMessage, MeSummary, MediaVideo,
         MyProfileSettings, PlayerProfile, SharedModItem, SharedModpack, WallComment,
         WallDrawingStroke, WallPosition, WallPost, WallPostImage, WsServerEvent,
     },
@@ -24,42 +24,6 @@ use crate::{
 };
 
 const MAX_MEDIA_BYTES: i64 = 100 * 1024 * 1024; // 100 MB
-
-async fn fetch_reactions_by_messages(
-    state: &AppState,
-    message_ids: &[String],
-) -> ApiResult<HashMap<String, Vec<MessageReaction>>> {
-    if message_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let rows = sqlx::query_as::<_, (String, String, String)>(
-        r#"
-        SELECT message_id, emoji, user_id
-        FROM message_reactions
-        WHERE message_id = ANY($1)
-        ORDER BY created_at ASC
-        "#,
-    )
-    .bind(message_ids)
-    .fetch_all(&state.db)
-    .await?;
-
-    let mut by_msg: HashMap<String, Vec<MessageReaction>> = HashMap::new();
-    for (msg_id, emoji, user_id) in rows {
-        let list = by_msg.entry(msg_id).or_default();
-        if let Some(existing) = list.iter_mut().find(|r| r.emoji == emoji) {
-            if !existing.user_ids.contains(&user_id) {
-                existing.user_ids.push(user_id);
-            }
-        } else {
-            list.push(MessageReaction {
-                emoji,
-                user_ids: vec![user_id],
-            });
-        }
-    }
-    Ok(by_msg)
-}
 
 async fn fetch_pack_by_id(
     state: &AppState,
@@ -386,9 +350,6 @@ pub async fn bootstrap(
     .await?;
     dm_rows.reverse();
 
-    let dm_ids: Vec<String> = dm_rows.iter().map(|m| m.0.clone()).collect();
-    let mut reactions_by_msg = fetch_reactions_by_messages(&state, &dm_ids).await?;
-
     let mut dm_shared_pack_ids: HashSet<String> = HashSet::new();
     let messages: Vec<DirectMessage> = dm_rows
         .into_iter()
@@ -403,7 +364,6 @@ pub async fn bootstrap(
             };
             let video_meta: Option<MediaVideo> =
                 m.12.and_then(|v| serde_json::from_value(v).ok());
-            let reactions = reactions_by_msg.remove(&m.0).unwrap_or_default();
             DirectMessage {
                 id: m.0,
                 peer_id,
@@ -418,7 +378,6 @@ pub async fn bootstrap(
                 image_data: m.10,
                 video_url: m.11,
                 video_meta,
-                reactions,
                 created_at: m.13,
             }
         })
@@ -1300,7 +1259,6 @@ pub async fn send_message(
         image_data: req.image_data.clone(),
         video_url: req.video_url.clone(),
         video_meta: req.video_meta.clone(),
-        reactions: vec![],
     };
 
     let for_recipient = DirectMessage {
@@ -1485,15 +1443,11 @@ pub async fn list_messages_history(
     }
     rows.reverse();
 
-    let ids: Vec<String> = rows.iter().map(|m| m.0.clone()).collect();
-    let mut reactions_by_msg = fetch_reactions_by_messages(&state, &ids).await?;
-
     let messages: Vec<DirectMessage> = rows
         .into_iter()
         .map(|m| {
             let video_meta: Option<MediaVideo> =
                 m.12.and_then(|v| serde_json::from_value(v).ok());
-            let reactions = reactions_by_msg.remove(&m.0).unwrap_or_default();
             DirectMessage {
                 id: m.0,
                 peer_id: peer_id.clone(),
@@ -1508,7 +1462,6 @@ pub async fn list_messages_history(
                 image_data: m.10,
                 video_url: m.11,
                 video_meta,
-                reactions,
                 created_at: m.13,
             }
         })
@@ -1518,78 +1471,6 @@ pub async fn list_messages_history(
         "messages": messages,
         "hasMore": has_more,
     })))
-}
-
-#[derive(Deserialize)]
-pub struct ToggleReactionRequest {
-    pub emoji: String,
-}
-
-pub async fn toggle_message_reaction(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    Path(message_id): Path<String>,
-    Json(req): Json<ToggleReactionRequest>,
-) -> ApiResult<Json<Value>> {
-    let emoji = req.emoji.trim().chars().take(16).collect::<String>();
-    if emoji.is_empty() {
-        return Err(ApiError::BadRequest("Emoji cannot be empty".into()));
-    }
-
-    let row = sqlx::query_as::<_, (String, String)>(
-        "SELECT sender_id, recipient_id FROM direct_messages WHERE id = $1 AND (sender_id = $2 OR recipient_id = $2)",
-    )
-    .bind(&message_id)
-    .bind(&auth.id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| ApiError::NotFound("Message not found".into()))?;
-
-    let other_id = if row.0 == auth.id { row.1 } else { row.0 };
-
-    let deleted = sqlx::query(
-        "DELETE FROM message_reactions WHERE message_id = $1 AND user_id = $2 AND emoji = $3",
-    )
-    .bind(&message_id)
-    .bind(&auth.id)
-    .bind(&emoji)
-    .execute(&state.db)
-    .await?;
-
-    if deleted.rows_affected() == 0 {
-        sqlx::query(
-            "INSERT INTO message_reactions (message_id, user_id, emoji) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-        )
-        .bind(&message_id)
-        .bind(&auth.id)
-        .bind(&emoji)
-        .execute(&state.db)
-        .await?;
-    }
-
-    let reactions = fetch_reactions_by_messages(&state, std::slice::from_ref(&message_id))
-        .await?
-        .remove(&message_id)
-        .unwrap_or_default();
-
-    state.hub.send_to_user(
-        &other_id,
-        &WsServerEvent::MessageReaction {
-            id: message_id.clone(),
-            peer_id: auth.id.clone(),
-            reactions: reactions.clone(),
-        },
-    );
-    state.hub.send_to_user(
-        &auth.id,
-        &WsServerEvent::MessageReaction {
-            id: message_id,
-            peer_id: other_id,
-            reactions: reactions.clone(),
-        },
-    );
-
-    Ok(Json(json!({ "reactions": reactions })))
 }
 
 #[derive(Deserialize)]

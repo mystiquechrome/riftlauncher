@@ -9,7 +9,6 @@ import { FixedMenu } from "@/shared/ui/FixedMenu";
 import {
   BellOff,
   Check,
-  CheckCheck,
   Gamepad2,
   Star,
   X,
@@ -24,9 +23,11 @@ import {
   MENU_ITEM,
   MENU_ITEM_DANGER,
 } from "@/shared/ui/ui";
-import { PlayerAvatar } from "@/features/players/PlayerAvatar";
+import { MessageReceipt } from "./MessageReceipt";
+import { PlayerAvatar, PRESENCE } from "@/features/players/PlayerAvatar";
 import { DEMO_HEADS } from "@/features/players/demoArt";
 import { useSocialStore } from "@/features/players/socialStore";
+import { useInstanceDragStore } from "@/app/instanceDrag";
 import {
   formatChatListTime,
   formatShortRelativeTime,
@@ -62,6 +63,7 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
   const selectedPlayerId = useSocialStore((s) => s.selectedPlayerId);
   const subView = useSocialStore((s) => s.subView);
   const typingPeerIds = useSocialStore((s) => s.typingPeerIds);
+  const dragHoverTarget = useInstanceDragStore((s) => s.hoverTarget);
 
   const openPlayerProfile = useSocialStore((s) => s.openPlayerProfile);
   const openPlayerChat = useSocialStore((s) => s.openPlayerChat);
@@ -181,30 +183,17 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
   const searchLabel = t("playersSidebarSearch");
   const profileLabel = `${t("playersOpenProfile")} ${myUsername}`;
 
-  const presenceLabel = (p: PlayerPresence) => {
-    switch (p) {
-      case "in_game":
-        return t("playersStatusInGame");
-      case "online":
-        return t("playersStatusOnline");
-      case "dnd":
-        return t("playersStatusDnd");
-      default:
-        return t("playersStatusOffline");
-    }
-  };
-
   const renderFriendSubline = (friend: PlayerProfile) => {
     if (typingPeerIds[friend.id]) {
       return (
-        <span className="text-accent-text">{t("playersTyping")}</span>
+        <span className="text-tone-info">{t("playersTyping")}</span>
       );
     }
     const draft = draftsByPeer[friend.id]?.trim();
     if (draft) {
       return (
         <span>
-          <span className="dark:text-rose-400/90 light:text-rose-600 font-medium">
+          <span className="text-tone-danger font-medium">
             {lang === "ru" ? "черновик: " : "draft: "}
           </span>
           <span className="text-(color:--text-secondary)">{draft}</span>
@@ -214,7 +203,6 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
     const unread = unreadByPeer[friend.id] ?? 0;
     const lastMsg = lastMessageByPeer[friend.id];
     if (lastMsg) {
-      const Receipt = lastMsg.read ? CheckCheck : Check;
       const Attachment = lastMsg.sharedPackId ? BoxIcon : lastMsg.videoUrl ? VideocameraIcon : null;
       const preview =
         lastMsg.text ||
@@ -228,10 +216,7 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
       return (
         <span className="flex items-center gap-1">
           {lastMsg.senderId === "me" && (
-            <>
-              <span className="sr-only">{lang === "ru" ? "вы: " : "you: "}</span>
-              <Receipt aria-hidden="true" className={`size-3.5 shrink-0 ${lastMsg.read ? "text-accent-text" : ""}`} />
-            </>
+            <span className="sr-only">{lang === "ru" ? "вы: " : "you: "}</span>
           )}
           {Attachment && <Attachment aria-hidden="true" strokeWidth={1.8} className="size-3.5 shrink-0" />}
           <span className={`truncate ${unread > 0 ? "text-(color:--text-primary) font-medium" : ""}`}>
@@ -240,17 +225,16 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
         </span>
       );
     }
-    if (friend.presence === "in_game" && friend.playingLabel) {
-      return (
-        <span className="text-accent-text/90">
-          {friend.playingLabel.split("·")[0].trim()}
-        </span>
-      );
+    if (friend.presence === "offline") {
+      return <span>{formatShortRelativeTime(friend.lastSeenAt, lang)}</span>;
     }
-    if (friend.presence === "online" || friend.presence === "dnd") {
-      return <span>{presenceLabel(friend.presence)}</span>;
-    }
-    return <span>{formatShortRelativeTime(friend.lastSeenAt, lang)}</span>;
+    const status = PRESENCE[friend.presence];
+    const game = friend.presence === "in_game" && friend.playingLabel?.split("·")[0].trim();
+    return (
+      <span className={status.text}>
+        {game || t(status.label)}
+      </span>
+    );
   };
 
   return (
@@ -443,10 +427,18 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
               (subView === "profile" || subView === "chat");
             const unread = unreadByPeer[friend.id] ?? 0;
             const lastMsg = lastMessageByPeer[friend.id];
+            const showReceipt =
+              unread === 0 &&
+              lastMsg?.senderId === "me" &&
+              !typingPeerIds[friend.id] &&
+              !draftsByPeer[friend.id]?.trim();
             const showGameBadge =
               friend.presence === "in_game" &&
               Boolean(lastMsg) &&
               !typingPeerIds[friend.id];
+            const isInstanceDropHovered =
+              dragHoverTarget.kind === "friend_row" &&
+              dragHoverTarget.friendId === friend.id;
 
             return (
               <div
@@ -454,6 +446,10 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
                 role="button"
                 tabIndex={0}
                 data-selected={isSelected}
+                data-drop-hovered={isInstanceDropHovered ? "true" : undefined}
+                data-drop-target="friend-row"
+                data-friend-id={friend.id}
+                data-friend-username={friend.username}
                 aria-current={isSelected ? "true" : undefined}
                 onClick={() => openPlayerChat(friend.id)}
                 onKeyDown={(e) => {
@@ -467,7 +463,11 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
                   const { x, y } = getFixedPoint(e);
                   setContextMenu({ player: friend, x, y });
                 }}
-                className="players-sidebar-chat relative w-full flex items-center gap-2.5 rounded-xl pl-1.5 pr-2 py-2.5 cursor-pointer transition-colors"
+                className={`players-sidebar-chat relative w-full flex items-center gap-2.5 rounded-xl pl-1.5 pr-2 py-2.5 cursor-pointer transition-colors ${
+                  isInstanceDropHovered
+                    ? "ring-inset ring-[1.5px] ring-accent/75"
+                    : ""
+                }`}
               >
                 <PlayerAvatar
                   username={friend.username}
@@ -492,7 +492,7 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
                           title={friend.playingLabel ?? t("playersStatusInGame")}
                           className="shrink-0 inline-flex"
                         >
-                          <Gamepad2 className="w-3 h-3 text-accent-text/90" />
+                          <Gamepad2 className="w-3 h-3 text-tone-info" />
                         </span>
                       )}
                       {friend.isFavorite && (
@@ -510,22 +510,24 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
                     )}
                   </div>
 
-                  {/* Bottom row: last message / status | unread badge */}
+                  {/* Bottom row: last message / status | unread badge or read receipt */}
                   <div className="flex items-center justify-between gap-2 mt-0.5 min-w-0">
                     <div className="text-[11.5px] text-(color:--text-muted) truncate leading-4 min-w-0 flex-1">
                       {renderFriendSubline(friend)}
                     </div>
 
-                    {unread > 0 && (
+                    {unread > 0 ? (
                       <span
                         className={`min-w-[17px] h-[17px] px-1 rounded-[6px] text-[10px] font-semibold tabular-nums flex items-center justify-center shrink-0 leading-none ${
                           friend.isMuted
                             ? "bg-ink/[0.12] text-(color:--text-secondary)"
-                            : "bg-accent text-on-accent"
+                            : "bg-tone-info text-on-info"
                         }`}
                       >
                         {unread}
                       </span>
+                    ) : (
+                      showReceipt && <MessageReceipt message={lastMsg} />
                     )}
                   </div>
                 </div>

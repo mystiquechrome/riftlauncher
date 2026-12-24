@@ -121,7 +121,7 @@ export function ModpackImportProgressView({
               className="h-1.5 w-full rounded-full bg-ink/[0.07] overflow-hidden"
             >
               <div
-                className="h-full rounded-full bg-accent-text transition-[width] duration-150 ease-out"
+                className="h-full rounded-full bg-tone-info transition-[width] duration-150 ease-out"
                 style={{ width: `${Math.max(4, pct)}%` }}
               />
             </div>

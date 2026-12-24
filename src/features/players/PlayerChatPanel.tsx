@@ -24,12 +24,13 @@ import {
 import { riftApi } from "@/shared/api/rift";
 import type { Account, Instance } from "@/shared/types";
 import { formatFileSize } from "@/shared/i18n";
-import { ChatMessageList, QUICK_REACTIONS, type MsgContextMenu } from "./ChatMessageList";
+import { ChatMessageList, type MsgContextMenu } from "./ChatMessageList";
 import { useLauncherStore, useT } from "@/app/store";
 import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
 import { ImageLightbox, type LightboxImageItem } from "@/shared/ui/ImageLightbox";
 import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
+import { isZoomTransitionActive, subscribeZoomSettled } from "@/shared/zoom";
 import { ShareToFriendModal } from "@/features/players/ShareToFriendPopover";
 import {
   BTN_SECONDARY_SM,
@@ -55,6 +56,7 @@ import {
   readClipboardImageFilesFallback,
 } from "@/features/players/clipboardMedia";
 import { useSocialStore } from "@/features/players/socialStore";
+import { useInstanceDragStore } from "@/app/instanceDrag";
 import {
   formatShortRelativeTime,
 } from "@/features/players/time";
@@ -114,13 +116,18 @@ export function PlayerChatPanel({
   const editMessage = useSocialStore((s) => s.editMessage);
   const deleteMessage = useSocialStore((s) => s.deleteMessage);
   const togglePinMessage = useSocialStore((s) => s.togglePinMessage);
-  const toggleMessageReaction = useSocialStore((s) => s.toggleMessageReaction);
   const openPackDetail = useSocialStore((s) => s.openPackDetail);
   const openPlayerProfile = useSocialStore((s) => s.openPlayerProfile);
   const syncInstalledPack = useSocialStore((s) => s.syncInstalledPack);
   const sendFriendRequest = useSocialStore((s) => s.sendFriendRequest);
   const publishLocalInstanceAsync = useSocialStore(
     (s) => s.publishLocalInstanceAsync
+  );
+  const draggingInstance = useInstanceDragStore((s) => s.draggingInstance);
+  const dragHoverTarget = useInstanceDragStore((s) => s.hoverTarget);
+  const pendingChatAttach = useInstanceDragStore((s) => s.pendingChatAttach);
+  const clearPendingChatAttach = useInstanceDragStore(
+    (s) => s.clearPendingChatAttach
   );
 
   const peer = players.find((p) => p.id === peerId) ?? null;
@@ -307,7 +314,12 @@ export function PlayerChatPanel({
       lastScrollTopRef.current = vp.scrollTop;
     };
 
+    let deferredStick = false;
     const ro = new ResizeObserver(() => {
+      if (isZoomTransitionActive()) {
+        deferredStick = true;
+        return;
+      }
       const bottom = vp.scrollHeight - vp.clientHeight;
       if (stickToBottomRef.current && bottom !== lastBottom) {
         vp.scrollTo({ top: bottom, behavior: reducedMotion.matches ? "instant" : "smooth" });
@@ -319,10 +331,21 @@ export function PlayerChatPanel({
       ro.observe(vp.firstElementChild);
     }
 
+    const unsubZoom = subscribeZoomSettled(() => {
+      if (!deferredStick) return;
+      deferredStick = false;
+      const bottom = vp.scrollHeight - vp.clientHeight;
+      if (stickToBottomRef.current && bottom !== lastBottom) {
+        vp.scrollTo({ top: bottom, behavior: "instant" });
+      }
+      lastBottom = bottom;
+    });
+
     vp.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       vp.removeEventListener("scroll", onScroll);
       ro.disconnect();
+      unsubZoom();
     };
   }, [peerId, attachmentsOpen]);
 
@@ -533,6 +556,74 @@ export function PlayerChatPanel({
     inputRef.current?.focus();
   }, []);
 
+  const handleStagePack = useCallback((pack: SharedModpack) => {
+    setStagedPack(pack);
+    setPackPickerOpen(false);
+    setAttachMenuOpen(false);
+    inputRef.current?.focus();
+  }, []);
+
+  const handleSelectLocalInstance = useCallback(async (inst: Instance) => {
+    const existing = useSocialStore
+      .getState()
+      .packs.find(
+        (p) =>
+          p.ownerId === "me" &&
+          p.localInstanceId === inst.id &&
+          !p.id.startsWith("pack_tmp_")
+      );
+    if (existing) {
+      handleStagePack(existing);
+      return;
+    }
+    setStagingPackId(inst.id);
+    try {
+      let modNames: Array<{ name: string; version: string; slug?: string }> = [];
+      try {
+        const mods = await riftApi.listInstanceMods(inst.id);
+        modNames = mods.map((m) => ({
+          name: m.displayName,
+          version: m.version ?? "1.0",
+          slug: m.projectId ?? undefined,
+        }));
+      } catch {
+        modNames = [];
+      }
+      // Wait for real DB pack UUID before staging so sharedPackId is never a stale temp ID
+      const pack = await publishLocalInstanceAsync(
+        inst,
+        modNames.length,
+        modNames,
+        "private"
+      );
+      handleStagePack(pack);
+    } catch (err) {
+      pushToast(err, "error");
+    } finally {
+      setStagingPackId(null);
+    }
+  }, [handleStagePack, publishLocalInstanceAsync, pushToast]);
+
+  // Consume an instance dropped onto this friend or chat panel
+  useEffect(() => {
+    if (!pendingChatAttach || pendingChatAttach.peerId !== peerId) return;
+    if (!peer || peer.relation !== "friend") {
+      clearPendingChatAttach(pendingChatAttach.seq);
+      return;
+    }
+    const inst = pendingChatAttach.instance;
+    clearPendingChatAttach(pendingChatAttach.seq);
+    onAttachmentsOpenChange(false);
+    void handleSelectLocalInstance(inst);
+  }, [
+    pendingChatAttach,
+    peerId,
+    peer,
+    clearPendingChatAttach,
+    onAttachmentsOpenChange,
+    handleSelectLocalInstance,
+  ]);
+
   if (!peer) return null;
 
   const isFriend = peer.relation === "friend";
@@ -741,52 +832,6 @@ export function PlayerChatPanel({
     }
   };
 
-  const handleStagePack = (pack: SharedModpack) => {
-    setStagedPack(pack);
-    setPackPickerOpen(false);
-    setAttachMenuOpen(false);
-    inputRef.current?.focus();
-  };
-
-  const handleSelectLocalInstance = async (inst: Instance) => {
-    const existing = packs.find(
-      (p) =>
-        p.ownerId === "me" &&
-        p.localInstanceId === inst.id &&
-        !p.id.startsWith("pack_tmp_")
-    );
-    if (existing) {
-      handleStagePack(existing);
-      return;
-    }
-    setStagingPackId(inst.id);
-    try {
-      let modNames: Array<{ name: string; version: string; slug?: string }> = [];
-      try {
-        const mods = await riftApi.listInstanceMods(inst.id);
-        modNames = mods.map((m) => ({
-          name: m.displayName,
-          version: m.version ?? "1.0",
-          slug: m.projectId ?? undefined,
-        }));
-      } catch {
-        modNames = [];
-      }
-      // Wait for real DB pack UUID before staging so sharedPackId is never a stale temp ID
-      const pack = await publishLocalInstanceAsync(
-        inst,
-        modNames.length,
-        modNames,
-        "private"
-      );
-      handleStagePack(pack);
-    } catch (err) {
-      pushToast(err, "error");
-    } finally {
-      setStagingPackId(null);
-    }
-  };
-
   const replyTarget = replyToId
     ? thread.find((m) => m.id === replyToId) ?? null
     : null;
@@ -795,8 +840,17 @@ export function PlayerChatPanel({
     stagingPackId === null &&
     Boolean(draft.trim() || stagedPack || stagedImages.length > 0 || stagedVideo);
 
+  const isInstanceDropOver =
+    isFriend &&
+    draggingInstance !== null &&
+    dragHoverTarget.kind === "chat_panel" &&
+    dragHoverTarget.peerId === peerId;
+
   return (
     <div
+      data-drop-target={isFriend ? "chat-panel" : undefined}
+      data-peer-id={isFriend ? peerId : undefined}
+      data-peer-username={isFriend ? peer.username : undefined}
       onDragOver={(e) => {
         if (!isFriend) return;
         e.preventDefault();
@@ -820,13 +874,15 @@ export function PlayerChatPanel({
       }}
       className="@container h-full flex flex-col min-h-0 relative px-4 pb-4"
     >
-      {/* Drag & Drop visual overlay */}
-      {chatDragOver && (
+      {/* Drag & Drop visual overlay (files or dragged Rift instance) */}
+      {(chatDragOver || isInstanceDropOver) && (
         <div className="pointer-events-none absolute inset-0 z-40 rounded-2xl border-2 border-dashed border-accent/70 bg-accent/[0.08] backdrop-blur-[2px] flex items-center justify-center">
           <div className="px-4 py-2 rounded-xl bg-(--bg-elevated) border border-accent/40 text-[12.5px] font-medium text-(color:--text-primary)">
-            {lang === "ru"
-              ? "отпустите, чтобы прикрепить фото или видео"
-              : "drop to attach photo or video"}
+            {isInstanceDropOver && draggingInstance
+              ? `${t("dragDropToChatWithName")} «${draggingInstance.name}»`
+              : lang === "ru"
+                ? "отпустите, чтобы прикрепить фото или видео"
+                : "drop to attach photo or video"}
           </div>
         </div>
       )}
@@ -1028,7 +1084,10 @@ export function PlayerChatPanel({
                 {t("playersChatAttachmentsEmptyMedia")}
               </div>
             ) : (
-              <div className="grid grid-cols-3 @[680px]:grid-cols-4 @[980px]:grid-cols-5 @[1280px]:grid-cols-6 gap-2">
+              <div
+                data-smooth-reflow="grid"
+                className="grid grid-cols-3 @[680px]:grid-cols-4 @[980px]:grid-cols-5 @[1280px]:grid-cols-6 gap-2"
+              >
                 {chatMediaAttachments.map((item) =>
                   item.kind === "video" ? (
                     <div
@@ -1078,9 +1137,9 @@ export function PlayerChatPanel({
           className="h-full"
           viewportRef={viewportRef}
           viewportClassName="pl-1 pr-3.5"
-          contentClassName={`${pinnedMsg ? "py-2.5" : "pt-[68px] pb-2.5"} mx-auto w-full max-w-[960px] @container/thread`}
+          contentClassName={`${pinnedMsg ? "py-2.5" : "pt-[76px] pb-2.5"} mx-auto w-full max-w-[960px] @container/thread`}
           fadeEdges
-          topFadeHeight={pinnedMsg ? 12 : 74}
+          topFadeHeight={pinnedMsg ? 12 : 88}
         >
           {thread.length === 0 && (
             <div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-12">
@@ -1137,7 +1196,6 @@ export function PlayerChatPanel({
             searchQuery={searchQuery || undefined}
             onJumpToMessage={jumpToMessage}
             onReplyMessage={handleReplyFromList}
-            onToggleReaction={toggleMessageReaction}
             onContextMenu={setContextMenu}
             onLightbox={setLightbox}
           />
@@ -1164,7 +1222,7 @@ export function PlayerChatPanel({
               <ArrowDown className="w-3.5 h-3.5 text-accent-text" />
               <span>{t("playersChatScrollBottom")}</span>
               {unreadBelowCount > 0 && (
-                <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-accent text-on-accent text-[10px] font-semibold tabular-nums flex items-center justify-center">
+                <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-tone-info text-on-info text-[10px] font-semibold tabular-nums flex items-center justify-center">
                   {unreadBelowCount}
                 </span>
               )}
@@ -1241,16 +1299,16 @@ export function PlayerChatPanel({
             <div className="rounded-xl bg-ink/[0.04] border border-(--border-subtle) px-3 py-2 space-y-1.5">
               <div className="flex items-center justify-between text-[11.5px]">
                 <span className="inline-flex items-center gap-1.5 text-(color:--text-secondary)">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-text" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-tone-info" />
                   <span>{t("playersWallUploading")}…</span>
                 </span>
-                <span className="font-mono tabular-nums text-accent-text">
+                <span className="font-mono tabular-nums text-tone-info">
                   {videoUploadProgress}%
                 </span>
               </div>
               <div className="h-1.5 rounded-full bg-ink/[0.08] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-accent transition-all duration-150"
+                  className="h-full rounded-full bg-tone-info transition-all duration-150"
                   style={{ width: `${videoUploadProgress}%` }}
                 />
               </div>
@@ -1435,7 +1493,7 @@ export function PlayerChatPanel({
                           </div>
                         </div>
                         {stagingPackId === inst.id && (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-text shrink-0" />
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-tone-info shrink-0" />
                         )}
                       </button>
                     ))}
@@ -1583,27 +1641,6 @@ export function PlayerChatPanel({
       {contextMenu &&
         createPortal(
           <FixedMenu ref={menuRef} point={contextMenu}>
-            {/* Quick emoji reaction row */}
-            {!menuPending && (
-              <div className="py-0.5 grid grid-cols-6 items-center justify-items-center gap-0.5">
-                {QUICK_REACTIONS.map((em) => (
-                  <button
-                    role="menuitem"
-                    key={em}
-                    type="button"
-                    data-emoji-btn
-                    onClick={() => {
-                      toggleMessageReaction(contextMenu.msg.id, em);
-                      setContextMenu(null);
-                    }}
-                    className="w-7 max-w-full h-7 rounded-lg hover:bg-ink/[0.1] flex items-center justify-center text-[14px] transition-transform hover:scale-115 cursor-pointer"
-                  >
-                    {em}
-                  </button>
-                ))}
-              </div>
-            )}
-
             <button
               role="menuitem"
               type="button"

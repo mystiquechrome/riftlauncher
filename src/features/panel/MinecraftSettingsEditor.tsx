@@ -935,7 +935,10 @@ export function MinecraftSettingsEditor({
     <div className="flex-1 min-h-0 flex flex-col gap-3 mx-auto w-full max-w-[1160px]">
       {/* Toolbar: Categories + Search + Configured filter */}
       <div className="flex flex-col gap-2 shrink-0">
-        <div className="flex flex-col items-center gap-2 @[1080px]:flex-row @[1080px]:items-center @[1080px]:justify-between @[1080px]:gap-2.5">
+        <div
+          data-smooth-reflow="flex"
+          className="flex flex-col items-center gap-2 @[1080px]:flex-row @[1080px]:items-center @[1080px]:justify-between @[1080px]:gap-2.5"
+        >
           {/* Category pill tabs */}
           <div className={`w-full @[720px]:w-auto max-w-full min-w-0 grid grid-cols-3 @[720px]:inline-flex items-center ${SEGMENT_TRACK_SURFACE}`}>
             {CATEGORIES.map((cat) => {
@@ -1051,7 +1054,7 @@ export function MinecraftSettingsEditor({
           ) : (
             <div className="space-y-4">
               {searchResults.matchedOptions.length > 0 && (
-                <div className="grid grid-cols-1 @[640px]:grid-cols-2 gap-2">
+                <div data-smooth-reflow="grid" className="grid grid-cols-1 @[640px]:grid-cols-2 gap-2">
                   {searchResults.matchedOptions.map((def) =>
                     renderOption(def, def.category === "audio" && def.kind === "slider")
                   )}
@@ -1064,7 +1067,7 @@ export function MinecraftSettingsEditor({
                   <div className="text-[10.5px] font-medium uppercase tracking-wider text-(color:--text-muted)/80 px-0.5">
                     {t("mcSettingsCatKeybinds")}
                   </div>
-                  <div className="grid grid-cols-1 @[720px]:grid-cols-2 gap-1.5">
+                  <div data-smooth-reflow="grid" className="grid grid-cols-1 @[720px]:grid-cols-2 gap-1.5">
                     {searchResults.matchedKeybinds.map((kb) =>
                       renderKeybindRow(kb.key, kb.label[lang], kb.defaultRaw, false)
                     )}
@@ -1127,7 +1130,7 @@ export function MinecraftSettingsEditor({
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 @[640px]:grid-cols-2 gap-2">
+            <div data-smooth-reflow="grid" className="grid grid-cols-1 @[640px]:grid-cols-2 gap-2">
               {currentCategoryOptions.map((def) => renderOption(def, false))}
             </div>
           )
@@ -1148,7 +1151,7 @@ export function MinecraftSettingsEditor({
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 @[640px]:grid-cols-2 gap-2">
+            <div data-smooth-reflow="grid" className="grid grid-cols-1 @[640px]:grid-cols-2 gap-2">
               {currentCategoryOptions.map((def) =>
                 renderOption(def, def.kind === "slider")
               )}
@@ -1166,7 +1169,7 @@ export function MinecraftSettingsEditor({
                   <div className="text-[10.5px] font-medium uppercase tracking-wider text-(color:--text-muted)/80 px-0.5">
                     {MC_KEYBIND_GROUP_LABELS[group][lang]}
                   </div>
-                  <div className="grid grid-cols-1 @[720px]:grid-cols-2 gap-1.5">
+                  <div data-smooth-reflow="grid" className="grid grid-cols-1 @[720px]:grid-cols-2 gap-1.5">
                     {items.map((kb) =>
                       renderKeybindRow(kb.key, kb.label[lang], kb.defaultRaw, false)
                     )}
@@ -1189,7 +1192,7 @@ export function MinecraftSettingsEditor({
               </div>
 
               {moddedKeybinds.length > 0 && (
-                <div className="grid grid-cols-1 @[720px]:grid-cols-2 gap-1.5">
+                <div data-smooth-reflow="grid" className="grid grid-cols-1 @[720px]:grid-cols-2 gap-1.5">
                   {moddedKeybinds.map((mk) =>
                     renderKeybindRow(mk, formatModKeybindName(mk), undefined, true)
                   )}

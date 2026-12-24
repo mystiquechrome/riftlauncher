@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { riftApi } from "@/shared/api/rift";
-import { DEFAULT_ACCENT_COLOR } from "@/shared/color";
 import { LOADER_VISUALS } from "@/shared/ui/LoaderIcon";
 import {
   formatErrorMessage,
@@ -22,17 +21,22 @@ import type {
 } from "@/shared/types";
 import {
   applyThemeToDocument,
+  applyWindowTransparencyToDocument,
   readInitialTheme,
+  readInitialWindowTransparency,
   resolveTheme,
   writeStoredTheme,
+  writeStoredWindowTransparency,
 } from "@/shared/theme";
 import type { ModrinthDetailTab } from "@/features/panel/ModrinthProjectDetail";
 import {
   applyUiScaleToRuntime,
   clampUiScale,
   DEFAULT_UI_SCALE,
+  isZoomTransitionActive,
   readInitialUiScale,
   stepUiScale,
+  subscribeZoomSettled,
   syncCssZoomVar,
   writeStoredUiScale,
 } from "@/shared/zoom";
@@ -229,8 +233,13 @@ const INITIAL_THEME = readInitialTheme();
 const INITIAL_RESOLVED_THEME = resolveTheme(INITIAL_THEME);
 applyThemeToDocument(INITIAL_RESOLVED_THEME);
 
+const INITIAL_WINDOW_TRANSPARENCY = readInitialWindowTransparency();
+applyWindowTransparencyToDocument(INITIAL_WINDOW_TRANSPARENCY);
+
 let scalePersistInFlight = false;
 let pendingScaleToPersist: number | null = null;
+let queuedScaleToPersist: number | null = null;
+let scalePersistFallbackTimer: number | null = null;
 
 function persistUiScaleSerialized(scale: number) {
   pendingScaleToPersist = scale;
@@ -251,6 +260,43 @@ function persistUiScaleSerialized(scale: number) {
   };
 
   void flush();
+}
+
+function flushQueuedUiScalePersist() {
+  if (scalePersistFallbackTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(scalePersistFallbackTimer);
+    scalePersistFallbackTimer = null;
+  }
+  if (queuedScaleToPersist === null) return;
+  const next = queuedScaleToPersist;
+  queuedScaleToPersist = null;
+  persistUiScaleSerialized(next);
+}
+
+function scheduleUiScalePersist(scale: number) {
+  queuedScaleToPersist = scale;
+  if (scalePersistFallbackTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(scalePersistFallbackTimer);
+  }
+  if (typeof window !== "undefined") {
+    scalePersistFallbackTimer = window.setTimeout(() => {
+      scalePersistFallbackTimer = null;
+      if (!isZoomTransitionActive()) {
+        flushQueuedUiScalePersist();
+      }
+    }, 450);
+  } else {
+    flushQueuedUiScalePersist();
+  }
+}
+
+subscribeZoomSettled(() => {
+  flushQueuedUiScalePersist();
+});
+
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", flushQueuedUiScalePersist);
+  window.addEventListener("beforeunload", flushQueuedUiScalePersist);
 }
 
 function readInitialLanguage(): Language {
@@ -299,17 +345,20 @@ interface LauncherUiState {
   language: Language;
   theme: AppTheme;
   resolvedTheme: ResolvedTheme;
-  accentColor: string;
+  windowTransparency: boolean;
   uiScale: number;
   zoomHudTick: number;
+  zoomHudOpen: boolean;
+  zoomBoundHit: { dir: -1 | 1; tick: number } | null;
   hasUserChangedUiScale: boolean;
 
   setLanguage: (lang: Language) => void;
   setTheme: (theme: AppTheme) => void;
   setResolvedTheme: (resolved: ResolvedTheme) => void;
-  setAccentColor: (accentColor: string) => void;
+  setWindowTransparency: (enabled: boolean) => void;
+  setZoomHudOpen: (open: boolean) => void;
   hydrateUiScale: (scale: number) => void;
-  setUiScale: (scale: number, options?: { showHud?: boolean }) => void;
+  setUiScale: (scale: number, options?: { showHud?: boolean; tight?: boolean }) => void;
   zoomIn: (options?: { showHud?: boolean }) => void;
   zoomOut: (options?: { showHud?: boolean }) => void;
   resetUiScale: (options?: { showHud?: boolean }) => void;
@@ -400,9 +449,11 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
   language: readInitialLanguage(),
   theme: INITIAL_THEME,
   resolvedTheme: INITIAL_RESOLVED_THEME,
-  accentColor: DEFAULT_ACCENT_COLOR,
+  windowTransparency: INITIAL_WINDOW_TRANSPARENCY,
   uiScale: INITIAL_UI_SCALE,
   zoomHudTick: 0,
+  zoomHudOpen: false,
+  zoomBoundHit: null,
   hasUserChangedUiScale: false,
 
   setLanguage: (language) => {
@@ -426,13 +477,23 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
     set({ resolvedTheme });
   },
 
-  setAccentColor: (accentColor) => set({ accentColor }),
+  setWindowTransparency: (windowTransparency) => {
+    writeStoredWindowTransparency(windowTransparency);
+    applyWindowTransparencyToDocument(windowTransparency);
+    set({ windowTransparency });
+  },
+
+  setZoomHudOpen: (open) => {
+    if (get().zoomHudOpen !== open) {
+      set({ zoomHudOpen: open });
+    }
+  },
 
   hydrateUiScale: (rawScale) => {
     if (get().hasUserChangedUiScale) return;
     const scale = clampUiScale(rawScale);
     writeStoredUiScale(scale);
-    void applyUiScaleToRuntime(scale);
+    void applyUiScaleToRuntime(scale, { animate: false });
     if (get().uiScale !== scale) {
       set({ uiScale: scale });
     }
@@ -440,12 +501,13 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
 
   setUiScale: (rawScale, options) => {
     const showHud = options?.showHud ?? true;
+    const tight = options?.tight ?? false;
     const next = clampUiScale(rawScale);
     const prev = get().uiScale;
     writeStoredUiScale(next);
-    void applyUiScaleToRuntime(next);
+    void applyUiScaleToRuntime(next, { animate: true, tight });
     if (next !== prev) {
-      persistUiScaleSerialized(next);
+      scheduleUiScalePersist(next);
     }
     set((state) => ({
       uiScale: next,
@@ -455,12 +517,24 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
   },
 
   zoomIn: (options) => {
-    const next = stepUiScale(get().uiScale, "in");
+    const current = get().uiScale;
+    const next = stepUiScale(current, "in");
+    if (next === current) {
+      set((state) => ({
+        zoomBoundHit: { dir: 1, tick: (state.zoomBoundHit?.tick ?? 0) + 1 },
+      }));
+    }
     get().setUiScale(next, options);
   },
 
   zoomOut: (options) => {
-    const next = stepUiScale(get().uiScale, "out");
+    const current = get().uiScale;
+    const next = stepUiScale(current, "out");
+    if (next === current) {
+      set((state) => ({
+        zoomBoundHit: { dir: -1, tick: (state.zoomBoundHit?.tick ?? 0) + 1 },
+      }));
+    }
     get().setUiScale(next, options);
   },
 

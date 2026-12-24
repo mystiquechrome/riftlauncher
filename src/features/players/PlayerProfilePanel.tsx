@@ -68,7 +68,7 @@ import {
   resolveBannerColor,
   STANDARD_AVATARS,
 } from "@/features/players/demoArt";
-import { PlayerAvatar } from "@/features/players/PlayerAvatar";
+import { PlayerAvatar, PRESENCE } from "@/features/players/PlayerAvatar";
 import { ProfileWallPostCard } from "@/features/players/ProfileWallPostCard";
 import { ProfileWall } from "@/features/players/ProfileWall";
 import {
@@ -338,7 +338,7 @@ export function PlayerProfilePanel({
     myProfile.avatarPresetId ?? null
   );
   const [draftAvatarColor, setDraftAvatarColor] = useState(
-    myProfile.avatarColor ?? "#cfe391"
+    myProfile.avatarColor ?? "#a8b3ff"
   );
   const [draftUploadedAvatar, setDraftUploadedAvatar] = useState<string | null>(
     myProfile.avatarKind === "upload" ||
@@ -442,7 +442,7 @@ export function PlayerProfilePanel({
     setDraftBio(myProfile.bio);
     setDraftAvatarKind(inferredKind);
     setDraftAvatarPresetId(myProfile.avatarPresetId ?? null);
-    setDraftAvatarColor(myProfile.avatarColor ?? "#cfe391");
+    setDraftAvatarColor(myProfile.avatarColor ?? "#a8b3ff");
     setDraftUploadedAvatar(
       inferredKind === "upload" ? myProfile.customAvatarData : null
     );
@@ -586,7 +586,7 @@ export function PlayerProfilePanel({
 
     if (hasUpdate) {
       return (
-        <span className="px-1.5 py-0.5 rounded-md bg-accent/18 border border-accent/35 text-[10.5px] font-medium text-accent-text inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
+        <span className="px-1.5 py-0.5 rounded-md bg-tone-info/18 border border-tone-info/35 text-[10.5px] font-medium text-tone-info inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
           <RefreshCw className="w-2.5 h-2.5 shrink-0" />
           <span>v{pack.revision}</span>
         </span>
@@ -643,7 +643,7 @@ export function PlayerProfilePanel({
         {/* Full-bleed wide cinematic cover banner (seamless fade into panel background) */}
         <div className="w-full">
           <div
-            className="group/banner relative h-[188px] @[520px]:h-[204px] w-full overflow-hidden bg-(--bg-recessed)"
+            className="group/banner relative h-[clamp(188px,calc(188px+(100cqw-460px)*0.16),204px)] w-full overflow-hidden bg-(--bg-recessed)"
             style={
               displayBannerData
                 ? undefined
@@ -691,9 +691,9 @@ export function PlayerProfilePanel({
           </div>
 
           {/* Overlapping Identity Hero */}
-          <div className="relative mx-auto -mt-5 w-full max-w-[1080px] px-3 @[520px]:px-4">
-            <div className="flex items-center gap-2 @[520px]:gap-3">
-              <div className="flex min-w-0 flex-1 items-center gap-2.5 @[520px]:gap-3.5">
+          <div className="relative mx-auto -mt-5 w-full max-w-[1080px] px-[clamp(12px,calc(12px+(100cqw-460px)*0.04),16px)]">
+            <div className="flex items-center gap-[clamp(8px,calc(8px+(100cqw-460px)*0.04),12px)]">
+              <div className="flex min-w-0 flex-1 items-center gap-[clamp(10px,calc(10px+(100cqw-460px)*0.04),14px)]">
                 {isMe ? (
                   <button
                     type="button"
@@ -710,7 +710,7 @@ export function PlayerProfilePanel({
                       presence={displayPresence}
                       showPresenceDot
                       ringClass="ring-(color:--bg-panel)"
-                      className="size-[52px]! @[520px]:size-[72px]! ring-4 ring-(color:--bg-panel)"
+                      className="size-[clamp(52px,calc(52px+(100cqw-460px)*0.2),72px)]! ring-4 ring-(color:--bg-panel)"
                       overlay={
                         <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition-opacity">
                           <Camera className="w-5 h-5" />
@@ -729,7 +729,7 @@ export function PlayerProfilePanel({
                     presence={displayPresence}
                     showPresenceDot
                     ringClass="ring-(color:--bg-panel)"
-                    className="size-[52px]! @[520px]:size-[72px]! ring-4 ring-(color:--bg-panel)"
+                    className="size-[clamp(52px,calc(52px+(100cqw-460px)*0.2),72px)]! ring-4 ring-(color:--bg-panel)"
                   />
                 )}
 
@@ -742,7 +742,7 @@ export function PlayerProfilePanel({
                         pushToast(t("copied"));
                       }}
                       title={`${displayName} · ${t("playersCopyTag")}`}
-                      className="text-[17px] @[520px]:text-[20px] font-bold text-(color:--text-primary) hover:text-accent-text transition-colors leading-tight truncate cursor-pointer text-left"
+                      className="text-[clamp(17px,calc(17px+(100cqw-460px)*0.03),20px)] font-bold text-(color:--text-primary) hover:text-accent-text transition-colors leading-tight truncate cursor-pointer text-left"
                     >
                       {displayName}
                     </button>
@@ -780,7 +780,7 @@ export function PlayerProfilePanel({
                                 openPackDetail(remotePlayer!.playingPackId);
                               }
                             }}
-                            className="inline-flex items-center gap-1.5 max-w-full min-w-0 px-2.5 py-0.5 rounded-full bg-accent/12 border border-accent/25 text-[11.5px] text-accent-text hover:bg-accent/20 transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 max-w-full min-w-0 px-2.5 py-0.5 rounded-full bg-tone-info/12 border border-tone-info/25 text-[11.5px] text-tone-info hover:bg-tone-info/20 transition-colors cursor-pointer"
                           >
                             <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
                             <span className="truncate">
@@ -1166,7 +1166,10 @@ export function PlayerProfilePanel({
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 @[560px]:grid-cols-2 @[920px]:grid-cols-3 gap-2.5">
+              <div
+                data-smooth-reflow="grid"
+                className="grid grid-cols-1 @[560px]:grid-cols-2 @[920px]:grid-cols-3 gap-2.5"
+              >
                 {profilePacks.map((pack) => (
                   <div
                     key={pack.id}
@@ -1223,7 +1226,7 @@ export function PlayerProfilePanel({
                           }}
                           className={`h-6.5 px-2 rounded-lg text-[11px] flex items-center gap-1 transition-colors cursor-pointer ${
                             pack.likedByMe
-                              ? "dark:bg-[#ef6c6c]/15 dark:text-[#ef6c6c] light:bg-rose-500/12 light:text-rose-600"
+                              ? "dark:bg-[#f2a7b8]/15 dark:text-[#f2a7b8] light:bg-[#c95c78]/12 light:text-[#a83e59]"
                               : "text-(color:--text-muted) hover:bg-ink/[0.07] hover:text-(color:--text-primary)"
                           }`}
                         >
@@ -1268,7 +1271,10 @@ export function PlayerProfilePanel({
                     : "no mutual friends yet"}
               </div>
             ) : (
-              <div className="grid grid-cols-1 @[480px]:grid-cols-2 @[720px]:grid-cols-3 gap-2.5">
+              <div
+                data-smooth-reflow="grid"
+                className="grid grid-cols-1 @[480px]:grid-cols-2 @[720px]:grid-cols-3 gap-2.5"
+              >
                 {profileFriends.map((f) => (
                   <div
                     key={f.id}
@@ -1292,25 +1298,10 @@ export function PlayerProfilePanel({
                         <div className="text-[13px] font-semibold text-(color:--text-primary) group-hover:underline truncate leading-tight">
                           {f.username}
                         </div>
-                        <div className="text-[11px] truncate mt-0.5 leading-tight text-(color:--text-muted)">
-                          {f.presence === "in_game" ? (
-                            <span className="text-accent-text/90">
-                              {f.playingLabel || t("playersStatusInGame")}
-                            </span>
-                          ) : f.presence === "online" ? (
-                            <span className="text-tone-success">
-                              {t("playersStatusOnline")}
-                            </span>
-                          ) : f.presence === "dnd" ? (
-                            <span className="text-tone-warn">
-                              {t("playersStatusDnd")}
-                            </span>
-                          ) : (
-                            <span>
-                              {t("playersLastSeen")}{" "}
-                              {formatShortRelativeTime(f.lastSeenAt, lang)}
-                            </span>
-                          )}
+                        <div className={`text-[11px] truncate mt-0.5 leading-tight ${PRESENCE[f.presence].text}`}>
+                          {f.presence === "offline"
+                            ? `${t("playersLastSeen")} ${formatShortRelativeTime(f.lastSeenAt, lang)}`
+                            : (f.presence === "in_game" && f.playingLabel) || t(PRESENCE[f.presence].label)}
                         </div>
                       </div>
                     </button>
@@ -1345,7 +1336,7 @@ export function PlayerProfilePanel({
               role="dialog"
               aria-modal="true"
               onClick={(e) => e.stopPropagation()}
-              className={`${MODAL_CARD} w-full max-w-[500px] p-4 space-y-3 popover-enter max-h-[calc(100vh-32px)] overflow-y-auto rift-scroll-viewport`}
+              className={`${MODAL_CARD} w-full max-w-[500px] p-4 space-y-3 popover-enter max-h-full overflow-y-auto rift-scroll-viewport`}
             >
               {/* Hidden file inputs */}
               <input
@@ -1454,20 +1445,8 @@ export function PlayerProfilePanel({
                       <div className="text-[13.5px] font-semibold text-(color:--text-primary) truncate leading-tight">
                         {myUsername}
                       </div>
-                      <div className="text-[10.5px] truncate mt-0.5 leading-tight">
-                        {draftPresence === "online" ? (
-                          <span className="text-tone-success">
-                            {t("playersStatusOnline")}
-                          </span>
-                        ) : draftPresence === "dnd" ? (
-                          <span className="text-tone-warn">
-                            {t("playersStatusDnd")}
-                          </span>
-                        ) : (
-                          <span className="text-(color:--text-muted)">
-                            {t("playersStatusOffline")}
-                          </span>
-                        )}
+                      <div className={`text-[10.5px] truncate mt-0.5 leading-tight ${PRESENCE[draftPresence].text}`}>
+                        {t(PRESENCE[draftPresence].label)}
                       </div>
                     </div>
                   </div>
@@ -1826,7 +1805,7 @@ export function PlayerProfilePanel({
               role="dialog"
               aria-modal="true"
               onClick={(e) => e.stopPropagation()}
-              className={`${MODAL_CARD} w-full max-w-[390px] max-h-[calc(100vh-32px)] overflow-y-auto rift-scroll-viewport p-4 space-y-3 popover-enter`}
+              className={`${MODAL_CARD} w-full max-w-[390px] max-h-full overflow-y-auto rift-scroll-viewport p-4 space-y-3 popover-enter`}
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-[14px] font-semibold text-(color:--text-primary)">
@@ -1919,7 +1898,7 @@ export function PlayerProfilePanel({
                   {t("playersPublishPickerEmpty")}
                 </p>
               ) : (
-                <div className="space-y-1.5 max-h-[min(240px,48vh)] overflow-y-auto rift-scroll-viewport">
+                <div className="space-y-1.5 max-h-[min(240px,calc(48vh/var(--app-preview-ratio,1)))] overflow-y-auto rift-scroll-viewport">
                   {localInstances.map((inst) => {
                     const already = packs.some(
                       (p) =>
@@ -1948,7 +1927,7 @@ export function PlayerProfilePanel({
                           </div>
                         </div>
                         {already ? (
-                          <span className="px-2 py-0.5 rounded-md bg-accent/15 text-accent-text text-[10.5px]">
+                          <span className="px-2 py-0.5 rounded-md bg-tone-success/15 text-tone-success text-[10.5px]">
                             {t("playersAlreadyShared")}
                           </span>
                         ) : (

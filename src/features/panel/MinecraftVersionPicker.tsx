@@ -117,7 +117,7 @@ function VersionDialog({
     <InstancePickerDialog
       title={t("minecraftVersion")}
       onDismiss={onDismiss}
-      className="h-[min(420px,76dvh)]"
+      className="h-[min(420px,calc(76dvh/var(--app-preview-ratio,1)))]"
       actions={
         <button
           type="button"

@@ -161,13 +161,6 @@ pub struct PlayerProfile {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MessageReaction {
-    pub emoji: String,
-    pub user_ids: Vec<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct DirectMessage {
     pub id: String,
     pub peer_id: String,
@@ -191,8 +184,6 @@ pub struct DirectMessage {
     pub video_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video_meta: Option<MediaVideo>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reactions: Vec<MessageReaction>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -307,13 +298,6 @@ pub enum WsServerEvent {
         peer_id: String,
         #[serde(rename = "messageId")]
         message_id: Option<String>,
-    },
-    #[serde(rename = "message:reaction")]
-    MessageReaction {
-        id: String,
-        #[serde(rename = "peerId")]
-        peer_id: String,
-        reactions: Vec<MessageReaction>,
     },
     #[serde(rename = "typing")]
     Typing {

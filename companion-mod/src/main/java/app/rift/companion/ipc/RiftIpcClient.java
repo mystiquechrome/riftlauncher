@@ -260,15 +260,6 @@ public final class RiftIpcClient {
         sendJson(msg);
     }
 
-    public void toggleMessageReaction(String messageId, String emoji) {
-        if (messageId == null || messageId.isBlank() || emoji == null || emoji.isBlank()) return;
-        JsonObject msg = new JsonObject();
-        msg.addProperty("type", "toggle_message_reaction");
-        msg.addProperty("message_id", messageId);
-        msg.addProperty("emoji", emoji);
-        sendJson(msg);
-    }
-
     public void updateMyProfile(String bio, String bannerPreset, String presence) {
         JsonObject msg = new JsonObject();
         msg.addProperty("type", "update_my_profile");
@@ -578,18 +569,6 @@ public final class RiftIpcClient {
             for (JsonElement el : root.getAsJsonArray("messages")) {
                 if (!el.isJsonObject()) continue;
                 JsonObject msg = el.getAsJsonObject();
-                List<CompanionState.ReactionInfo> reactions = new ArrayList<>();
-                if (msg.has("reactions") && msg.get("reactions").isJsonArray()) {
-                    for (JsonElement rel : msg.getAsJsonArray("reactions")) {
-                        if (!rel.isJsonObject()) continue;
-                        JsonObject ro = rel.getAsJsonObject();
-                        String em = str(ro, "emoji", "");
-                        int cnt = integer(ro, "count", 0);
-                        if (!em.isEmpty() && cnt > 0) {
-                            reactions.add(new CompanionState.ReactionInfo(em, cnt, bool(ro, "reacted_by_me", false)));
-                        }
-                    }
-                }
                 messages.add(new CompanionState.ChatMessage(
                         str(msg, "id", ""),
                         str(msg, "peer_id", ""),
@@ -605,8 +584,7 @@ public final class RiftIpcClient {
                         str(msg, "shared_post_id", ""),
                         bool(msg, "has_image", false),
                         str(msg, "image_url", ""),
-                        bool(msg, "has_video", false),
-                        List.copyOf(reactions)
+                        bool(msg, "has_video", false)
                 ));
             }
         }

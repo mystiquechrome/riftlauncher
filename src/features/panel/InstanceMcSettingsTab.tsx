@@ -303,7 +303,10 @@ export function InstanceMcSettingsTab({ instance }: InstanceMcSettingsTabProps) 
 
   const modeControlCard = (
     <div className={`${SURFACE_CARD} p-3 space-y-2.5 shrink-0`}>
-      <div className="flex flex-col items-center gap-2.5 @[1000px]:flex-row @[1000px]:items-center @[1000px]:justify-between">
+      <div
+        data-smooth-reflow="flex"
+        className="flex flex-col items-center gap-2.5 @[1000px]:flex-row @[1000px]:items-center @[1000px]:justify-between"
+      >
         {/* 3-way segmented mode selector */}
         <div className={`${SEGMENT_TRACK} flex-wrap justify-center max-w-full`}>
           {modeChoices.map((choice) => {
@@ -398,11 +401,14 @@ export function InstanceMcSettingsTab({ instance }: InstanceMcSettingsTabProps) 
         </div>
       </div>
 
-      <div className="flex flex-col items-center text-center @[1000px]:flex-row @[1000px]:items-center @[1000px]:justify-between @[1000px]:text-left gap-2 text-[11px] text-(color:--text-muted) leading-snug">
+      <div
+        data-smooth-reflow="flex"
+        className="flex flex-col items-center text-center @[1000px]:flex-row @[1000px]:items-center @[1000px]:justify-between @[1000px]:text-left gap-2 text-[11px] text-(color:--text-muted) leading-snug"
+      >
         <span>{activeModeMeta.desc}</span>
         {currentMode === "sync" && globalCount > 0 && (
           <span className="hidden @[600px]:inline-flex items-center gap-1.5 text-accent-text/85 shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-accent-text" />
+            <span className="w-1.5 h-1.5 rounded-full bg-tone-success" />
             <span>
               {globalCount} {t("mcSettingsSidebarCount")}
             </span>

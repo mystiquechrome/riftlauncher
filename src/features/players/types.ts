@@ -159,11 +159,6 @@ export interface PlayerProfile {
   relation: PlayerRelation;
 }
 
-export interface MessageReaction {
-  emoji: string;
-  userIds: string[];
-}
-
 export interface DirectMessage {
   id: string;
   /** Stable row key for a locally sent message, including after server confirmation. */
@@ -183,7 +178,6 @@ export interface DirectMessage {
   imageData?: string | null;
   videoUrl?: string | null;
   videoMeta?: MediaVideo | null;
-  reactions?: MessageReaction[];
 }
 
 export type AvatarKind = "skin" | "preset" | "color" | "upload";

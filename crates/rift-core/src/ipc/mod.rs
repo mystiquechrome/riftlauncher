@@ -75,10 +75,6 @@ pub enum CompanionClientMessage {
         peer_id: String,
         message_id: String,
     },
-    ToggleMessageReaction {
-        message_id: String,
-        emoji: String,
-    },
     MarkRead {
         peer_id: String,
     },

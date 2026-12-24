@@ -197,7 +197,7 @@ function PackMetadata({ pack }: { pack: InstalledPack }) {
           {t("shadersConfiguredBadge")}
         </span>
       )}
-      <span className="text-[10.5px] font-mono tabular-nums text-(color:--text-muted)/80">
+      <span className="text-[10.5px] font-mono tabular-nums text-(color:--text-muted)">
         {formatFileSize(pack.sizeBytes)}
       </span>
       {"packFormat" in pack && pack.isDirectory && (
@@ -286,6 +286,15 @@ export function InstalledPacksTab({
         .some((value) => value?.toLowerCase().includes(query))
     );
   }, [packs, search]);
+
+  const packBaseKeyCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const pack of filtered) {
+      const base = pack.fileName.replace(/\.disabled$/i, "");
+      counts.set(base, (counts.get(base) ?? 0) + 1);
+    }
+    return counts;
+  }, [filtered]);
 
   const selection = usePackSelection(filtered);
   const { clear: clearSelection } = selection;
@@ -526,11 +535,17 @@ export function InstalledPacksTab({
               </div>
             ) : (
               <div
+                data-smooth-reflow="grid"
                 onMouseDown={selection.handleMouseDown}
                 onClickCapture={selection.handleClickCapture}
                 className="grid grid-cols-1 @[560px]:grid-cols-2 @[920px]:grid-cols-3 @[1280px]:grid-cols-4 gap-2.5 select-none"
               >
                 {filtered.map((pack) => {
+                  const baseFileName = pack.fileName.replace(/\.disabled$/i, "");
+                  const cardKey =
+                    (packBaseKeyCounts.get(baseFileName) ?? 0) > 1
+                      ? pack.fileName
+                      : baseFileName;
                   const isSelected = selection.files.has(pack.fileName);
                   const thumbnail = (
                     <button
@@ -538,7 +553,9 @@ export function InstalledPacksTab({
                       data-pack-details
                       onClick={() => openDetails(pack)}
                       aria-label={`${pack.displayName} — ${t("catalogTabOverview")}`}
-                      className="rounded-xl shrink-0 cursor-pointer hover:opacity-85 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-(--focus-ring)"
+                      className={`rounded-xl shrink-0 cursor-pointer hover:opacity-85 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-(--focus-ring) ${
+                        pack.enabled ? "" : "opacity-55"
+                      }`}
                     >
                       <PackThumbnail pack={pack} sizeClass="w-11 h-11" />
                     </button>
@@ -561,14 +578,14 @@ export function InstalledPacksTab({
 
                   return (
                     <article
-                      key={pack.fileName}
+                      key={cardKey}
                       data-pack-card={pack.fileName}
                       className={`group relative overflow-hidden rounded-2xl border flex flex-col transition-colors cursor-pointer ${
                         isSelected
                           ? "bg-accent/8 border-accent-text/50"
                           : pack.enabled
                             ? "bg-ink/[0.032] border-(--border-subtle) hover:border-(--border-default)"
-                            : "bg-ink/[0.018] border-(--border-subtle) opacity-60 hover:opacity-85"
+                            : "bg-ink/[0.018] border-(--border-subtle) hover:border-(--border-default)"
                       }`}
                     >
                       <PackBanner pack={pack} className="h-[68px] px-3.5 pt-3">
@@ -577,7 +594,7 @@ export function InstalledPacksTab({
                           {pack.enabled && (
                             <span
                               title={t("modsFilterEnabled")}
-                              className="w-2 h-2 rounded-full bg-accent-text shadow-[0_0_10px_var(--accent)]"
+                              className="w-2 h-2 rounded-full bg-tone-success ring-2 ring-(color:--bg-panel)/60"
                             />
                           )}
                         </div>
@@ -594,14 +611,16 @@ export function InstalledPacksTab({
                             data-pack-details
                             onClick={() => openDetails(pack)}
                             title={pack.displayName}
-                            className="block max-w-full text-left text-[13.5px] font-semibold text-(color:--text-primary) hover:underline decoration-ink/30 underline-offset-2 truncate cursor-pointer focus-visible:outline-none focus-visible:underline"
+                            className={`block max-w-full text-left text-[13.5px] font-semibold hover:underline decoration-ink/30 underline-offset-2 truncate cursor-pointer focus-visible:outline-none focus-visible:underline ${
+                              pack.enabled ? "text-(color:--text-primary)" : "text-(color:--text-muted) line-through"
+                            }`}
                           >
                             {pack.displayName}
                           </button>
                           {"description" in pack && pack.description ? (
                             <p className="text-[11.5px] leading-[1.45] text-(color:--text-muted) line-clamp-2 mt-1">{pack.description}</p>
                           ) : (
-                            <p className="text-[11px] font-mono text-(color:--text-muted)/75 truncate mt-0.5">{pack.fileName}</p>
+                            <p className="text-[11px] font-mono text-(color:--text-muted) truncate mt-0.5">{pack.fileName}</p>
                           )}
                         </div>
 
@@ -739,7 +758,7 @@ function getWorldModeBadge(
     default:
       return {
         label: t("worldsModeSurvival"),
-        className: "bg-accent/14 border-accent-text/22 text-accent-text",
+        className: "bg-tone-success/14 border-tone-success/22 text-tone-success",
         isHardcore: false,
       };
   }
@@ -868,7 +887,10 @@ export function WorldsTab({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 @[600px]:grid-cols-2 @[1040px]:grid-cols-3 gap-3">
+          <div
+            data-smooth-reflow="grid"
+            className="grid grid-cols-1 @[600px]:grid-cols-2 @[1040px]:grid-cols-3 gap-3"
+          >
             {filtered.map((world) => {
               const modeBadge = getWorldModeBadge(world, t);
               const lastPlayedIso = world.lastPlayedMs
@@ -975,7 +997,7 @@ export function WorldsTab({
                       type="button"
                       disabled={Boolean(activeSession)}
                       onClick={() => handleQuickPlay(world)}
-                      className="h-7.5 px-3 rounded-lg bg-accent hover:bg-accent-hover active:bg-accent-active text-on-accent text-[12px] font-medium btn-bevel flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
+                      className="h-7.5 px-3 rounded-lg btn-play text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
                     >
                       <Play className="w-3 h-3 fill-current" />
                       <span>{t("worldsQuickPlay")}</span>
@@ -1010,7 +1032,7 @@ export function WorldsTab({
                           className="w-7.5 h-7.5 rounded-lg bg-ink/[0.04] hover:bg-ink/[0.1] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
                         >
                           {seedCopied ? (
-                            <Check className="w-3.5 h-3.5 text-accent-text" />
+                            <Check className="w-3.5 h-3.5 text-tone-success" />
                           ) : (
                             <Copy className="w-3.5 h-3.5" />
                           )}

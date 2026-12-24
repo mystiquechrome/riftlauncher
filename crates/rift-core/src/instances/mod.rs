@@ -72,6 +72,7 @@ pub struct Instance {
     pub description: Option<String>,
     pub description_html: Option<String>,
     pub is_favorite: bool,
+    pub sort_order: Option<i64>,
     /// Reserved for the upcoming Rift Companion Mod integration.
     pub companion_enabled: bool,
     pub mc_options_mode: McOptionsMode,
@@ -207,6 +208,7 @@ fn row_to_instance(row: &rusqlite::Row<'_>, paths: &AppPaths) -> rusqlite::Resul
     let mc_options_mode_str: String = row.get(23)?;
     let mc_options_applied_int: i64 = row.get(24)?;
     let close_on_launch = row.get::<_, Option<i64>>(33)?.map(|v| v != 0);
+    let sort_order: Option<i64> = row.get(34)?;
     let instance_path = paths.instance_dir(&id).to_string_lossy().to_string();
 
     Ok(Instance {
@@ -233,6 +235,7 @@ fn row_to_instance(row: &rusqlite::Row<'_>, paths: &AppPaths) -> rusqlite::Resul
         description: row.get(16)?,
         description_html: row.get(31)?,
         is_favorite: is_favorite_int != 0,
+        sort_order,
         companion_enabled: companion_int != 0,
         mc_options_mode: McOptionsMode::parse(&mc_options_mode_str),
         mc_options_applied: mc_options_applied_int != 0,
@@ -253,13 +256,13 @@ const INSTANCE_SELECT: &str = "SELECT id, name, mc_version, loader, loader_versi
         icon_accent, icon_data, description, is_favorite, companion_enabled, playtime_seconds,
         last_played_at, created_at, updated_at, mc_options_mode, mc_options_applied,
         modpack_project_id, modpack_version_id, modpack_version_name, modpack_source,
-        banner_preset, banner_data, description_html, quick_play_server, close_on_launch
+        banner_preset, banner_data, description_html, quick_play_server, close_on_launch, sort_order
  FROM instances";
 
 pub fn list_instances(db: &Database, paths: &AppPaths) -> RiftResult<Vec<Instance>> {
     db.with_conn(|conn| {
         let mut stmt = conn.prepare(&format!(
-            "{INSTANCE_SELECT} ORDER BY is_favorite DESC, COALESCE(last_played_at, created_at) DESC"
+            "{INSTANCE_SELECT} ORDER BY CASE WHEN sort_order IS NOT NULL THEN 0 ELSE 1 END, sort_order ASC, is_favorite DESC, COALESCE(last_played_at, created_at) DESC"
         ))?;
 
         let rows = stmt.query_map([], |row| row_to_instance(row, paths))?;
@@ -376,14 +379,22 @@ pub fn create_instance_with_id(
         mc_options::apply_preset_on_instance_created(db, &dir, mc_options_mode)?;
 
     db.with_conn(|conn| {
+        let next_sort_order: Option<i64> = conn.query_row(
+            "SELECT CASE WHEN EXISTS (SELECT 1 FROM instances WHERE sort_order IS NOT NULL)
+                    THEN COALESCE(MIN(sort_order), 0) - 1
+                    ELSE NULL
+             END FROM instances",
+            [],
+            |row| row.get(0),
+        )?;
         conn.execute(
             "INSERT INTO instances (
                 id, name, mc_version, loader, loader_version, memory_mb, jvm_args,
                 java_path, window_width, window_height, fullscreen, pre_launch_hook, post_exit_hook, env_vars,
-                icon_accent, icon_data, description, is_favorite, companion_enabled,
+                icon_accent, icon_data, description, is_favorite, sort_order, companion_enabled,
                 mc_options_mode, mc_options_applied,
                 playtime_seconds, last_played_at, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, ?7, ?8, ?9, 0, ?10, ?11, ?12, 0, NULL, ?13, ?14)",
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, ?7, ?8, ?9, 0, ?10, ?11, ?12, ?13, 0, NULL, ?14, ?15)",
             params![
                 id,
                 name,
@@ -394,6 +405,7 @@ pub fn create_instance_with_id(
                 accent,
                 icon_data,
                 description,
+                next_sort_order,
                 if companion_enabled { 1 } else { 0 },
                 mc_options_mode.as_str(),
                 if mc_options_applied { 1 } else { 0 },
@@ -557,17 +569,25 @@ pub fn duplicate_instance(
     ensure_instance_dirs(&dst_dir)?;
 
     db.with_conn(|conn| {
+        let next_sort_order: Option<i64> = conn.query_row(
+            "SELECT CASE WHEN EXISTS (SELECT 1 FROM instances WHERE sort_order IS NOT NULL)
+                    THEN COALESCE(MIN(sort_order), 0) - 1
+                    ELSE NULL
+             END FROM instances",
+            [],
+            |row| row.get(0),
+        )?;
         conn.execute(
             "INSERT INTO instances (
                 id, name, mc_version, loader, loader_version, memory_mb, jvm_args,
                 java_path, window_width, window_height, fullscreen, pre_launch_hook, post_exit_hook, env_vars,
                 quick_play_server, close_on_launch,
                 icon_accent, icon_data, banner_preset, banner_data, description, description_html,
-                is_favorite, companion_enabled,
+                is_favorite, sort_order, companion_enabled,
                 mc_options_mode, mc_options_applied,
                 modpack_source, modpack_project_id, modpack_version_id, modpack_version_name,
                 playtime_seconds, last_played_at, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, 0, ?23, ?24, ?25, ?26, ?27, ?28, ?29, 0, NULL, ?30, ?31)",
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, 0, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, 0, NULL, ?31, ?32)",
             params![
                 new_id,
                 candidate,
@@ -591,6 +611,7 @@ pub fn duplicate_instance(
                 source.banner_data,
                 source.description,
                 source.description_html,
+                next_sort_order,
                 if source.companion_enabled { 1 } else { 0 },
                 source.mc_options_mode.as_str(),
                 if source.mc_options_applied { 1 } else { 0 },
@@ -626,6 +647,46 @@ pub fn toggle_favorite(db: &Database, paths: &AppPaths, id: &str) -> RiftResult<
     }
 
     get_instance(db, paths, id)
+}
+
+pub fn reorder_instances(
+    db: &Database,
+    paths: &AppPaths,
+    ordered_ids: &[String],
+) -> RiftResult<Vec<Instance>> {
+    if ordered_ids.is_empty() {
+        return list_instances(db, paths);
+    }
+
+    let current = list_instances(db, paths)?;
+    let existing_ids: HashSet<String> = current.iter().map(|i| i.id.clone()).collect();
+    let mut final_order: Vec<String> = Vec::with_capacity(current.len());
+    let mut seen: HashSet<String> = HashSet::with_capacity(current.len());
+
+    for id in ordered_ids {
+        if existing_ids.contains(id) && seen.insert(id.clone()) {
+            final_order.push(id.clone());
+        }
+    }
+    for inst in &current {
+        if seen.insert(inst.id.clone()) {
+            final_order.push(inst.id.clone());
+        }
+    }
+
+    db.with_conn(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare("UPDATE instances SET sort_order = ?1 WHERE id = ?2")?;
+            for (idx, id) in final_order.iter().enumerate() {
+                stmt.execute(params![idx as i64, id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    })?;
+
+    list_instances(db, paths)
 }
 
 pub fn delete_instance(db: &Database, paths: &AppPaths, id: &str) -> RiftResult<()> {
@@ -1528,6 +1589,54 @@ mod tests {
         assert_eq!(cleared.description_html, None);
         assert_eq!(cleared.quick_play_server, None);
         assert_eq!(cleared.close_on_launch, None);
+
+        drop(db);
+        std::fs::remove_dir_all(root).expect("clean up test files");
+    }
+
+    #[test]
+    fn reorder_instances_persists_custom_order_and_places_new_on_top() {
+        let root = std::env::temp_dir().join(format!("rift-reorder-test-{}", Uuid::new_v4()));
+        let paths = AppPaths::new(root.clone()).expect("init test app paths");
+        let db = Database::open(&paths.db_path).expect("open test db");
+
+        let make = |name: &str| CreateInstanceInput {
+            name: name.to_string(),
+            mc_version: "1.21.4".to_string(),
+            loader: ModLoader::Fabric,
+            loader_version: None,
+            memory_mb: None,
+            icon_accent: None,
+            icon_data: None,
+            description: None,
+            companion_enabled: None,
+            mc_options_mode: Some(McOptionsMode::Off),
+        };
+
+        let a = create_instance(&db, &paths, make("Alpha")).expect("create alpha");
+        let b = create_instance(&db, &paths, make("Beta")).expect("create beta");
+        let c = create_instance(&db, &paths, make("Gamma")).expect("create gamma");
+
+        // Star Alpha so it would normally be forced first without custom sort_order
+        toggle_favorite(&db, &paths, &a.id).expect("favorite alpha");
+
+        let reordered =
+            reorder_instances(&db, &paths, &[c.id.clone(), b.id.clone(), a.id.clone()])
+                .expect("reorder");
+        let ids: Vec<&str> = reordered.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec![c.id.as_str(), b.id.as_str(), a.id.as_str()]);
+        assert_eq!(reordered[0].sort_order, Some(0));
+        assert_eq!(reordered[1].sort_order, Some(1));
+        assert_eq!(reordered[2].sort_order, Some(2));
+
+        // Creating a new instance after reordering places it at the top
+        let d = create_instance(&db, &paths, make("Delta")).expect("create delta");
+        let listed = list_instances(&db, &paths).expect("list");
+        let listed_ids: Vec<&str> = listed.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(
+            listed_ids,
+            vec![d.id.as_str(), c.id.as_str(), b.id.as_str(), a.id.as_str()]
+        );
 
         drop(db);
         std::fs::remove_dir_all(root).expect("clean up test files");

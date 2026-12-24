@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Duration};
 
 use axum::{
     extract::{
@@ -19,6 +19,9 @@ use crate::{
     state::{AppState, ClientSession},
 };
 
+const SERVER_PING_INTERVAL: Duration = Duration::from_secs(25);
+const CLIENT_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+
 #[derive(Deserialize)]
 pub struct WsQuery {
     pub token: String,
@@ -37,6 +40,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: String) {
     let session_id = uuid::Uuid::new_v4().to_string();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
 
+    let session_tx = tx.clone();
     let first_session = state.hub.add_session(
         &user_id,
         ClientSession {
@@ -64,14 +68,31 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: String) {
     let (mut ws_sender, mut ws_receiver) = socket.split();
 
     let send_task = tokio::spawn(async move {
-        while let Some(msg) = rx.recv().await {
-            if ws_sender.send(Message::Text(msg.into())).await.is_err() {
-                break;
+        let mut ping_interval = tokio::time::interval(SERVER_PING_INTERVAL);
+        ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        ping_interval.tick().await;
+        loop {
+            tokio::select! {
+                maybe_msg = rx.recv() => {
+                    let Some(msg) = maybe_msg else {
+                        break;
+                    };
+                    if ws_sender.send(Message::Text(msg.into())).await.is_err() {
+                        break;
+                    }
+                }
+                _ = ping_interval.tick() => {
+                    if ws_sender.send(Message::Ping(Vec::new().into())).await.is_err() {
+                        break;
+                    }
+                }
             }
         }
     });
 
-    while let Some(Ok(frame)) = ws_receiver.next().await {
+    while let Ok(Some(Ok(frame))) =
+        tokio::time::timeout(CLIENT_IDLE_TIMEOUT, ws_receiver.next()).await
+    {
         match frame {
             Message::Text(text) => {
                 let Ok(event) = serde_json::from_str::<WsClientEvent>(&text) else {
@@ -79,7 +100,9 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: String) {
                 };
                 match event {
                     WsClientEvent::Ping {} => {
-                        state.hub.send_to_user(&user_id, &WsServerEvent::Pong {});
+                        if let Ok(payload) = serde_json::to_string(&WsServerEvent::Pong {}) {
+                            let _ = session_tx.send(payload);
+                        }
                     }
                     WsClientEvent::Typing { peer_id, is_typing } => {
                         state.hub.send_to_user(

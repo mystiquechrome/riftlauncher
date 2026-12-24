@@ -144,14 +144,14 @@ export function WorldCatalogView({ instance }: { instance: Instance }) {
                   </div>
                   <button
                     type="button"
-                    className={isInstalled ? BTN_SECONDARY_SM : BTN_PRIMARY_SM}
+                    className={isInstalled ? `${BTN_SECONDARY_SM} disabled:opacity-100!` : BTN_PRIMARY_SM}
                     aria-label={`${actionLabel} · ${map.title}`}
                     disabled={loadingWorlds || Boolean(installing) || isInstalled}
                     onClick={() => {
                       if (queryClient.isMutating({ mutationKey, exact: true }) === 0) download.mutate(map.id);
                     }}
                   >
-                    {isInstalled ? <Check className="size-3.5" />
+                    {isInstalled ? <Check className="size-3.5 text-tone-success" />
                       : isDownloading ? <Loader2 className="size-3.5 animate-spin" />
                       : <Download className="size-3.5" />}
                     {actionLabel}

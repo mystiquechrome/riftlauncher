@@ -417,7 +417,7 @@ export function InstanceDescriptionComposer({
         data-state={phase}
         onMouseDown={handleBackdropMouseDown}
         onClick={handleBackdropClick}
-        className="wall-composer-backdrop fixed inset-0 z-50 pt-[var(--titlebar-height)] flex flex-col"
+        className="rift-titlebar-offset wall-composer-backdrop fixed inset-0 z-50 pt-[var(--titlebar-height)] flex flex-col"
       >
         <ScrollArea
           viewportRef={scrollViewportRef}

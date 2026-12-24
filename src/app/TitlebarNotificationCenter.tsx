@@ -14,7 +14,6 @@ import {
 import type { DirectMessage, PlayerProfile } from "@/features/players/types";
 
 interface TitlebarNotificationCenterProps {
-  isZoomHudShown: boolean;
   searchOpen: boolean;
   onInspectError: (item: { id: string; message: string; detail?: string }) => void;
   onCopyText: (text: string) => void;
@@ -50,13 +49,13 @@ function MiniPlayerAvatar({
 }
 
 export function TitlebarNotificationCenter({
-  isZoomHudShown,
   searchOpen,
   onInspectError,
   onCopyText,
 }: TitlebarNotificationCenterProps) {
   const { t, lang } = useT();
 
+  const isZoomHudShown = useLauncherStore((s) => s.zoomHudOpen);
   const toasts = useLauncherStore((s) => s.toasts);
   const notifications = useLauncherStore((s) => s.notifications);
   const notificationCenterOpen = useLauncherStore(
@@ -414,7 +413,7 @@ export function TitlebarNotificationCenter({
                   : "pointer-events-none"
               }`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-accent-text shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-tone-info shrink-0" />
               <span className="truncate leading-none">
                 {renderedToast.message}
               </span>
@@ -442,7 +441,7 @@ export function TitlebarNotificationCenter({
           {(totalUnreadCount > 0 || showConnectionStatus || isUpdaterVisibleInTitlebar) && (
             <span className={`titlebar-dot ${hasUnreadError || showOfflineStatus
               ? "bg-tone-danger-icon" : showConnectingStatus
-                ? "bg-tone-warn-icon animate-pulse" : "bg-accent-text"}`} />
+                ? "bg-tone-warn-icon animate-pulse" : "bg-tone-info"}`} />
           )}
         </button>
         {notificationCenterOpen && (
@@ -475,7 +474,7 @@ export function TitlebarNotificationCenter({
               <ScrollArea className="max-h-[320px]" contentClassName="space-y-2">
                 {isUpdaterVisibleInTitlebar && updateVersion && (
                   <div className="flex items-center gap-2 rounded-xl bg-ink/5 px-2.5 py-2 text-[12px]">
-                    <ArrowUpCircle size={16} className="shrink-0 text-accent-text" />
+                    <ArrowUpCircle size={16} className="shrink-0 text-tone-info" />
                     <span className="min-w-0 flex-1 truncate">
                       Rift v{updateVersion}
                       {updateStatus === "downloading" && (updatePercent !== null
@@ -510,8 +509,8 @@ export function TitlebarNotificationCenter({
                       <span
                         className={`w-2 h-2 rounded-full shrink-0 ${
                           showOfflineStatus
-                            ? "bg-red-400"
-                            : "bg-amber-400 animate-pulse"
+                            ? "bg-tone-danger-icon"
+                            : "bg-tone-warn-icon animate-pulse"
                         }`}
                       />
                       <div className="min-w-0">
@@ -550,9 +549,9 @@ export function TitlebarNotificationCenter({
 
                 {/* Built-in Rift Companion mod updates */}
                 {outdatedCompanionCount > 0 && (
-                  <div className="rounded-[11px] bg-accent/[0.09] border border-accent-text/22 px-2.5 py-2 flex items-center justify-between gap-2.5">
+                  <div className="rounded-[11px] bg-tone-info/[0.09] border border-tone-info/22 px-2.5 py-2 flex items-center justify-between gap-2.5">
                     <div className="flex items-center gap-2 min-w-0">
-                      <ArrowUpCircle className="w-4 h-4 text-accent-text shrink-0" />
+                      <ArrowUpCircle className="w-4 h-4 text-tone-info shrink-0" />
                       <div className="min-w-0">
                         <div className="text-[12px] font-semibold text-(color:--text-primary) truncate">
                           {t("companionOutdatedNotifTitle")}
@@ -665,7 +664,7 @@ export function TitlebarNotificationCenter({
                             <span className="text-[11.5px] text-(color:--text-secondary) truncate">
                               {formatMessagePreview(latest)}
                             </span>
-                            <span className="h-4 min-w-[16px] px-1 rounded-full bg-accent text-on-accent text-[10px] font-bold tabular-nums inline-flex items-center justify-center shrink-0">
+                            <span className="h-4 min-w-[16px] px-1 rounded-full bg-tone-info text-on-info text-[10px] font-bold tabular-nums inline-flex items-center justify-center shrink-0">
                               {count > 9 ? "9+" : count}
                             </span>
                           </div>
@@ -711,7 +710,7 @@ export function TitlebarNotificationCenter({
                           ) : (
                             <span
                               className={`w-1.5 h-1.5 rounded-full mt-[6px] shrink-0 ${
-                                isError ? "bg-tone-danger-icon" : "bg-accent-text/80"
+                                isError ? "bg-tone-danger-icon" : "bg-tone-info/80"
                               }`}
                             />
                           )}

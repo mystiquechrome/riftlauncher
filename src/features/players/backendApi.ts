@@ -1,7 +1,6 @@
 import type {
   DirectMessage,
   MediaVideo,
-  MessageReaction,
   MyProfileSettings,
   PackVisibility,
   PlayerPresence,
@@ -125,10 +124,6 @@ export type WsServerEvent =
   | {
       type: "message:pinned";
       payload: { peerId: string; messageId: string | null };
-    }
-  | {
-      type: "message:reaction";
-      payload: { id: string; peerId: string; reactions: MessageReaction[] };
     }
   | { type: "typing"; payload: { peerId: string; isTyping: boolean } }
   | { type: "friend:updated"; payload: { playerId: string; relation: string } }
@@ -392,13 +387,6 @@ export const riftBackendApi = {
       token
     );
   },
-
-  toggleMessageReaction: (token: string, messageId: string, emoji: string) =>
-    apiRequest<{ reactions: MessageReaction[] }>(
-      `/api/v1/messages/${encodeURIComponent(messageId)}/react`,
-      { method: "POST", body: JSON.stringify({ emoji }) },
-      token
-    ),
 
   editMessage: (token: string, messageId: string, text: string) =>
     apiRequest<{ ok: boolean }>(

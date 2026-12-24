@@ -26,11 +26,11 @@ export const DEFAULT_ERASER_SIZE = 18;
 export const WALL_DRAWING_SWATCHES = [
   "ink",
   "accent",
-  "#ef6c6c",
-  "#e2be4a",
-  "#46c97f",
-  "#5b9cf5",
-  "#9b82ec",
+  "#f2a7b8",
+  "#f4d394",
+  "#9ee3be",
+  "#9dc7f7",
+  "#c7aef6",
 ] as const;
 
 export const WALL_SHAPE_KINDS = [

@@ -25,7 +25,7 @@ const PAYLOAD_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rift-payload
 const PAYLOAD_RAW_SIZE_STR: &str = env!("RIFT_PAYLOAD_RAW_SIZE");
 
 #[cfg(windows)]
-const UI_HTML: &str = include_str!("ui.html");
+const UI_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/ui.html"));
 
 #[cfg(windows)]
 #[derive(serde::Deserialize)]

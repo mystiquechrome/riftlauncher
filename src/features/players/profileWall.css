@@ -274,7 +274,7 @@
 }
 
 :root[data-theme="light"] .rift-radial-wheel {
-  filter: drop-shadow(0 10px 24px rgba(34, 32, 28, 0.16));
+  filter: drop-shadow(0 10px 24px rgba(20, 20, 20, 0.14));
 }
 
 .rift-radial-outer-ring {

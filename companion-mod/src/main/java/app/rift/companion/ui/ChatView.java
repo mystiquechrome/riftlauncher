@@ -18,7 +18,7 @@ import java.util.Locale;
  * - Date separators, HH:mm timestamps, edited tag, crisp pixel-art read checkmarks (no unicode glyphs)
  * - Forwarded header, clickable Reply quote (jumps & highlights), Shared Wall Post card, Server Invite card, Modpack card
  * - Inline screenshot thumbnails with click-to-zoom lightbox
- * - Emoji reaction pills, quick reactions, hover actions and a message context menu
+ * - Hover actions and a message context menu
  */
 final class ChatView {
     private static final int REPLY_BAR_H = 21;
@@ -438,7 +438,6 @@ final class ChatView {
                 ChatImageCache.LoadedTex imgTex,
                 int imgDrawW,
                 int imgDrawH,
-                int reactionsH,
                 int bubbleW,
                 int bubbleH,
                 int yOffsetInContent
@@ -509,10 +508,9 @@ final class ChatView {
             boolean showChecks = m.isMine() && !timeBase.isEmpty();
             int metaW = (timeStr.isEmpty() ? 0 : font.width(timeStr)) + (showChecks ? RiftIcons.SMALL_SIZE + 2 : 0);
 
-            int reactionsH = (m.reactions() != null && !m.reactions().isEmpty()) ? 16 : 0;
             int lastLineW = lines.isEmpty() ? 0 : font.width(lines.get(lines.size() - 1));
             boolean canInlineMeta = !lines.isEmpty()
-                    && inviteAddr == null && !hasPack && !hasImgSlot && sharedPost == null && reactionsH == 0
+                    && inviteAddr == null && !hasPack && !hasImgSlot && sharedPost == null
                     && (!timeStr.isEmpty() || showChecks)
                     && (lastLineW + 8 + metaW <= maxBubbleTextW);
 
@@ -543,13 +541,6 @@ final class ChatView {
             if (inviteAddr != null) {
                 contentW = Math.max(contentW, Math.min(maxBubbleTextW, Math.max(font.width(inviteAddr), 90) + 74));
             }
-            if (reactionsH > 0) {
-                int rw = 0;
-                for (CompanionState.ReactionInfo r : m.reactions()) {
-                    rw += font.width(r.emoji() + (r.count() > 1 ? " " + r.count() : "")) + 12;
-                }
-                contentW = Math.max(contentW, Math.min(maxBubbleTextW, rw));
-            }
 
             int bw = Math.min(maxBubbleTextW + 16, Math.max(46, contentW + 16));
             int bh = canInlineMeta && lines.size() == 1 && !hasFwd && replyTarget == null ? 19 : 9;
@@ -561,7 +552,6 @@ final class ChatView {
                 if (inviteAddr != null) bh += 30;
                 if (hasPack) bh += 30;
                 if (sharedPost != null) bh += 28;
-                if (reactionsH > 0) bh += reactionsH + 2;
                 if (!canInlineMeta && (!timeStr.isEmpty() || showChecks)) bh += 11;
                 bh += 1;
             }
@@ -575,7 +565,7 @@ final class ChatView {
 
             measured.add(new MeasuredItem(
                     m, dateHeader, replyTarget, sharedPost, lines, timeStr, showChecks, canInlineMeta, searchMatch, grouped,
-                    inviteAddr, hasPack, hasImgSlot, imgTex, imgDrawW, imgDrawH, reactionsH, bw, bh, itemYOffset
+                    inviteAddr, hasPack, hasImgSlot, imgTex, imgDrawW, imgDrawH, bw, bh, itemYOffset
             ));
             totalH += bh;
             prevMeasureMine = m.isMine();
@@ -844,33 +834,6 @@ final class ChatView {
                         }));
                     }
                     ly += 28;
-                }
-
-                // Reactions pills row
-                if (item.reactionsH() > 0) {
-                    int rx = bx + 6;
-                    int rTop = Math.max(ly, feedTop);
-                    int rH = Math.min(ly + 14, feedBottom) - rTop;
-                    for (CompanionState.ReactionInfo r : item.msg().reactions()) {
-                        String lbl = r.emoji() + (r.count() > 1 ? " " + r.count() : "");
-                        int rw = font.width(lbl) + 8;
-                        if (rx + rw > bx + item.bubbleW() - 6) break;
-                        boolean rHov = !overlayOpen && rH > 0 && ctx.isInRect(mx, my, rx, rTop, rw, rH);
-                        RiftUiTextures.drawPanel(g, rx, ly, rw, 15,
-                                r.reactedByMe() ? RiftUiTextures.withAlpha(accent, 0x26) : (rHov ? RiftUiTextures.BG_SELECTED : RiftUiTextures.BG_RECESSED),
-                                r.reactedByMe() ? RiftUiTextures.withAlpha(accent, 0x77) : RiftUiTextures.BORDER_SUBTLE);
-                        RiftUiTextures.drawTextCentered(g, font, lbl, rx, ly, rw, 15, RiftUiTextures.TEXT_PRIMARY);
-                        String msgId = item.msg().id();
-                        String em = r.emoji();
-                        if (rH > 0 && !isLocalPending) {
-                            ctx.dynamicHitRects.add(new HubContext.HitRect(rx, rTop, rw, rH, () -> {
-                                ctx.playClick();
-                                if (ctx.requireConnected()) ctx.ipc.toggleMessageReaction(msgId, em);
-                            }));
-                        }
-                        rx += rw + 3;
-                    }
-                    ly += item.reactionsH() + 2;
                 }
 
                 // Timestamp + crisp 1:1 pixel-art read checkmarks (aligned optically on text baseline when inline!)

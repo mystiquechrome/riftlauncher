@@ -26,6 +26,7 @@ import {
   useT,
   type CreateWizardStep,
 } from "@/app/store";
+import { useInstanceDragStore } from "@/app/instanceDrag";
 import {
   InstanceAvatar,
   resizeImageToDataUrl,
@@ -183,7 +184,7 @@ export function CreateInstanceView({
 
     getCurrentWebview()
       .onDragDropEvent((event) => {
-        if (!mounted) return;
+        if (!mounted || useInstanceDragStore.getState().nativeDragActive) return;
         const payload = event.payload;
         if (payload.type === "enter" || payload.type === "over") {
           setIsDraggingMrpack(true);

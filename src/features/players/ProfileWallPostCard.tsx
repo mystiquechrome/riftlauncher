@@ -568,7 +568,7 @@ export function ProfileWallPostCard({
             aria-label="Like comment"
             className={`h-6 px-1.5 rounded-md flex items-center gap-1 text-[11px] tabular-nums transition-colors cursor-pointer shrink-0 ${
               cmt.likedByMe
-                ? "dark:text-[#ef6c6c] dark:bg-[#ef6c6c]/12 light:text-rose-600 light:bg-rose-500/12"
+                ? "dark:text-[#f2a7b8] dark:bg-[#f2a7b8]/12 light:text-[#a83e59] light:bg-[#c95c78]/12"
                 : "text-(color:--text-muted)/75 hover:text-(color:--text-primary) hover:bg-ink/[0.06]"
             }`}
           >
@@ -740,7 +740,7 @@ export function ProfileWallPostCard({
                         onClick={() => removeEditVideo(key)}
                         title={t("removeVideo")}
                         aria-label={t("removeVideo")}
-                        className="wall-post-media-remove absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/68 hover:bg-danger text-white/95 hover:text-white border border-white/18 backdrop-blur-md shadow-sm flex items-center justify-center cursor-pointer"
+                        className="wall-post-media-remove absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/68 hover:bg-danger text-white/95 hover:text-on-danger border border-white/18 backdrop-blur-md shadow-sm flex items-center justify-center cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -802,7 +802,7 @@ export function ProfileWallPostCard({
                         onClick={() => removeEditImage(key)}
                         title={t("removeImage")}
                         aria-label={t("removeImage")}
-                        className="wall-post-media-remove absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/68 hover:bg-danger text-white/95 hover:text-white border border-white/18 backdrop-blur-md shadow-sm flex items-center justify-center cursor-pointer"
+                        className="wall-post-media-remove absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/68 hover:bg-danger text-white/95 hover:text-on-danger border border-white/18 backdrop-blur-md shadow-sm flex items-center justify-center cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -868,7 +868,7 @@ export function ProfileWallPostCard({
                 onClick={() => onTogglePostLike(post.id)}
                 className={`h-7.5 px-2.5 rounded-full text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer border ${
                   post.likedByMe
-                    ? "dark:bg-[#ef6c6c]/15 dark:text-[#ef6c6c] dark:border-[#ef6c6c]/30 light:bg-rose-500/12 light:text-rose-600 light:border-rose-500/30"
+                    ? "dark:bg-[#f2a7b8]/15 dark:text-[#f2a7b8] dark:border-[#f2a7b8]/30 light:bg-[#c95c78]/12 light:text-[#a83e59] light:border-[#c95c78]/30"
                     : "bg-ink/[0.04] hover:bg-ink/[0.08] text-(color:--text-secondary) border-transparent"
                 }`}
               >

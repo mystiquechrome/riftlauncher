@@ -100,7 +100,6 @@ final class HubContext {
             new BannerPreset("slate", 0xFF3F444F)
     };
 
-    static final String[] QUICK_REACTIONS = { "👍", "❤️", "😂", "🔥", "👀", "💀" };
     static final String[] COMPOSER_EMOJIS = {
             "😀", "😂", "😅", "😍", "😎", "🤔",
             "😢", "😡", "👍", "👎", "❤️", "🔥",
@@ -230,7 +229,7 @@ final class HubContext {
     long highlightUntilMs = 0L;
     String jumpToMessageId = null;
 
-    // In-chat morphing search, attachments drawer, reaction bar & per-peer drafts
+    // In-chat morphing search, attachments drawer & per-peer drafts
     boolean chatSearchOpen = false;
     float chatSearchAnim = 0.0F;
     long chatSearchLastFrameMs = 0L;
@@ -239,7 +238,6 @@ final class HubContext {
     boolean chatAttachmentsOpen = false;
     boolean chatAttachmentsMediaTab = false;
     int chatAttachmentsScroll = 0;
-    String reactionPickerMsgId = null;
     final List<ChatMessageActions.Target> chatMessageTargets = new ArrayList<>();
     ChatMessageActions.Hover chatMessageHover;
     ChatMessageActions.Menu chatMessageMenu;
@@ -411,7 +409,6 @@ final class HubContext {
                 || shareFriendPickerOpen
                 || attachPopoverOpen
                 || wallAttachPopoverOpen
-                || reactionPickerMsgId != null
                 || chatMessageMenu != null
                 || friendMenuPeerId != null
                 || chatEmojiPickerOpen
@@ -425,7 +422,6 @@ final class HubContext {
         shareFriendPickerOpen = false;
         attachPopoverOpen = false;
         wallAttachPopoverOpen = false;
-        reactionPickerMsgId = null;
         chatMessageHover = null;
         chatMessageMenu = null;
         friendMenuPeerId = null;

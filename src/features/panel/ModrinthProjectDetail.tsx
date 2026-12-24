@@ -427,7 +427,7 @@ export function ModrinthProjectDetail({
         <div className="shrink-0">
           {/* Banner Canvas */}
           <div
-            className="relative h-[136px] @[520px]:h-[148px] w-full rounded-2xl overflow-hidden border border-(--border-subtle) bg-(--bg-recessed) select-none"
+            className="relative h-[clamp(136px,calc(136px+(100cqw-460px)*0.12),148px)] w-full rounded-2xl overflow-hidden border border-(--border-subtle) bg-(--bg-recessed) select-none"
             style={{
               backgroundImage: `
                 radial-gradient(ellipse 75% 115% at 18% 15%, rgba(${palette.primaryRgb}, 0.42) 0%, rgba(${palette.primaryRgb}, 0.14) 48%, transparent 80%),
@@ -528,7 +528,10 @@ export function ModrinthProjectDetail({
           </div>
 
           {/* Overlapping Large Icon + Title/Stats + Primary CTA */}
-          <div className="px-3.5 @[520px]:px-4 -mt-10 relative z-10 flex flex-col @[460px]:flex-row @[460px]:items-start @[460px]:justify-between gap-x-4 gap-y-2.5">
+          <div
+            data-smooth-reflow="flex"
+            className="px-3.5 @[520px]:px-4 -mt-10 relative z-10 flex flex-col @[460px]:flex-row @[460px]:items-start @[460px]:justify-between gap-x-4 gap-y-2.5"
+          >
             <div className="flex items-start gap-3.5 min-w-0 flex-1">
               {/* Large 84x84 project icon */}
               <div className="relative shrink-0 rounded-[20px] ring-[4px] ring-(color:--bg-panel) bg-(--bg-panel) shadow-(--shadow-card)">
@@ -537,23 +540,23 @@ export function ModrinthProjectDetail({
                     src={iconUrl}
                     alt={title}
                     onError={() => setIconFailed(true)}
-                    className="w-[68px] h-[68px] @[460px]:w-[84px] @[460px]:h-[84px] rounded-[20px] object-cover border border-(--border-default) bg-(--bg-control) block"
+                    className="size-[clamp(68px,calc(68px+(100cqw-420px)*0.16),84px)] rounded-[20px] object-cover border border-(--border-default) bg-(--bg-control) block"
                   />
                 ) : (
                   <div
-                    className="w-[68px] h-[68px] @[460px]:w-[84px] @[460px]:h-[84px] rounded-[20px] border border-(--border-default) flex items-center justify-center"
+                    className="size-[clamp(68px,calc(68px+(100cqw-420px)*0.16),84px)] rounded-[20px] border border-(--border-default) flex items-center justify-center"
                     style={{
                       backgroundColor: `rgba(${palette.primaryRgb}, 0.16)`,
                       color: palette.primary,
                     }}
                   >
-                    <Package className="w-8 h-8 @[460px]:w-9 @[460px]:h-9" />
+                    <Package className="size-[clamp(32px,calc(32px+(100cqw-420px)*0.04),36px)]" />
                   </div>
                 )}
               </div>
 
               {/* Title + Author + Compact Stats (aligned cleanly below banner bottom alongside icon) */}
-              <div className="min-w-0 flex-1 pt-[30px] @[460px]:pt-[44px]">
+              <div className="min-w-0 flex-1 pt-[clamp(30px,calc(30px+(100cqw-420px)*0.14),44px)]">
                 <div className="flex items-baseline gap-2 flex-wrap">
                   <h2 className="text-[18px] font-semibold tracking-tight text-(color:--text-primary) leading-tight">
                     {title}
@@ -809,7 +812,7 @@ export function ModrinthProjectDetail({
                       )}
                     </button>
                   ) : galleryItems.length === 2 ? (
-                    <div className="grid grid-cols-1 @[480px]:grid-cols-2 gap-2.5">
+                    <div data-smooth-reflow="grid" className="grid grid-cols-1 @[480px]:grid-cols-2 gap-2.5">
                       {galleryItems.map((img, i) => (
                         <button
                           key={`${img.url}-${i}`}
@@ -896,7 +899,7 @@ export function ModrinthProjectDetail({
             </div>
           ) : activeTab === "gallery" ? (
             /* FULL SCREENSHOTS GRID TAB */
-            <div className="grid grid-cols-1 @[480px]:grid-cols-2 @[880px]:grid-cols-3 gap-3 view-enter">
+            <div data-smooth-reflow="grid" className="grid grid-cols-1 @[480px]:grid-cols-2 @[880px]:grid-cols-3 gap-3 view-enter">
               {galleryItems.map((img, i) => (
                 <button
                   key={`${img.url}-${i}`}

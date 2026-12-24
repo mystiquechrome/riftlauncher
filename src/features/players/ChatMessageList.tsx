@@ -1,14 +1,10 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { Fragment, memo, useMemo, useState } from "react";
 import { useLauncherStore, useT } from "@/app/store";
 import { formatFileSize } from "@/shared/i18n";
-import { FixedMenu } from "@/shared/ui/FixedMenu";
 import { getFixedPoint } from "@/shared/zoom";
 import {
   Check,
-  CheckCheck,
   ChevronRight,
-  Clock,
   Copy,
   Globe,
   Layers,
@@ -16,11 +12,11 @@ import {
   RefreshCw,
   Reply,
   Share2,
-  Smile,
   Video,
 } from "@/shared/ui/icons";
 import type { LightboxImageItem } from "@/shared/ui/ImageLightbox";
 import type { Account, ModLoader } from "@/shared/types";
+import { MessageReceipt } from "./MessageReceipt";
 import { PlayerAvatar } from "./PlayerAvatar";
 import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
 import { resolveRiftMediaUrl } from "./backendApi";
@@ -28,13 +24,6 @@ import { useSocialStore } from "./socialStore";
 import { formatClockTime, formatDayDivider } from "./time";
 import type { DirectMessage, PlayerProfile } from "./types";
 
-export const QUICK_REACTIONS = ["👍", "❤️", "😂", "🔥", "👀", "💀"] as const;
-
-const reactionTone = (selected: boolean) =>
-  selected
-    ? "bg-ink/[0.12] hover:bg-ink/[0.16] text-(color:--text-primary)"
-    : "bg-ink/[0.06] hover:bg-ink/10 text-(color:--text-secondary)";
-const MAX_STACK_EMOJIS = 3;
 const loaderNames: Record<ModLoader, string> = {
   vanilla: "Vanilla",
   fabric: "Fabric",
@@ -67,7 +56,6 @@ interface ChatMessageListProps {
   searchQuery?: string;
   onJumpToMessage: (messageId: string) => void;
   onReplyMessage: (messageId: string) => void;
-  onToggleReaction: (messageId: string, emoji: string) => void;
   onContextMenu: (menu: MsgContextMenu) => void;
   onLightbox: (lightbox: { images: LightboxImageItem[]; index: number }) => void;
 }
@@ -99,7 +87,7 @@ function renderFormattedText(text: string, highlightQuery?: string) {
       out.push(
         <mark
           key={`${keyPrefix}-m-${matchIdx++}`}
-          className="rounded px-0.5 bg-accent/35 text-(color:--text-primary)"
+          className="rounded px-0.5 bg-tone-warn/30 text-(color:--text-primary)"
         >
           {segment.slice(idx, idx + q.length)}
         </mark>
@@ -122,7 +110,7 @@ function renderFormattedText(text: string, highlightQuery?: string) {
           target="_blank"
           rel="noreferrer"
           onClick={(e) => e.stopPropagation()}
-          className="text-accent-text underline decoration-accent/45 hover:decoration-accent underline-offset-2 break-all"
+          className="text-link hover:text-link-hover underline decoration-link/45 hover:decoration-link-hover underline-offset-2 break-all"
         >
           {renderHighlight(part, `u-${i}`)}
         </a>
@@ -141,14 +129,12 @@ export const ChatMessageList = memo(function ChatMessageList({
   searchQuery,
   onJumpToMessage,
   onReplyMessage,
-  onToggleReaction,
   onContextMenu,
   onLightbox,
 }: ChatMessageListProps) {
   const { t, lang } = useT();
   const pushToast = useLauncherStore((s) => s.pushToast);
   const myAvatar = useSocialStore((s) => s.myProfile.customAvatarData);
-  const myUserId = useSocialStore((s) => s.myUserId);
   const packs = useSocialStore((s) => s.packs);
   const posts = useSocialStore((s) => s.posts);
   const players = useSocialStore((s) => s.players);
@@ -158,37 +144,6 @@ export const ChatMessageList = memo(function ChatMessageList({
   const [initialKeys] = useState(
     () => new Set(thread.map((m) => m.clientKey ?? m.id))
   );
-  const [openReactionPopover, setOpenReactionPopover] = useState<{
-    msgId: string;
-    mode: "quick" | "stack";
-    isOwn: boolean;
-  } | null>(null);
-  const reactionButtonRef = useRef<HTMLButtonElement>(null);
-  const reactionPopoverRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!openReactionPopover) return;
-    const handlePointerDown = (e: PointerEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && reactionPopoverRef.current?.contains(target)) return;
-      if (target && reactionButtonRef.current?.contains(target)) return;
-      setOpenReactionPopover(null);
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpenReactionPopover(null);
-    };
-    const handleScroll = (event: Event) => {
-      if (event.target !== reactionPopoverRef.current) setOpenReactionPopover(null);
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("scroll", handleScroll, true);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("scroll", handleScroll, true);
-    };
-  }, [openReactionPopover]);
 
   // Group messages with day dividers and consecutive-message metadata
   const renderedItems = useMemo(() => {
@@ -241,79 +196,6 @@ export const ChatMessageList = memo(function ChatMessageList({
     [thread]
   );
 
-  const activePopoverMsg = openReactionPopover
-    ? messagesById.get(openReactionPopover.msgId) ?? null
-    : null;
-  const activePopoverReactions = useMemo(() => {
-    const raw = activePopoverMsg?.reactions ?? [];
-    return raw.length > 1
-      ? [...raw].sort((a, b) => b.userIds.length - a.userIds.length)
-      : raw;
-  }, [activePopoverMsg]);
-
-  useEffect(() => {
-    if (openReactionPopover && (!activePopoverMsg ||
-      (openReactionPopover.mode === "stack" && activePopoverReactions.length < 2))) {
-      setOpenReactionPopover(null);
-    }
-  }, [openReactionPopover, activePopoverMsg, activePopoverReactions.length]);
-
-  const popoverPortal = (() => {
-    if (!openReactionPopover || !activePopoverMsg) return null;
-    return createPortal(
-      <FixedMenu
-        key={openReactionPopover.msgId + openReactionPopover.mode}
-        ref={reactionPopoverRef}
-        anchorRef={reactionButtonRef}
-        align={openReactionPopover.isOwn ? "left" : "right"}
-        preferAbove
-        role="dialog"
-        aria-label={lang === "ru" ? "реакции" : "reactions"}
-      >
-        <div className="flex flex-wrap items-center gap-1 max-w-[310px]">
-          {openReactionPopover.mode === "quick" ? QUICK_REACTIONS.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              data-emoji-btn
-              onClick={() => {
-                onToggleReaction(openReactionPopover.msgId, emoji);
-                setOpenReactionPopover(null);
-              }}
-              className="size-7 rounded-lg hover:bg-ink/10 grid place-items-center text-[14px] hover:scale-110 transition-transform cursor-pointer"
-            >
-              {emoji}
-            </button>
-          )) : activePopoverReactions.map((r) => {
-            const reactedByMe = Boolean(
-              r.userIds.includes("me") || (myUserId && r.userIds.includes(myUserId))
-            );
-            return (
-              <button
-                key={r.emoji}
-                type="button"
-                data-emoji-btn
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleReaction(openReactionPopover.msgId, r.emoji);
-                }}
-                className={`h-6 px-2 rounded-full text-[11.5px] inline-flex items-center gap-1 transition-colors cursor-pointer ${reactionTone(reactedByMe)}`}
-              >
-                <span data-emoji className="leading-none">
-                  {r.emoji}
-                </span>
-                <span className="text-[10.5px] font-mono tabular-nums">
-                  {r.userIds.length}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </FixedMenu>,
-      document.body
-    );
-  })();
-
   return (
     <>
       {renderedItems.map((entry, index) => {
@@ -334,7 +216,7 @@ export const ChatMessageList = memo(function ChatMessageList({
               key={entry.key}
               className="my-3 text-center"
             >
-              <span className="text-[10.5px] font-medium text-accent-text leading-tight">
+              <span className="text-[10.5px] font-medium text-tone-info leading-tight">
                 {lang === "ru" ? "новые сообщения" : "new messages"}
               </span>
             </div>
@@ -365,20 +247,6 @@ export const ChatMessageList = memo(function ChatMessageList({
               sharedPost.authorId
           : null;
         const inviteAddr = parseServerInviteAddress(msg.text);
-        const reactions = msg.reactions ?? [];
-        const sortedReactions =
-          reactions.length > 1
-            ? [...reactions].sort((a, b) => b.userIds.length - a.userIds.length)
-            : reactions;
-        const stackPreview = sortedReactions.slice(0, MAX_STACK_EMOJIS);
-        const totalReactionsCount = reactions.reduce(
-          (sum, r) => sum + r.userIds.length,
-          0
-        );
-        const reactedByMeAny = reactions.some(
-          (r) =>
-            r.userIds.includes("me") || Boolean(myUserId && r.userIds.includes(myUserId))
-        );
 
         const packNeedsSync = Boolean(
           sharedPack &&
@@ -390,19 +258,10 @@ export const ChatMessageList = memo(function ChatMessageList({
 
         const spacingClass = afterDivider ? "mt-0" : groupedWithPrev ? "mt-1" : "mt-5";
         const username = isOwn ? activeAccount?.username ?? "player" : peer.username;
-        const quickOpen = openReactionPopover?.msgId === msg.id && openReactionPopover.mode === "quick";
-        const stackOpen = openReactionPopover?.msgId === msg.id && openReactionPopover.mode === "stack";
-        const toggleReactions = (button: HTMLButtonElement, mode: "quick" | "stack") => {
-          reactionButtonRef.current = button;
-          setOpenReactionPopover((cur) =>
-            cur?.msgId === msg.id && cur.mode === mode ? null : { msgId: msg.id, isOwn, mode }
-          );
-        };
 
         const openMenuFromEvent = (e: React.MouseEvent) => {
           e.preventDefault();
           e.stopPropagation();
-          setOpenReactionPopover(null);
           const { x, y } = getFixedPoint(e);
           onContextMenu({ key: rowKey, x, y });
         };
@@ -446,7 +305,7 @@ export const ChatMessageList = memo(function ChatMessageList({
               }}
               className={`relative flex flex-col gap-1 min-w-0 max-w-[min(490px,calc(100%-80px))] @[460px]/thread:max-w-[min(490px,calc(100%-134px))] text-(color:--text-primary) rounded-lg transition-colors duration-300 ${
                 isOwn ? "items-end" : "items-start"
-              } ${highlightedMsgId === msg.id ? "bg-accent/10" : ""}`}
+              } ${highlightedMsgId === msg.id ? "bg-tone-info/10" : ""}`}
             >
               {/* Forwarded header */}
               {msg.forwardedFromUsername && (
@@ -607,7 +466,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                         syncInstalledPack(sharedPack.id);
                         pushToast(`${t("playersPackSyncedToast")} v${sharedPack.revision}`);
                       }}
-                      className="w-full pb-2.5 px-3 flex items-center justify-center gap-1.5 text-[11.5px] text-accent-text hover:underline cursor-pointer"
+                      className="w-full pb-2.5 px-3 flex items-center justify-center gap-1.5 text-[11.5px] text-tone-info hover:underline cursor-pointer"
                     >
                       <RefreshCw className="size-3" />
                       {t("playersPackSyncNow")} v{sharedPack.revision}
@@ -642,39 +501,13 @@ export const ChatMessageList = memo(function ChatMessageList({
                 </button>
               )}
 
-              {(endsGroup || reactions.length > 0 || msg.edited || isPending) && (
+              {(endsGroup || msg.edited || isPending) && (
                 <div className="flex flex-wrap items-center gap-2 max-w-full min-h-4 text-[11px] text-(color:--text-muted) tabular-nums">
-                  {reactions.length > 0 && (
-                    <button
-                      type="button"
-                      data-emoji-btn
-                      disabled={isPending}
-                      aria-expanded={reactions.length > 1 ? stackOpen : undefined}
-                      aria-pressed={reactions.length === 1 ? reactedByMeAny : undefined}
-                      title={reactions.length === 1 ? reactions[0].emoji : lang === "ru" ? "все реакции" : "all reactions"}
-                      onClick={(e) => {
-                        if (reactions.length === 1) onToggleReaction(msg.id, reactions[0].emoji);
-                        else toggleReactions(e.currentTarget, "stack");
-                      }}
-                      className={`h-[22px] px-1.5 rounded-full inline-flex items-center gap-1 leading-none transition-colors cursor-pointer ${reactionTone(reactedByMeAny)}`}
-                    >
-                      {stackPreview.map((r) => (
-                        <span key={r.emoji} data-emoji className="text-[13px]">{r.emoji}</span>
-                      ))}
-                      {totalReactionsCount > 1 && <span>{totalReactionsCount}</span>}
-                    </button>
-                  )}
                   {msg.edited && <span>{t("playersChatEdited")}</span>}
                   {(endsGroup || isPending) && (
                     <span className="inline-flex items-center gap-1 select-none">
                       {endsGroup && <time dateTime={msg.createdAt}>{formatClockTime(msg.createdAt, lang)}</time>}
-                      {isOwn && (isPending ? (
-                        <Clock className="size-3" />
-                      ) : msg.read ? (
-                        <CheckCheck className="size-3.5 text-accent-text" />
-                      ) : (
-                        <Check className="size-3" />
-                      ))}
+                      {isOwn && <MessageReceipt message={msg} />}
                     </span>
                   )}
                 </div>
@@ -682,20 +515,7 @@ export const ChatMessageList = memo(function ChatMessageList({
             </div>
 
             {!isPending && (
-              <div
-                className={`flex items-center gap-0.5 transition-opacity shrink-0 ${
-                  quickOpen ? "opacity-100" : "opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100"
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={(e) => toggleReactions(e.currentTarget, "quick")}
-                  aria-expanded={quickOpen}
-                  title={lang === "ru" ? "реакция" : "react"}
-                  className="hidden @[460px]/thread:flex size-6 rounded-lg text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.08] items-center justify-center transition-colors cursor-pointer"
-                >
-                  <Smile className="w-3.5 h-3.5" />
-                </button>
+              <div className="flex items-center gap-0.5 transition-opacity shrink-0 opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100">
                 <button
                   type="button"
                   onClick={(e) => {
@@ -720,7 +540,6 @@ export const ChatMessageList = memo(function ChatMessageList({
           </div>
         );
       })}
-      {popoverPortal}
     </>
   );
 });

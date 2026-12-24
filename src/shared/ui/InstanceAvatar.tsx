@@ -59,7 +59,7 @@ export function InstanceAvatar({
       src={instance.iconData!}
       alt={instance.name}
       onError={() => setFailedSrc(instance.iconData)}
-      className={`${boxClass} object-cover border border-(--border-default) shrink-0`}
+      className={`${boxClass} object-cover shrink-0`}
     />
   ) : (
     <div
@@ -102,7 +102,7 @@ export function InstanceAvatar({
           height={ringBox - 3}
           rx={ringRadius}
           fill="none"
-          stroke="var(--accent-text)"
+          stroke="var(--tone-info)"
           strokeWidth={1.75}
           strokeLinecap="round"
           pathLength={100}

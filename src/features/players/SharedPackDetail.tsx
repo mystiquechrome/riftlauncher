@@ -261,7 +261,7 @@ export function SharedPackDetail({
               onClick={() => togglePackLike(pack.id)}
               className={`h-8 px-2.5 rounded-xl border text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                 pack.likedByMe
-                  ? "dark:bg-[#ef6c6c]/15 dark:border-[#ef6c6c]/30 dark:text-[#ef6c6c] light:bg-rose-500/12 light:border-rose-500/30 light:text-rose-600"
+                  ? "dark:bg-[#f2a7b8]/15 dark:border-[#f2a7b8]/30 dark:text-[#f2a7b8] light:bg-[#c95c78]/12 light:border-[#c95c78]/30 light:text-[#a83e59]"
                   : "bg-(--bg-control) hover:bg-(--bg-selected) border-(--border-subtle) hover:border-(--border-default) text-(color:--text-secondary) hover:text-(color:--text-primary)"
               }`}
             >
@@ -310,7 +310,10 @@ export function SharedPackDetail({
         {/* Sync / Install / Author management panel */}
         {isOwn ? (
           <div className="rounded-2xl bg-ink/[0.025] border border-(--border-subtle) p-3.5 space-y-3">
-            <div className="flex flex-col items-center gap-2.5 @[780px]:flex-row @[780px]:items-center @[780px]:justify-between">
+            <div
+              data-smooth-reflow="flex"
+              className="flex flex-col items-center gap-2.5 @[780px]:flex-row @[780px]:items-center @[780px]:justify-between"
+            >
               <div className={`${SEGMENT_TRACK} flex-wrap justify-center`}>
                 {visibilityOptions.map((opt) => {
                   const Icon = opt.icon;
@@ -440,11 +443,11 @@ export function SharedPackDetail({
             </div>
           </div>
         ) : needsUpdate ? (
-          <div className="rounded-2xl bg-accent/[0.07] border border-accent/25 p-3.5 space-y-3">
+          <div className="rounded-2xl bg-tone-info/[0.07] border border-tone-info/25 p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-[13px] font-semibold text-(color:--text-primary)">
-                  <Sparkles className="w-4 h-4 text-accent-text shrink-0" />
+                  <Sparkles className="w-4 h-4 text-tone-info shrink-0" />
                   <span>
                     {t("playersPackUpdateAvailable")} v{pack.syncedRevision} → v
                     {pack.revision}
@@ -509,7 +512,7 @@ export function SharedPackDetail({
         ) : isInstalled ? (
           <div className="rounded-2xl bg-ink/[0.03] border border-(--border-subtle) p-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-accent/15 text-accent-text flex items-center justify-center">
+              <div className="w-8 h-8 rounded-lg bg-tone-success/15 text-tone-success flex items-center justify-center">
                 <Check className="w-4 h-4" />
               </div>
               <div className="text-[12.5px] font-medium text-(color:--text-primary)">
@@ -651,7 +654,10 @@ export function SharedPackDetail({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 @[480px]:grid-cols-2 @[880px]:grid-cols-3 gap-1.5">
+          <div
+            data-smooth-reflow="grid"
+            className="grid grid-cols-1 @[480px]:grid-cols-2 @[880px]:grid-cols-3 gap-1.5"
+          >
             {visibleMods.map((mod) => (
               <div
                 key={`${mod.name}-${mod.version}`}

@@ -1,52 +1,10 @@
 /** Utilities for converting Modrinth colors, extracting icon accents, and resolving banner artwork. */
 
-export const DEFAULT_ACCENT_COLOR = "#cfe391";
-
 export function normalizeHexColor(raw: string): string | null {
   const hex = raw.trim().replace(/^#/, "").toLowerCase();
   if (/^[0-9a-f]{6}$/.test(hex)) return `#${hex}`;
   if (/^[0-9a-f]{3}$/.test(hex)) return `#${hex.replace(/./g, "$&$&")}`;
   return null;
-}
-
-export function applyAccentColor(
-  color: string,
-  resolvedTheme: "dark" | "light" = "dark"
-): void {
-  const normalized = normalizeHexColor(color) ?? DEFAULT_ACCENT_COLOR;
-  const [r, g, b] = hexToRgb(normalized)!;
-  const linear = (channel: number) => {
-    const srgb = channel / 255;
-    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
-  };
-  const luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-  const darkFill = luminance < 0.179;
-  const style = document.documentElement.style;
-  style.setProperty("--accent", normalized);
-  style.setProperty("--on-accent", darkFill ? "#fff" : "#000");
-
-  if (resolvedTheme === "light") {
-    // In light theme, hovering bright accents darkens slightly instead of washing out to white.
-    style.setProperty("--accent-tone", luminance >= 0.45 ? "#000" : "#fff");
-    if (luminance > 0.2) {
-      const [h, s, l] = rgbToHsl(r, g, b);
-      // Keep chromatic hue vivid while deepening lightness for WCAG AA contrast on #e8e4dc.
-      const targetS = s < 0.08 ? s : clamp(s * 1.15, 0.35, 0.85);
-      const targetL = clamp(l * 0.42, 0.22, 0.31);
-      const [dr, dg, db] = hslToRgb(h, targetS, targetL);
-      style.setProperty("--accent-text", rgbToHex(dr, dg, db));
-    } else {
-      style.setProperty("--accent-text", normalized);
-    }
-  } else {
-    style.setProperty("--accent-tone", darkFill ? "#000" : "#fff");
-    style.setProperty(
-      "--accent-text",
-      luminance < 0.35
-        ? `color-mix(in srgb, ${normalized} 32%, white)`
-        : normalized
-    );
-  }
 }
 
 export interface BannerPalette {
@@ -62,10 +20,10 @@ export interface BannerPalette {
 }
 
 const DEFAULT_SLATE_PALETTE: BannerPalette = {
-  primary: "#5b6b88",
-  secondary: "#444d66",
-  primaryRgb: "91, 107, 136",
-  secondaryRgb: "68, 77, 102",
+  primary: "#5c5c5c",
+  secondary: "#424242",
+  primaryRgb: "92, 92, 92",
+  secondaryRgb: "66, 66, 66",
   isChromatic: false,
 };
 
@@ -179,21 +137,21 @@ export function buildBannerPalette(hex: string | null | undefined): BannerPalett
 export function buildBannerGradient(hex: string | null | undefined): string {
   const rgb = hex ? hexToRgb(hex) : null;
   if (!rgb) {
-    return "radial-gradient(ellipse 68% 95% at 18% 18%, rgba(105, 124, 158, 0.42) 0%, transparent 68%), radial-gradient(ellipse 62% 90% at 84% 24%, rgba(76, 88, 120, 0.36) 0%, transparent 70%), linear-gradient(128deg, #323a4c 0%, #3d475c 48%, #282c38 100%)";
+    return "radial-gradient(ellipse 68% 95% at 18% 18%, rgba(128, 128, 128, 0.32) 0%, transparent 68%), radial-gradient(ellipse 62% 90% at 84% 24%, rgba(92, 92, 92, 0.30) 0%, transparent 70%), linear-gradient(128deg, #323232 0%, #3c3c3c 48%, #262626 100%)";
   }
 
   const [h, s, l] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
 
-  // Achromatic / grayscale colors still get a refined cool-graphite gradient
+  // Achromatic / grayscale colors get a clean neutral soft-graphite gradient
   if (s < 0.08 || l < 0.04 || l > 0.96) {
-    const baseL = clamp(l, 0.22, 0.36);
-    const leftRgb = hslToRgb(220, 0.14, clamp(baseL + 0.05, 0.24, 0.42));
-    const midRgb = hslToRgb(232, 0.12, baseL);
-    const rightRgb = hslToRgb(206, 0.16, clamp(baseL - 0.06, 0.16, 0.32));
-    const glowRgb = hslToRgb(215, 0.2, clamp(baseL + 0.14, 0.34, 0.54));
+    const baseL = clamp(l, 0.20, 0.34);
+    const leftRgb = hslToRgb(0, 0, clamp(baseL + 0.05, 0.22, 0.40));
+    const midRgb = hslToRgb(0, 0, baseL);
+    const rightRgb = hslToRgb(0, 0, clamp(baseL - 0.06, 0.14, 0.30));
+    const glowRgb = hslToRgb(0, 0, clamp(baseL + 0.14, 0.32, 0.52));
     return [
-      `radial-gradient(ellipse 70% 100% at 18% 15%, rgba(${glowRgb[0]}, ${glowRgb[1]}, ${glowRgb[2]}, 0.38) 0%, transparent 68%)`,
-      `radial-gradient(ellipse 60% 90% at 86% 22%, rgba(${rightRgb[0]}, ${rightRgb[1]}, ${rightRgb[2]}, 0.42) 0%, transparent 70%)`,
+      `radial-gradient(ellipse 70% 100% at 18% 15%, rgba(${glowRgb[0]}, ${glowRgb[1]}, ${glowRgb[2]}, 0.32) 0%, transparent 68%)`,
+      `radial-gradient(ellipse 60% 90% at 86% 22%, rgba(${rightRgb[0]}, ${rightRgb[1]}, ${rightRgb[2]}, 0.38) 0%, transparent 70%)`,
       `linear-gradient(128deg, ${rgbToHex(...leftRgb)} 0%, ${rgbToHex(...midRgb)} 50%, ${rgbToHex(...rightRgb)} 100%)`,
     ].join(", ");
   }

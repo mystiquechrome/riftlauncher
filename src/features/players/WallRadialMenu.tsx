@@ -128,14 +128,14 @@ const AIM_SWITCH_GRACE_MS = 135;
 const TRAIL_WINDOW_MS = 85;
 
 const QUICK_SWATCHES = [
-  "#ef6c6c",
-  "#ec8c4c",
-  "#e2be4a",
-  "#46c97f",
-  "#38bda8",
-  "#5b9cf5",
-  "#9b82ec",
-  "#e272a8",
+  "#f2a7b8",
+  "#f3c699",
+  "#f4d394",
+  "#9ee3be",
+  "#9ce2ce",
+  "#9dc7f7",
+  "#a8b3ff",
+  "#c7aef6",
 ] as const;
 
 // --- Shape icons ---
@@ -255,7 +255,7 @@ function clamp(n: number, min: number, max: number): number {
 }
 
 function hexToHsv(hex: string): Hsv {
-  const norm = normalizeHexColor(hex) ?? "#5b9cf5";
+  const norm = normalizeHexColor(hex) ?? "#9dc7f7";
   const r = parseInt(norm.slice(1, 3), 16) / 255;
   const g = parseInt(norm.slice(3, 5), 16) / 255;
   const b = parseInt(norm.slice(5, 7), 16) / 255;
@@ -315,7 +315,7 @@ function RadialColorEditor({
 }) {
   const { t } = useT();
   const value = slots[activeIndex] ?? "ink";
-  const initialHex = value.startsWith("#") ? value : "#5b9cf5";
+  const initialHex = value.startsWith("#") ? value : "#9dc7f7";
   const [hsv, setHsv] = useState<Hsv>(() => hexToHsv(initialHex));
   const [hexInput, setHexInput] = useState(initialHex.toLowerCase());
   const svRef = useRef<HTMLDivElement>(null);

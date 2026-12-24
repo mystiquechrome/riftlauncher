@@ -14,7 +14,11 @@ import { AccountAvatar } from "@/shared/ui/AccountAvatar";
 import { ConfirmMorphIconButton } from "@/shared/ui/ConfirmMorphButton";
 import { Check, Plus, RefreshCw, Trash2, X } from "@/shared/ui/icons";
 import { SolarUserIcon } from "@/shared/ui/SolarMenuIcons";
-import { getFixedAnchorRect, getFixedViewportSize } from "@/shared/zoom";
+import {
+  getFixedAnchorRect,
+  getFixedViewportSize,
+  subscribeZoomFrame,
+} from "@/shared/zoom";
 
 interface AccountSwitcherProps {
   accounts: Account[];
@@ -164,8 +168,10 @@ export function AccountSwitcher({
     observer.observe(rail);
     observer.observe(content);
     window.addEventListener("resize", resizeCard);
+    const unsubZoom = subscribeZoomFrame(resizeCard);
     return () => {
       observer.disconnect();
+      unsubZoom();
       window.removeEventListener("resize", resizeCard);
     };
   }, [open, railRef]);
@@ -244,7 +250,7 @@ export function AccountSwitcher({
       <span className="block truncate text-[12.5px] font-medium leading-tight text-(color:--text-primary)">
         {account.username}
       </span>
-      <span className={`mt-0.5 block truncate text-[10.5px] leading-tight ${account.kind === "microsoft" ? "text-accent-text/85" : "text-(color:--text-muted)"}`}>
+      <span className={`mt-0.5 block truncate text-[10.5px] leading-tight ${account.kind === "microsoft" ? "text-tone-success" : "text-(color:--text-muted)"}`}>
         {t(account.kind === "microsoft" ? "licensed" : "offline")}
       </span>
     </span>

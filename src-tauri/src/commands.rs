@@ -39,7 +39,7 @@ use rift_core::modrinth::{
     ExportMrpackResult, ImportMrpackInput, InstallModrinthModpackInput, ModUpdateInfo,
     ModUpdateTarget, ModpackImportProgress, ModpackProgressSink, ModpackUpdateInfo,
     ModrinthInstallResult, ModrinthProjectDetails, ModrinthSearchParams, ModrinthSearchResult,
-    ModrinthVersion, MrpackInspectInfo,
+    ModrinthVersion, MrpackInspectInfo, PreparedDragExport,
 };
 use rift_core::platform::{
     self, JavaInstallation, PlatformInfo, StorageStats, UpdateCheckResult,
@@ -109,6 +109,111 @@ pub fn duplicate_instance(core: State<'_, RiftCore>, id: String) -> Result<Insta
 #[tauri::command]
 pub fn toggle_favorite(core: State<'_, RiftCore>, id: String) -> Result<Instance, String> {
     instances::toggle_favorite(&core.db, &core.paths, &id).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn reorder_instances(
+    core: State<'_, RiftCore>,
+    ordered_ids: Vec<String>,
+) -> Result<Vec<Instance>, String> {
+    instances::reorder_instances(&core.db, &core.paths, &ordered_ids).map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn prepare_instance_drag_export(
+    core: State<'_, RiftCore>,
+    instance_id: String,
+) -> Result<PreparedDragExport, String> {
+    modrinth::prepare_instance_drag_export(&core.db, &core.paths, &instance_id)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+pub async fn start_file_drag(
+    window: tauri::WebviewWindow,
+    file_path: String,
+    icon_png_base64: Option<String>,
+) -> Result<String, String> {
+    use base64::Engine as _;
+
+    let path = std::path::PathBuf::from(file_path.trim());
+    if !path.is_file() {
+        return Err("Export file not found on disk".to_string());
+    }
+    let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+
+    let fallback_icon: &[u8] = include_bytes!("../icons/32x32.png");
+    let icon_bytes = icon_png_base64
+        .as_deref()
+        .and_then(|raw| {
+            let trimmed = raw.trim();
+            let b64 = trimmed
+                .split_once("base64,")
+                .map(|(_, data)| data)
+                .unwrap_or(trimmed);
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(b64.trim())
+                .ok()?;
+            // Ensure valid PNG header before passing to OS drag image APIs
+            if bytes.len() >= 8 && bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+                Some(bytes)
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| fallback_icon.to_vec());
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
+    let tx_slot = Arc::new(Mutex::new(Some(tx)));
+    let tx_for_err = Arc::clone(&tx_slot);
+    let win_for_drag = window.clone();
+
+    window
+        .run_on_main_thread(move || {
+            let item = drag::DragItem::Files(vec![canonical]);
+            let image = drag::Image::Raw(icon_bytes);
+            let options = drag::Options {
+                skip_animatation_on_cancel_or_failure: false,
+                mode: drag::DragMode::Copy,
+            };
+
+            let tx_for_cb = Arc::clone(&tx_slot);
+            let on_drop = move |result: drag::DragResult, _cursor: drag::CursorPosition| {
+                let outcome = match result {
+                    drag::DragResult::Dropped => "dropped",
+                    drag::DragResult::Cancel => "cancelled",
+                };
+                if let Ok(mut guard) = tx_for_cb.lock() {
+                    if let Some(sender) = guard.take() {
+                        let _ = sender.send(Ok(outcome.to_string()));
+                    }
+                }
+            };
+
+            #[cfg(target_os = "linux")]
+            let drag_res = match win_for_drag.gtk_window() {
+                Ok(gtk_win) => drag::start_drag(&gtk_win, item, image, on_drop, options)
+                    .map_err(|e| e.to_string()),
+                Err(err) => Err(err.to_string()),
+            };
+
+            #[cfg(not(target_os = "linux"))]
+            let drag_res = drag::start_drag(&win_for_drag, item, image, on_drop, options)
+                .map_err(|e| e.to_string());
+
+            if let Err(err) = drag_res {
+                if let Ok(mut guard) = tx_for_err.lock() {
+                    if let Some(sender) = guard.take() {
+                        let _ = sender.send(Err(err));
+                    }
+                }
+            }
+        })
+        .map_err(map_err)?;
+
+    rx.await
+        .map_err(|_| "Native file drag session ended unexpectedly".to_string())?
 }
 
 #[tauri::command]
@@ -1016,15 +1121,22 @@ pub fn update_settings(
 ) -> Result<AppSettings, String> {
     let updated_scale = input.ui_scale.is_some();
     let updated_theme = input.theme.is_some();
+    let updated_transparency = input.window_transparency.is_some();
     let saved = settings::save_settings(&core.db, &core.paths, input).map_err(map_err)?;
-    if updated_scale || updated_theme {
+    if updated_scale || updated_theme || updated_transparency {
         let scale = saved.ui_scale;
         let theme = saved.theme.clone();
+        let window_transparency = saved.window_transparency;
         let ui = app.clone();
         let _ = app.run_on_main_thread(move || {
             if let Some(webview) = ui.get_webview_window("main") {
-                if updated_theme {
-                    crate::sync_window_theme(&webview, &theme);
+                if updated_theme || updated_transparency {
+                    crate::sync_window_appearance(
+                        &webview,
+                        &theme,
+                        window_transparency,
+                        updated_transparency,
+                    );
                 }
                 if updated_scale {
                     crate::sync_window_bounds_for_scale(&webview, scale, false);

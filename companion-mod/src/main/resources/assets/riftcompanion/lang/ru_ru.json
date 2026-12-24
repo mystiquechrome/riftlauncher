@@ -64,7 +64,6 @@
   "riftcompanion.chats.delete": "Удалить",
   "riftcompanion.chats.pin": "Закрепить",
   "riftcompanion.chats.unpin": "Открепить",
-  "riftcompanion.chats.react": "Реакция",
   "riftcompanion.chats.forward": "Переслать",
   "riftcompanion.chats.forwarded_from": "Переслано от %s",
   "riftcompanion.chats.forwarded_notice": "Переслано: %s",

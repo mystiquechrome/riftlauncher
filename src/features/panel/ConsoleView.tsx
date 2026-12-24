@@ -475,7 +475,9 @@ export function ConsoleView() {
                       <span
                         className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                           activeSession
-                            ? "bg-accent-text animate-pulse"
+                            ? activeSession.status === "running"
+                              ? "bg-tone-success animate-pulse"
+                              : "bg-tone-info animate-pulse"
                             : lastRun && lastRun.exitCode !== 0
                               ? "bg-tone-danger-icon"
                               : "bg-ink/40"

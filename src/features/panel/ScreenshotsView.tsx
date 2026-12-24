@@ -222,7 +222,7 @@ function ScreenshotCard({
           <span className="max-w-[70%] h-6 px-2 rounded-[7px] bg-black/58 backdrop-blur-md border border-white/[0.12] text-[11px] font-medium text-white/90 inline-flex items-center gap-1.5 truncate shadow-sm">
             <span
               className="w-2 h-2 rounded-full shrink-0"
-              style={{ backgroundColor: item.instanceAccent || "#46c97f" }}
+              style={{ backgroundColor: item.instanceAccent || "#9ee3be" }}
             />
             <span className="truncate">{item.instanceName}</span>
           </span>
@@ -455,7 +455,7 @@ function ScreenshotLightbox({
       aria-modal="true"
       aria-label={current.fileName}
       onClick={onClose}
-      className="fixed inset-0 z-[80] pt-[var(--titlebar-height)] bg-(--bg-recessed)/94 backdrop-blur-lg flex flex-col view-enter"
+      className="rift-titlebar-offset @container fixed inset-0 z-[80] pt-[var(--titlebar-height)] bg-(--bg-recessed)/94 backdrop-blur-lg flex flex-col view-enter"
     >
       {/* Top chrome bar */}
       <div
@@ -471,7 +471,7 @@ function ScreenshotLightbox({
           <span className="h-6 px-2 rounded-md bg-ink/[0.06] border border-(--border-subtle) text-[11.5px] font-medium text-(color:--text-primary) inline-flex items-center gap-1.5 shrink-0">
             <span
               className="w-2 h-2 rounded-full"
-              style={{ backgroundColor: current.instanceAccent || "#46c97f" }}
+              style={{ backgroundColor: current.instanceAccent || "#9ee3be" }}
             />
             <span>{current.instanceName}</span>
             <span className="text-(color:--text-muted) font-mono text-[10.5px]">
@@ -481,7 +481,7 @@ function ScreenshotLightbox({
           <span className="text-[12px] font-mono text-(color:--text-secondary) truncate max-w-[260px]">
             {current.fileName}
           </span>
-          <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-(color:--text-muted)">
+          <span className="hidden @[768px]:inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-(color:--text-muted)">
             {current.width && current.height && (
               <>
                 <span>
@@ -519,11 +519,11 @@ function ScreenshotLightbox({
             className="h-8 px-2.5 rounded-lg bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             {copiedJustNow ? (
-              <Check className="w-3.5 h-3.5 text-accent-text" />
+              <Check className="w-3.5 h-3.5 text-tone-success" />
             ) : (
               <Copy className="w-3.5 h-3.5" />
             )}
-            <span className="hidden md:inline">{t("screenshotsCopyImage")}</span>
+            <span className="hidden @[768px]:inline">{t("screenshotsCopyImage")}</span>
           </button>
 
           {isTauriRuntime() && (
@@ -534,7 +534,7 @@ function ScreenshotLightbox({
               className="h-8 px-2.5 rounded-lg bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <FolderOpen className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">{t("screenshotsReveal")}</span>
+              <span className="hidden @[768px]:inline">{t("screenshotsReveal")}</span>
             </button>
           )}
 
@@ -1011,7 +1011,7 @@ export function ScreenshotsView({ instances }: ScreenshotsViewProps) {
                   <div className="h-px flex-1 bg-(--border-subtle)" />
                 </div>
 
-                <div className={gridClass}>
+                <div data-smooth-reflow="grid" className={gridClass}>
                   {section.items.map(({ item, flatIndex }) => (
                     <ScreenshotCard
                       key={item.id}

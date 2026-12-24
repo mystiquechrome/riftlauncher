@@ -57,6 +57,8 @@ export function PanelHeader({
     </>
   );
 
+  const smoothXlSlot = Boolean(center && bottom && bottomClassName.trim() === "@xl:hidden");
+
   return (
     <header
       className={`relative pb-3.5 border-b border-(--border-subtle) shrink-0 ${className}`}
@@ -89,7 +91,13 @@ export function PanelHeader({
         </div>
 
         {center && (
-          <div className="hidden @xl:flex items-center shrink-0">{center}</div>
+          smoothXlSlot ? (
+            <div className="panel-header-center-xl shrink-0">
+              <div>{center}</div>
+            </div>
+          ) : (
+            <div className="hidden @xl:flex items-center shrink-0">{center}</div>
+          )
         )}
 
         {actions && (
@@ -97,12 +105,20 @@ export function PanelHeader({
         )}
       </div>
 
-      {bottom && <div className={`mt-3 ${bottomClassName}`}>{bottom}</div>}
+      {bottom && (
+        smoothXlSlot ? (
+          <div className="panel-header-bottom-xl">
+            <div>{bottom}</div>
+          </div>
+        ) : (
+          <div className={`mt-3 ${bottomClassName}`}>{bottom}</div>
+        )
+      )}
 
       {progress !== null && progress !== undefined && (
         <div className="absolute left-0 right-0 -bottom-px h-[2px] bg-ink/[0.08] overflow-hidden">
           <div
-            className="h-full bg-accent transition-[width] duration-300"
+            className="h-full bg-tone-info transition-[width] duration-300"
             style={{ width: `${Math.max(2, Math.min(100, progress))}%` }}
           />
         </div>

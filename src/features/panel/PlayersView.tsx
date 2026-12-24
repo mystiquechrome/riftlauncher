@@ -17,20 +17,20 @@ import {
 } from "@/shared/ui/icons";
 import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
 import {
-  BTN_ICON_SM,
   BTN_PRIMARY,
   MENU_ITEM,
   MENU_ITEM_DANGER,
 } from "@/shared/ui/ui";
 import type { Account, Instance } from "@/shared/types";
 import { useLauncherStore, useT } from "@/app/store";
-import { PlayerAvatar } from "@/features/players/PlayerAvatar";
+import { PlayerAvatar, PRESENCE } from "@/features/players/PlayerAvatar";
 import { PlayerChatPanel } from "@/features/players/PlayerChatPanel";
 import { PlayerDirectoryPanel } from "@/features/players/PlayerDirectoryPanel";
 import { PlayerProfilePanel } from "@/features/players/PlayerProfilePanel";
 import { SharedPackDetail } from "@/features/players/SharedPackDetail";
 import { useSocialStore } from "@/features/players/socialStore";
 import { formatShortRelativeTime } from "@/features/players/time";
+import { useInstanceDragStore } from "@/app/instanceDrag";
 
 interface PlayersViewProps {
   activeAccount: Account | null;
@@ -63,6 +63,8 @@ export function PlayersView({
   const toggleFavoritePlayer = useSocialStore((s) => s.toggleFavoritePlayer);
   const toggleMutePlayer = useSocialStore((s) => s.toggleMutePlayer);
   const removeFriend = useSocialStore((s) => s.removeFriend);
+  const draggingInstance = useInstanceDragStore((s) => s.draggingInstance);
+  const dragHoverTarget = useInstanceDragStore((s) => s.hoverTarget);
 
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
@@ -289,11 +291,26 @@ export function PlayersView({
 
   // Remote profile uses Variant 2 full-bleed cinematic banner with built-in back pill
   if (!isChat) {
+    const isProfileDropHovered =
+      isFriend &&
+      draggingInstance !== null &&
+      dragHoverTarget.kind === "friend_profile" &&
+      dragHoverTarget.friendId === selectedRemotePlayer.id;
     return (
       <div
         key={`${selectedRemotePlayer.id}-profile`}
-        className="h-full flex flex-col min-h-0 view-enter"
+        data-drop-target={isFriend ? "friend-profile" : undefined}
+        data-friend-id={isFriend ? selectedRemotePlayer.id : undefined}
+        data-friend-username={isFriend ? selectedRemotePlayer.username : undefined}
+        className="relative h-full flex flex-col min-h-0 view-enter"
       >
+        {isProfileDropHovered && draggingInstance && (
+          <div className="pointer-events-none absolute inset-0 z-40 rounded-2xl border-2 border-dashed border-accent/70 bg-accent/[0.08] backdrop-blur-[2px] flex items-center justify-center">
+            <div className="px-4 py-2 rounded-xl bg-(--bg-elevated) border border-accent/40 text-[12.5px] font-medium text-(color:--text-primary)">
+              {`${t("dragDropToChatWithName")} «${draggingInstance.name}»`}
+            </div>
+          </div>
+        )}
         <PlayerProfilePanel
           playerId={selectedRemotePlayer.id}
           activeAccount={activeAccount}
@@ -341,27 +358,21 @@ export function PlayersView({
                 </div>
                 <div className="mt-0.5 text-[12px] text-(color:--text-muted) truncate leading-tight flex items-center gap-1.5">
                   {isTyping ? (
-                    <span className="text-accent-text">{t("playersTyping")}</span>
-                  ) : selectedRemotePlayer.presence === "in_game" &&
-                    selectedRemotePlayer.playingLabel ? (
-                    <>
-                      <Gamepad2 className="w-3 h-3 text-accent-text shrink-0" />
-                      <span className="text-accent-text/90 truncate">
-                        {selectedRemotePlayer.playingLabel}
-                      </span>
-                    </>
-                  ) : selectedRemotePlayer.presence === "online" ? (
-                    <span className="text-tone-success">
-                      {t("playersStatusOnline")}
-                    </span>
-                  ) : selectedRemotePlayer.presence === "dnd" ? (
-                    <span className="text-tone-warn">
-                      {t("playersStatusDnd")}
-                    </span>
-                  ) : (
+                    <span className="text-tone-info">{t("playersTyping")}</span>
+                  ) : selectedRemotePlayer.presence === "offline" ? (
                     <span className="truncate">
                       {t("playersLastSeen")}{" "}
                       {formatShortRelativeTime(selectedRemotePlayer.lastSeenAt, lang)}
+                    </span>
+                  ) : (
+                    <span className={`inline-flex items-center gap-1.5 min-w-0 ${PRESENCE[selectedRemotePlayer.presence].text}`}>
+                      {selectedRemotePlayer.presence === "in_game" && (
+                        <Gamepad2 className="w-3 h-3 shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {(selectedRemotePlayer.presence === "in_game" && selectedRemotePlayer.playingLabel) ||
+                          t(PRESENCE[selectedRemotePlayer.presence].label)}
+                      </span>
                     </span>
                   )}
                 </div>
@@ -490,11 +501,11 @@ export function PlayersView({
                       : t("playersChatAttachments")
                   }
                   aria-pressed={attachmentsOpen}
-                  className={`${BTN_ICON_SM} ${
+                  className={`w-8 h-8 rounded-xl bg-transparent hover:bg-ink/[0.06] text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45 disabled:pointer-events-none ${
                     chatSearchOpen && !attachmentsOpen ? "hidden @[520px]:inline-flex" : ""
                   } ${
                     attachmentsOpen
-                      ? "!bg-accent/15 !border-accent/35 !text-accent-text"
+                      ? "!bg-accent/15 !text-accent-text"
                       : ""
                   }`}
                 >
@@ -510,9 +521,9 @@ export function PlayersView({
                 aria-expanded={chatMenuOpen}
                 aria-label={t("playersChatMore")}
                 title={t("playersChatMore")}
-                className={`${BTN_ICON_SM} ${
+                className={`w-8 h-8 rounded-xl bg-transparent hover:bg-ink/[0.06] text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45 disabled:pointer-events-none ${
                   chatMenuOpen
-                    ? "!bg-(--bg-selected) !border-(--border-default) !text-(color:--text-primary)"
+                    ? "!bg-ink/[0.06] !text-(color:--text-primary)"
                     : ""
                 }`}
               >

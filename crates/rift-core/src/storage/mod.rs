@@ -293,6 +293,7 @@ impl Database {
                     description TEXT,
                     description_html TEXT,
                     is_favorite INTEGER NOT NULL DEFAULT 0,
+                    sort_order INTEGER,
                     companion_enabled INTEGER NOT NULL DEFAULT 0,
                     mc_options_mode TEXT NOT NULL DEFAULT 'off',
                     mc_options_applied INTEGER NOT NULL DEFAULT 0,
@@ -382,6 +383,7 @@ impl Database {
                 ("description_html", "ALTER TABLE instances ADD COLUMN description_html TEXT"),
                 ("quick_play_server", "ALTER TABLE instances ADD COLUMN quick_play_server TEXT"),
                 ("close_on_launch", "ALTER TABLE instances ADD COLUMN close_on_launch INTEGER"),
+                ("sort_order", "ALTER TABLE instances ADD COLUMN sort_order INTEGER"),
             ] {
                 if !existing_cols.iter().any(|c| c == col) {
                     conn.execute(ddl, [])?;

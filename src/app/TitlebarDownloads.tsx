@@ -87,11 +87,11 @@ export function TitlebarDownloads({ instances, open, onToggle }: {
         {tasks.length > 0 && (
           <svg className="absolute size-[23px] -rotate-90" viewBox="0 0 24 24" fill="none" aria-hidden>
             <circle cx="12" cy="12" r="11" stroke="var(--border-strong)" strokeWidth="1.5" />
-            <circle cx="12" cy="12" r="11" stroke="var(--accent-text)" strokeWidth="1.5"
+            <circle cx="12" cy="12" r="11" stroke="var(--tone-info)" strokeWidth="1.5"
               strokeLinecap="round" pathLength="100" strokeDasharray={Math.max(4, Math.min(100, average)) + " 100"} />
           </svg>
         )}
-        {!!running.length && <span className="titlebar-dot bg-accent-text" />}
+        {!!running.length && <span className="titlebar-dot bg-tone-success" />}
       </button>
       {open && (
         <div className="titlebar-popover popover-enter absolute -right-9 w-[305px] p-2" role="dialog" aria-label={label}>
@@ -105,7 +105,7 @@ export function TitlebarDownloads({ instances, open, onToggle }: {
                 {task.progress !== null && <span className="tabular-nums">{Math.round(task.progress)}%</span>}
               </span>
               <span className="block truncate text-[11px] text-(color:--text-muted)">{task.detail}</span>
-              <progress max={100} value={task.progress ?? undefined} className="mt-1.5 block h-1 w-full accent-accent" />
+              <progress max={100} value={task.progress ?? undefined} className="mt-1.5 block h-1 w-full accent-tone-info" />
             </button>
           ))}
           {running.length > 0 && (
@@ -117,7 +117,7 @@ export function TitlebarDownloads({ instances, open, onToggle }: {
             <div key={session.instanceId} className="flex items-center gap-1">
               <button type="button" className="flex min-w-0 flex-1 items-center gap-2 p-2 rounded-lg hover:bg-ink/5 cursor-pointer"
                 onClick={() => { onToggle(); store.openConsole(session.instanceId); }}>
-                <Gamepad2 size={18} className="text-accent-text shrink-0" />
+                <Gamepad2 size={18} className="text-tone-success shrink-0" />
                 <span className="truncate">{session.instanceName}</span>
                 <span className="ml-auto text-(color:--text-muted)">{t("console")}</span>
               </button>

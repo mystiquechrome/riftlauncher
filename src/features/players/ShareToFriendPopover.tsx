@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, Search, Send, X } from "@/shared/ui/icons";
+import { Check, Loader2, Search, Send, X } from "@/shared/ui/icons";
+import { riftApi } from "@/shared/api/rift";
+import type { Instance } from "@/shared/types";
 import { useLauncherStore, useT } from "@/app/store";
-import { PlayerAvatar } from "@/features/players/PlayerAvatar";
+import { PlayerAvatar, PRESENCE } from "@/features/players/PlayerAvatar";
 import { useSocialStore } from "@/features/players/socialStore";
 import {
   BTN_PRIMARY,
@@ -27,6 +29,7 @@ interface ForwardMessagePayload {
 interface ShareToFriendModalProps {
   packId?: string | null;
   postId?: string | null;
+  localInstance?: Instance | null;
   forwardMessage?: ForwardMessagePayload | null;
   title: string;
   onClose: () => void;
@@ -35,6 +38,7 @@ interface ShareToFriendModalProps {
 export function ShareToFriendModal({
   packId,
   postId,
+  localInstance,
   forwardMessage,
   title,
   onClose,
@@ -42,8 +46,12 @@ export function ShareToFriendModal({
   const { t, lang } = useT();
   const pushToast = useLauncherStore((s) => s.pushToast);
   const players = useSocialStore((s) => s.players);
+  const packs = useSocialStore((s) => s.packs);
   const sendMessage = useSocialStore((s) => s.sendMessage);
   const openPlayerChat = useSocialStore((s) => s.openPlayerChat);
+  const publishLocalInstanceAsync = useSocialStore(
+    (s) => s.publishLocalInstanceAsync
+  );
 
   const friends = useMemo(
     () => players.filter((p) => p.relation === "friend"),
@@ -52,6 +60,7 @@ export function ShareToFriendModal({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [caption, setCaption] = useState("");
   const [search, setSearch] = useState("");
+  const [sending, setSending] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   const visibleFriends = useMemo(() => {
@@ -78,9 +87,52 @@ export function ShareToFriendModal({
     );
   };
 
-  const handleSend = () => {
-    if (selectedIds.length === 0) return;
+  const handleSend = async () => {
+    if (selectedIds.length === 0 || sending) return;
     const pickedFriends = friends.filter((f) => selectedIds.includes(f.id));
+    let resolvedPackId = packId ?? null;
+
+    if (!resolvedPackId && localInstance) {
+      const existing = packs.find(
+        (p) =>
+          p.ownerId === "me" &&
+          p.localInstanceId === localInstance.id &&
+          !p.id.startsWith("pack_tmp_")
+      );
+      if (existing) {
+        resolvedPackId = existing.id;
+      } else {
+        setSending(true);
+        try {
+          let modNames: Array<{ name: string; version: string; slug?: string }> =
+            [];
+          try {
+            const mods = await riftApi.listInstanceMods(localInstance.id);
+            modNames = mods.map((m) => ({
+              name: m.displayName,
+              version: m.version ?? "1.0",
+              slug: m.projectId ?? undefined,
+            }));
+          } catch {
+            modNames = [];
+          }
+          const published = await publishLocalInstanceAsync(
+            localInstance,
+            modNames.length,
+            modNames,
+            "private"
+          );
+          resolvedPackId = published.id;
+        } catch (err) {
+          pushToast(err, "error");
+          setSending(false);
+          return;
+        } finally {
+          setSending(false);
+        }
+      }
+    }
+
     for (const friend of pickedFriends) {
       if (forwardMessage) {
         if (caption.trim()) {
@@ -101,7 +153,7 @@ export function ShareToFriendModal({
         sendMessage({
           peerId: friend.id,
           text: caption.trim(),
-          sharedPackId: packId ?? null,
+          sharedPackId: resolvedPackId,
           sharedPostId: postId ?? null,
           lang,
         });
@@ -111,7 +163,7 @@ export function ShareToFriendModal({
     pushToast(
       forwardMessage
         ? `${lang === "ru" ? "переслано:" : "forwarded to:"} ${names}`
-        : `${packId ? t("playersChatSentPackToast") : t("playersChatSentPostToast")} ${names}`
+        : `${resolvedPackId ? t("playersChatSentPackToast") : t("playersChatSentPostToast")} ${names}`
     );
     onClose();
     if (pickedFriends.length === 1) {
@@ -129,7 +181,7 @@ export function ShareToFriendModal({
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className={`${MODAL_CARD} w-full max-w-[360px] max-h-[calc(100vh-32px)] flex flex-col p-4 gap-3 popover-enter`}
+        className={`${MODAL_CARD} w-full max-w-[360px] max-h-full flex flex-col p-4 gap-3 popover-enter`}
       >
         <div className="flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
@@ -168,7 +220,7 @@ export function ShareToFriendModal({
           </p>
         ) : (
           <>
-            <div className="flex-1 min-h-0 space-y-1.5 max-h-[min(220px,42vh)] overflow-y-auto rift-scroll-viewport">
+            <div className="flex-1 min-h-0 space-y-1.5 max-h-[min(220px,calc(42vh/var(--app-preview-ratio,1)))] overflow-y-auto rift-scroll-viewport">
               {visibleFriends.map((friend) => {
                 const selected = selectedIds.includes(friend.id);
                 return (
@@ -194,14 +246,9 @@ export function ShareToFriendModal({
                       <div className="text-[12.5px] font-medium text-(color:--text-primary) truncate">
                         {friend.username}
                       </div>
-                      <div className="text-[11px] text-(color:--text-muted) truncate">
-                        {friend.playingLabel
-                          ? friend.playingLabel.split("·")[0].trim()
-                          : friend.presence === "online"
-                            ? t("playersStatusOnline")
-                            : friend.presence === "dnd"
-                              ? t("playersStatusDnd")
-                              : t("playersStatusOffline")}
+                      <div className={`text-[11px] truncate ${PRESENCE[friend.presence].text}`}>
+                        {(friend.presence === "in_game" && friend.playingLabel?.split("·")[0].trim()) ||
+                          t(PRESENCE[friend.presence].label)}
                       </div>
                     </div>
                     <span
@@ -234,11 +281,15 @@ export function ShareToFriendModal({
               />
               <button
                 type="button"
-                disabled={selectedIds.length === 0}
-                onClick={handleSend}
+                disabled={selectedIds.length === 0 || sending}
+                onClick={() => void handleSend()}
                 className={`w-full ${BTN_PRIMARY}`}
               >
-                <Send className="w-3.5 h-3.5" />
+                {sending ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
                 <span>
                   {t("playersChatSend")}
                   {selectedIds.length > 0 ? ` (${selectedIds.length})` : ""}

@@ -97,12 +97,6 @@ public final class CompanionState {
         }
     }
 
-    public record ReactionInfo(
-            String emoji,
-            int count,
-            boolean reactedByMe
-    ) {}
-
     public record ChatMessage(
             String id,
             String peerId,
@@ -118,8 +112,7 @@ public final class CompanionState {
             String sharedPostId,
             boolean hasImage,
             String imageUrl,
-            boolean hasVideo,
-            List<ReactionInfo> reactions
+            boolean hasVideo
     ) {
         public boolean isMine() {
             return "me".equals(senderId);
@@ -359,8 +352,7 @@ public final class CompanionState {
                 "",
                 hasImage,
                 imageUrl == null ? "" : imageUrl,
-                false,
-                List.of()
+                false
         ));
         this.snapshot = new Snapshot(
                 current.accentColorRgb(),

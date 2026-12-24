@@ -421,7 +421,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
       {/* Unified "+" Add Skin popover */}
       {addOpen &&
         createPortal(
-          <FixedMenu ref={addPopoverRef} anchorRef={addBtnRef} role="group" className="z-50 min-w-[min(248px,90vw)]">
+          <FixedMenu ref={addPopoverRef} anchorRef={addBtnRef} role="group" className="z-50 w-[248px] max-w-full">
             <button
               type="button"
               onClick={() => {

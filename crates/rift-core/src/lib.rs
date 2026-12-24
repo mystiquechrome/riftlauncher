@@ -145,8 +145,8 @@ mod tests {
                 custom_java_path: None,
                 language: Some("ru".to_string()),
                 ui_scale: None,
-                accent_color: Some("#72A9F0".to_string()),
                 theme: Some("light".to_string()),
+                window_transparency: Some(false),
             },
         )
         .expect("save settings");
@@ -154,13 +154,13 @@ mod tests {
         assert!(saved.close_on_launch);
         assert_eq!(saved.ui_scale, settings::DEFAULT_UI_SCALE);
         assert_eq!(saved.theme, "light");
+        assert!(!saved.window_transparency);
 
         let updated_scale =
             settings::save_ui_scale(&core.db, &core.paths, 1.2).expect("save ui scale");
         assert_eq!(updated_scale, 1.2);
         let after_scale = settings::load_settings(&core.db, &core.paths).expect("load settings");
         assert_eq!(after_scale.ui_scale, 1.2);
-        assert_eq!(after_scale.accent_color, "#72a9f0");
         assert_eq!(after_scale.default_memory_mb, 6144);
 
         let saved_again = settings::save_settings(
@@ -173,14 +173,14 @@ mod tests {
                 custom_java_path: None,
                 language: None,
                 ui_scale: None,
-                accent_color: None,
                 theme: None,
+                window_transparency: None,
             },
         )
         .expect("save settings preserving ui scale");
         assert_eq!(saved_again.ui_scale, 1.2);
-        assert_eq!(saved_again.accent_color, "#72a9f0");
         assert_eq!(saved_again.theme, "light");
+        assert!(!saved_again.window_transparency);
         assert_eq!(saved_again.language, "ru");
 
         // Cleanup instance + temp dir

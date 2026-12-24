@@ -29,7 +29,6 @@ type CompanionClientMessage =
   | { type: "edit_message"; message_id: string; text: string }
   | { type: "delete_message"; message_id: string }
   | { type: "toggle_pin_message"; peer_id: string; message_id: string }
-  | { type: "toggle_message_reaction"; message_id: string; emoji: string }
   | { type: "mark_read"; peer_id: string }
   | { type: "set_typing"; peer_id: string; is_typing: boolean }
   | { type: "set_presence_status"; status: string }
@@ -110,7 +109,7 @@ function isServerInviteText(text?: string | null): boolean {
 }
 
 /**
- * Bridges live Rift Launcher state (socialStore, active account, current instance, mods, theme)
+ * Bridges live Rift Launcher state (socialStore, active account, current instance, mods, language)
  * with any connected Rift Companion Mod instances over the local Rust WebSocket IPC server.
  */
 export function useCompanionBridge(
@@ -291,14 +290,6 @@ export function useCompanionBridge(
             has_image: Boolean(m.imageData),
             image_url: includeImageIds.has(m.id) ? (m.imageData ?? null) : null,
             has_video: Boolean(m.videoUrl),
-            reactions: (m.reactions ?? []).map((r) => ({
-              emoji: r.emoji,
-              count: r.userIds.length,
-              reacted_by_me: Boolean(
-                r.userIds.includes("me") ||
-                  (social.myUserId && r.userIds.includes(social.myUserId))
-              ),
-            })),
           });
         }
       }
@@ -393,7 +384,8 @@ export function useCompanionBridge(
 
       return JSON.stringify({
         type: "state_snapshot",
-        accent_color: launcher.accentColor,
+        // Older Companion builds default to lime when this field is absent.
+        accent_color: "#e6e6e6",
         language: launcher.language,
         social_connected: social.connectionStatus === "connected",
         me: {
@@ -635,12 +627,6 @@ export function useCompanionBridge(
             case "toggle_pin_message": {
               if (msg.peer_id && msg.message_id) {
                 social.togglePinMessage(msg.peer_id, msg.message_id);
-              }
-              break;
-            }
-            case "toggle_message_reaction": {
-              if (msg.message_id && msg.emoji?.trim()) {
-                social.toggleMessageReaction(msg.message_id, msg.emoji.trim());
               }
               break;
             }

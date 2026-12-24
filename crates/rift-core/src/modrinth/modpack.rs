@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
+use sha1::{Digest as Sha1Digest, Sha1};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use uuid::Uuid;
@@ -1475,6 +1476,15 @@ pub async fn export_instance_mrpack(
     paths: &AppPaths,
     input: ExportMrpackInput,
 ) -> RiftResult<ExportMrpackResult> {
+    export_instance_mrpack_with_timeout(db, paths, input, None).await
+}
+
+async fn export_instance_mrpack_with_timeout(
+    db: &Database,
+    paths: &AppPaths,
+    input: ExportMrpackInput,
+    network_timeout: Option<Duration>,
+) -> RiftResult<ExportMrpackResult> {
     let instance = instances::get_instance(db, paths, &input.instance_id)?;
     let instance_dir = paths.instance_dir(&instance.id);
     if !instance_dir.is_dir() {
@@ -1562,7 +1572,13 @@ pub async fn export_instance_mrpack(
         if input.resolve_modrinth_links && !hashed_files.is_empty() {
             let hashes: Vec<String> = hashed_files.iter().map(|(_, _, h, _, _)| h.clone()).collect();
             if let Ok(api) = api_client() {
-                lookup_version_files_by_sha1(&api, &hashes).await
+                if let Some(limit) = network_timeout {
+                    tokio::time::timeout(limit, lookup_version_files_by_sha1(&api, &hashes))
+                        .await
+                        .unwrap_or_default()
+                } else {
+                    lookup_version_files_by_sha1(&api, &hashes).await
+                }
             } else {
                 HashMap::new()
             }
@@ -1668,9 +1684,17 @@ pub async fn export_instance_mrpack(
         {
             Some(v) => Some(v.to_string()),
             None if input.resolve_modrinth_links => {
-                let available =
+                let available = if let Some(limit) = network_timeout {
+                    tokio::time::timeout(
+                        limit,
+                        minecraft::fetch_loader_versions(paths, &instance.loader, &instance.mc_version),
+                    )
+                    .await
+                    .unwrap_or_default()
+                } else {
                     minecraft::fetch_loader_versions(paths, &instance.loader, &instance.mc_version)
-                        .await;
+                        .await
+                };
                 available
                     .iter()
                     .find(|v| v.stable)
@@ -1774,6 +1798,249 @@ pub async fn export_instance_mrpack(
         modrinth_files_count,
         override_files_count,
         total_size_bytes,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparedDragExport {
+    pub file_path: String,
+    pub file_name: String,
+    pub total_size_bytes: u64,
+    pub cached: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct DragExportMeta {
+    fingerprint: String,
+    file_name: String,
+    total_size_bytes: u64,
+}
+
+fn sanitize_mrpack_filename(raw: &str) -> String {
+    let mut cleaned = String::with_capacity(raw.len());
+    let mut prev_space_or_dash = false;
+    for ch in raw.trim().chars() {
+        let forbidden = matches!(
+            ch,
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0'
+        ) || ch.is_control();
+        if forbidden {
+            if !prev_space_or_dash && !cleaned.is_empty() {
+                cleaned.push('-');
+                prev_space_or_dash = true;
+            }
+        } else if ch.is_whitespace() {
+            if !prev_space_or_dash && !cleaned.is_empty() {
+                cleaned.push(' ');
+                prev_space_or_dash = true;
+            }
+        } else {
+            cleaned.push(ch);
+            prev_space_or_dash = false;
+        }
+        if cleaned.chars().count() >= 72 {
+            break;
+        }
+    }
+    let trimmed = cleaned.trim_matches(|c: char| c.is_whitespace() || c == '.' || c == '-');
+    let stem = if trimmed.is_empty() {
+        "modpack"
+    } else {
+        trimmed
+    };
+    format!("{stem}.mrpack")
+}
+
+fn hash_dir_entries_fingerprint(hasher: &mut Sha1, root: &Path, prefix: &str, only_jar: bool) {
+    if !root.is_dir() {
+        return;
+    }
+    let mut items: Vec<(String, u64, u64)> = Vec::new();
+    if only_jar {
+        if let Ok(entries) = std::fs::read_dir(root) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let Some(fname) = entry.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                if !fname.ends_with(".jar") || fname.starts_with('.') {
+                    continue;
+                }
+                if let Ok(meta) = entry.metadata() {
+                    let mtime = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    items.push((format!("{prefix}/{fname}"), meta.len(), mtime));
+                }
+            }
+        }
+    } else {
+        let mut files = Vec::new();
+        let _ = collect_files_in_dir(root, prefix, &mut files);
+        for (path, rel) in files {
+            if let Ok(meta) = std::fs::metadata(&path) {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                items.push((rel, meta.len(), mtime));
+            }
+        }
+    }
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    for (rel, len, mtime) in items {
+        hasher.update(rel.as_bytes());
+        hasher.update(b":");
+        hasher.update(len.to_le_bytes());
+        hasher.update(mtime.to_le_bytes());
+    }
+}
+
+fn compute_drag_export_fingerprint(instance: &instances::Instance, instance_dir: &Path) -> String {
+    let mut hasher = Sha1::new();
+    hasher.update(b"drag-export-v1|");
+    hasher.update(instance.name.as_bytes());
+    hasher.update(b"|");
+    hasher.update(instance.mc_version.as_bytes());
+    hasher.update(b"|");
+    hasher.update(instance.loader.as_str().as_bytes());
+    hasher.update(b"|");
+    if let Some(lv) = instance.loader_version.as_deref() {
+        hasher.update(lv.as_bytes());
+    }
+    hasher.update(b"|");
+    if let Some(desc) = instance.description.as_deref() {
+        hasher.update(desc.as_bytes());
+    }
+    hasher.update(b"|");
+    if let Some(icon) = instance.icon_data.as_deref() {
+        hasher.update(icon.as_bytes());
+    }
+    hash_dir_entries_fingerprint(&mut hasher, &instance_dir.join("mods"), "mods", true);
+    hash_dir_entries_fingerprint(&mut hasher, &instance_dir.join("config"), "config", false);
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Prepares (or reuses a cached) `.mrpack` archive inside Rift's cache directory
+/// for native OS drag-and-drop export out of the application window.
+pub async fn prepare_instance_drag_export(
+    db: &Database,
+    paths: &AppPaths,
+    instance_id: &str,
+) -> RiftResult<PreparedDragExport> {
+    let instance = instances::get_instance(db, paths, instance_id)?;
+    let instance_dir = paths.instance_dir(&instance.id);
+    if !instance_dir.is_dir() {
+        return Err(RiftError::NotFound(format!(
+            "Instance directory not found for '{}'",
+            instance.name
+        )));
+    }
+
+    let file_name = sanitize_mrpack_filename(&instance.name);
+    let cache_dir = paths.cache_dir.join("drag-exports").join(&instance.id);
+    let final_path = cache_dir.join(&file_name);
+    let meta_path = cache_dir.join("meta.json");
+
+    let inst_clone = instance.clone();
+    let dir_clone = instance_dir.clone();
+    let fingerprint = tokio::task::spawn_blocking(move || {
+        compute_drag_export_fingerprint(&inst_clone, &dir_clone)
+    })
+    .await
+    .map_err(|e| RiftError::Validation(format!("Failed computing export fingerprint: {e}")))?;
+
+    if let Ok(raw_meta) = std::fs::read_to_string(&meta_path) {
+        if let Ok(meta) = serde_json::from_str::<DragExportMeta>(&raw_meta) {
+            if meta.fingerprint == fingerprint
+                && meta.file_name == file_name
+                && final_path.is_file()
+            {
+                return Ok(PreparedDragExport {
+                    file_path: final_path.to_string_lossy().to_string(),
+                    file_name,
+                    total_size_bytes: meta.total_size_bytes,
+                    cached: true,
+                });
+            }
+        }
+    }
+
+    std::fs::create_dir_all(&cache_dir)?;
+    let tmp_path = cache_dir.join(format!(".tmp-{}.mrpack", Uuid::new_v4()));
+
+    let export_result = export_instance_mrpack_with_timeout(
+        db,
+        paths,
+        ExportMrpackInput {
+            instance_id: instance.id.clone(),
+            output_path: tmp_path.to_string_lossy().to_string(),
+            name: Some(instance.name.clone()),
+            version_id: Some("1.0.0".to_string()),
+            summary: instance.description.clone(),
+            include_config: true,
+            include_resourcepacks: false,
+            include_shaderpacks: false,
+            include_options_txt: false,
+            include_servers_dat: false,
+            include_saves: false,
+            resolve_modrinth_links: true,
+        },
+        Some(Duration::from_millis(3500)),
+    )
+    .await;
+
+    let res = match export_result {
+        Ok(res) => res,
+        Err(err) => {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+    };
+
+    // Clean up any stale renamed `.mrpack` files for this instance
+    if let Ok(entries) = std::fs::read_dir(&cache_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p != tmp_path
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("mrpack"))
+            {
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+    }
+
+    std::fs::rename(&tmp_path, &final_path)?;
+
+    let meta = DragExportMeta {
+        fingerprint,
+        file_name: file_name.clone(),
+        total_size_bytes: res.total_size_bytes,
+    };
+    if let Ok(serialized) = serde_json::to_string(&meta) {
+        let _ = std::fs::write(&meta_path, serialized);
+    }
+
+    Ok(PreparedDragExport {
+        file_path: final_path.to_string_lossy().to_string(),
+        file_name,
+        total_size_bytes: res.total_size_bytes,
+        cached: false,
     })
 }
 
@@ -2019,6 +2286,65 @@ mod tests {
         assert_eq!(inspected.mc_version, "1.21.4");
         assert_eq!(inspected.loader, ModLoader::Fabric);
         assert_eq!(inspected.loader_version.as_deref(), Some("0.16.10"));
+
+        let _ = std::fs::remove_dir_all(&temp_root);
+    }
+
+    #[tokio::test]
+    async fn prepare_drag_export_caches_and_invalidates_on_change() {
+        assert_eq!(
+            sanitize_mrpack_filename("Выживание: 1.21/4"),
+            "Выживание-1.21-4.mrpack"
+        );
+        assert_eq!(sanitize_mrpack_filename("   ...  "), "modpack.mrpack");
+
+        let temp_root =
+            std::env::temp_dir().join(format!("rift-drag-export-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_root).unwrap();
+        let core = crate::RiftCore::init(temp_root.join("data")).unwrap();
+
+        let created = instances::create_instance(
+            &core.db,
+            &core.paths,
+            CreateInstanceInput {
+                name: "Drag Pack 1.21".to_string(),
+                mc_version: "1.21.4".to_string(),
+                loader: ModLoader::Vanilla,
+                loader_version: None,
+                memory_mb: None,
+                icon_accent: None,
+                icon_data: None,
+                description: None,
+                companion_enabled: None,
+                mc_options_mode: Some(McOptionsMode::Off),
+            },
+        )
+        .unwrap();
+
+        let first = prepare_instance_drag_export(&core.db, &core.paths, &created.id)
+            .await
+            .expect("first drag export");
+        assert!(!first.cached);
+        assert_eq!(first.file_name, "Drag Pack 1.21.mrpack");
+        assert!(PathBuf::from(&first.file_path).is_file());
+        assert!(first.total_size_bytes > 0);
+
+        let second = prepare_instance_drag_export(&core.db, &core.paths, &created.id)
+            .await
+            .expect("cached drag export");
+        assert!(second.cached);
+        assert_eq!(second.file_path, first.file_path);
+
+        // Mutating a config file invalidates the fingerprint and rebuilds the archive
+        std::fs::write(
+            PathBuf::from(&created.path).join("config/test.toml"),
+            "enabled = true\n",
+        )
+        .unwrap();
+        let third = prepare_instance_drag_export(&core.db, &core.paths, &created.id)
+            .await
+            .expect("rebuilt drag export");
+        assert!(!third.cached);
 
         let _ = std::fs::remove_dir_all(&temp_root);
     }

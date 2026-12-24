@@ -6,6 +6,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { isZoomTransitionActive, subscribeZoomSettled } from "@/shared/zoom";
 
 interface ScrollAreaProps {
   children: ReactNode;
@@ -59,6 +60,30 @@ export function ScrollArea({
     bottom: false,
   });
 
+  const syncThumb = useCallback(() => {
+    const vp = viewportRef.current;
+    const thumb = thumbRef.current;
+    if (!vp || !thumb) return;
+
+    const { scrollTop, scrollHeight, clientHeight } = vp;
+    const maxScroll = scrollHeight - clientHeight;
+    if (maxScroll <= 1) return;
+
+    const trackHeight = Math.max(0, clientHeight - trackInset * 2);
+    if (trackHeight <= 0) return;
+
+    const minThumb = Math.min(28, Math.max(16, trackHeight * 0.42));
+    const thumbHeight = Math.min(
+      trackHeight,
+      Math.max(minThumb, Math.round((clientHeight / scrollHeight) * trackHeight))
+    );
+    const maxThumbTop = Math.max(0, trackHeight - thumbHeight);
+    const thumbTop = maxScroll > 0 ? (scrollTop / maxScroll) * maxThumbTop : 0;
+
+    thumb.style.height = `${thumbHeight}px`;
+    thumb.style.transform = `translate3d(0, ${thumbTop}px, 0)`;
+  }, [trackInset, viewportRef]);
+
   const syncMetrics = useCallback(() => {
     const vp = viewportRef.current;
     if (!vp) return;
@@ -77,23 +102,10 @@ export function ScrollArea({
       );
     }
 
-    const thumb = thumbRef.current;
-    if (!thumb || !scrollable) return;
-
-    const trackHeight = Math.max(0, clientHeight - trackInset * 2);
-    if (trackHeight <= 0) return;
-
-    const minThumb = Math.min(28, Math.max(16, trackHeight * 0.42));
-    const thumbHeight = Math.min(
-      trackHeight,
-      Math.max(minThumb, Math.round((clientHeight / scrollHeight) * trackHeight))
-    );
-    const maxThumbTop = Math.max(0, trackHeight - thumbHeight);
-    const thumbTop = maxScroll > 0 ? (scrollTop / maxScroll) * maxThumbTop : 0;
-
-    thumb.style.height = `${thumbHeight}px`;
-    thumb.style.transform = `translate3d(0, ${thumbTop}px, 0)`;
-  }, [fadeEdges, trackInset, viewportRef]);
+    if (scrollable) {
+      syncThumb();
+    }
+  }, [fadeEdges, syncThumb, viewportRef]);
 
   useEffect(() => {
     const vp = viewportRef.current;
@@ -102,17 +114,35 @@ export function ScrollArea({
 
     syncMetrics();
 
-    const ro = new ResizeObserver(() => syncMetrics());
+    let deferredSync = false;
+    const ro = new ResizeObserver(() => {
+      if (isZoomTransitionActive()) {
+        deferredSync = true;
+        // Keep the overlay scrollbar thumb locked smoothly via direct DOM writes
+        // with zero React re-renders; sync visibility/fade state once on settle.
+        syncThumb();
+        return;
+      }
+      syncMetrics();
+    });
     ro.observe(vp);
     ro.observe(content);
 
+    const unsubZoom = subscribeZoomSettled(() => {
+      if (deferredSync) {
+        deferredSync = false;
+        syncMetrics();
+      }
+    });
+
     return () => {
       ro.disconnect();
+      unsubZoom();
       if (hideTimerRef.current !== null) {
         window.clearTimeout(hideTimerRef.current);
       }
     };
-  }, [syncMetrics, viewportRef]);
+  }, [syncMetrics, syncThumb, viewportRef]);
 
   const handleScroll = useCallback(() => {
     syncMetrics();
@@ -183,7 +213,7 @@ export function ScrollArea({
     if (!fadeEdges || (!edgeFade.top && !edgeFade.bottom)) return undefined;
     const topStop =
       topFadeHeight > 12
-        ? `transparent 0px, transparent ${Math.round(topFadeHeight * 0.28)}px, rgba(0, 0, 0, 0.22) ${Math.round(topFadeHeight * 0.58)}px, black ${topFadeHeight}px`
+        ? `transparent 0px, transparent ${Math.round(topFadeHeight * 0.64)}px, rgba(0, 0, 0, 0.45) ${Math.round(topFadeHeight * 0.82)}px, black ${topFadeHeight}px`
         : `transparent 0px, black ${topFadeHeight}px`;
     if (edgeFade.top && edgeFade.bottom) {
       return `linear-gradient(to bottom, ${topStop}, black calc(100% - 14px), transparent 100%)`;

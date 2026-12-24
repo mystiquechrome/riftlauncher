@@ -2,9 +2,9 @@ pub mod modpack;
 
 pub use modpack::{
     check_modpack_update, export_instance_mrpack, import_mrpack_file, inspect_mrpack,
-    install_modrinth_modpack, ExportMrpackInput, ExportMrpackResult, ImportMrpackInput,
-    InstallModrinthModpackInput, ModpackImportManager, ModpackImportProgress, ModpackProgressSink,
-    ModpackUpdateInfo, MrpackInspectInfo,
+    install_modrinth_modpack, prepare_instance_drag_export, ExportMrpackInput, ExportMrpackResult,
+    ImportMrpackInput, InstallModrinthModpackInput, ModpackImportManager, ModpackImportProgress,
+    ModpackProgressSink, ModpackUpdateInfo, MrpackInspectInfo, PreparedDragExport,
 };
 
 use std::collections::{HashMap, HashSet, VecDeque};

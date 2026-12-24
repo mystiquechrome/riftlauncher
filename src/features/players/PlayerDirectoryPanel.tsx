@@ -291,7 +291,10 @@ export function PlayerDirectoryPanel({ adding = false }: { adding?: boolean }) {
         fadeEdges
       >
         {visiblePlayers.length > 0 ? (
-          <ul className="grid grid-cols-1 gap-3 @[440px]:grid-cols-2 @[920px]:grid-cols-3 @[1300px]:grid-cols-4">
+          <ul
+            data-smooth-reflow="grid"
+            className="grid grid-cols-1 gap-3 @[440px]:grid-cols-2 @[920px]:grid-cols-3 @[1300px]:grid-cols-4"
+          >
             {visiblePlayers.map((player) => (
               <li
                 key={player.id}

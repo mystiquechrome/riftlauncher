@@ -454,7 +454,7 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
             <span
               className={`hidden @[760px]:inline-flex items-center gap-1.5 text-[11px] mr-1 transition-colors ${
                 saveState === "saved"
-                  ? "text-accent-text/90"
+                  ? "text-tone-success"
                   : saveState === "saving"
                     ? "text-(color:--text-secondary)"
                     : "text-(color:--text-muted)/60"
@@ -464,7 +464,7 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
                 <span className="w-1.5 h-1.5 rounded-full bg-ink/45 animate-pulse" />
               )}
               {saveState === "saved" && (
-                <span className="w-1.5 h-1.5 rounded-full bg-accent-text" />
+                <span className="w-1.5 h-1.5 rounded-full bg-tone-success" />
               )}
               <span>
                 {saveState === "saving"
@@ -671,6 +671,7 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
         options={options}
         topSlot={
           <div
+            data-smooth-reflow="flex"
             className={`${SURFACE_CARD} px-3.5 py-2.5 flex flex-col items-center text-center @[720px]:flex-row @[720px]:items-center @[720px]:text-left justify-between gap-2.5 shrink-0`}
           >
             <div className="min-w-0">

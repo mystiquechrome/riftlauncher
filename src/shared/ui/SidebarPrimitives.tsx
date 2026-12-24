@@ -111,7 +111,7 @@ export function SidebarSearchInput({
 }: SidebarSearchInputProps) {
   return (
     <div
-      className={`h-8 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) px-2.5 flex items-center gap-1.5 transition-colors mb-2 shrink-0 ${className}`}
+      className={`h-8 rounded-xl bg-(--bg-recessed) px-2.5 flex items-center gap-1.5 transition-colors mb-2 shrink-0 ${className}`}
     >
       <Search className="w-3.5 h-3.5 text-(color:--text-muted)/65 shrink-0" />
       <input

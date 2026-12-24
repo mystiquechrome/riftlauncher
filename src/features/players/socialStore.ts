@@ -44,7 +44,7 @@ const DEFAULT_MY_PROFILE: MyProfileSettings = {
   customAvatarData: null,
   avatarKind: "skin",
   avatarPresetId: null,
-  avatarColor: "#cfe391",
+  avatarColor: "#a8b3ff",
   bannerData: null,
   bannerPreset: "auto",
   presence: "online",
@@ -52,13 +52,14 @@ const DEFAULT_MY_PROFILE: MyProfileSettings = {
 };
 
 const INITIAL_RETRY_DELAY_MS = 2_000;
-const MAX_RETRY_DELAY_MS = 15_000;
+const MAX_RETRY_DELAY_MS = 20_000;
 const OFFLINE_FALLBACK_RETRY_MS = 15_000;
 const CONNECT_REQUEST_TIMEOUT_MS = 12_000;
 const PING_INTERVAL_MS = 25_000;
-const PONG_TIMEOUT_MS = 8_000;
-const BACKGROUND_SYNC_INTERVAL_MS = 20_000;
-const SOFT_REFRESH_THROTTLE_MS = 5_000;
+const PONG_TIMEOUT_MS = 20_000;
+const FOREGROUND_PING_STALE_MS = 15_000;
+const BACKGROUND_SYNC_INTERVAL_MS = 60_000;
+const SOFT_REFRESH_THROTTLE_MS = 15_000;
 
 // Module-level socket & timers (kept outside Zustand state to avoid re-renders)
 let activeSocket: WebSocket | null = null;
@@ -67,6 +68,7 @@ let pingTimer: number | null = null;
 let pongTimeoutTimer: number | null = null;
 let backgroundSyncTimer: number | null = null;
 let lastBootstrapRefreshAt = 0;
+let lastSocketFrameAt = 0;
 let lifecycleCleanup: (() => void) | null = null;
 let desiredAccount: Account | null = null;
 let connectGeneration = 0;
@@ -96,6 +98,7 @@ function closeSocketOnly() {
     pingTimer = null;
   }
   clearPongTimeout();
+  lastSocketFrameAt = 0;
   if (activeSocket) {
     const ws = activeSocket;
     activeSocket = null;
@@ -483,7 +486,6 @@ interface SocialStoreState {
   editMessage: (messageId: string, nextText: string) => void;
   deleteMessage: (messageId: string) => void;
   togglePinMessage: (peerId: string, messageId: string) => void;
-  toggleMessageReaction: (messageId: string, emoji: string) => void;
 
   // Accessories (Rift Companion sync)
   loadAccessoriesCatalog: () => Promise<void>;
@@ -530,7 +532,10 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     if (pongTimeoutTimer === null) {
       pongTimeoutTimer = window.setTimeout(() => {
         pongTimeoutTimer = null;
-        if (activeSocket === ws) {
+        if (
+          activeSocket === ws &&
+          Date.now() - lastSocketFrameAt >= PONG_TIMEOUT_MS
+        ) {
           try {
             ws.close();
           } catch {
@@ -551,8 +556,12 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
 
     const isOffline =
       typeof navigator !== "undefined" && navigator.onLine === false;
-    const delay =
+    const baseDelay =
       delayOverride ?? (isOffline ? OFFLINE_FALLBACK_RETRY_MS : retryDelayMs);
+    const delay =
+      delayOverride === undefined && !isOffline
+        ? Math.round(baseDelay * (0.8 + Math.random() * 0.4))
+        : baseDelay;
     if (delayOverride === undefined && !isOffline) {
       retryDelayMs = Math.min(
         MAX_RETRY_DELAY_MS,
@@ -646,7 +655,9 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         }
         if (state.connectionStatus === "connected") {
           if (socketOpen && activeSocket) {
-            sendPing(activeSocket);
+            if (Date.now() - lastSocketFrameAt > FOREGROUND_PING_STALE_MS) {
+              sendPing(activeSocket);
+            }
             triggerSoftRefresh();
           } else {
             wsConsecutiveFailures = 0;
@@ -839,6 +850,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         return;
       }
       didOpen = true;
+      lastSocketFrameAt = Date.now();
       wsConsecutiveFailures = 0;
       retryDelayMs = INITIAL_RETRY_DELAY_MS;
       set({
@@ -858,6 +870,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     };
 
     ws.onmessage = async (ev) => {
+      lastSocketFrameAt = Date.now();
       clearPongTimeout();
       try {
         const event = JSON.parse(String(ev.data)) as WsServerEvent;
@@ -997,15 +1010,6 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
               else delete next[peerId];
               return { pinnedMessageByPeer: next };
             });
-            break;
-          }
-          case "message:reaction": {
-            const { id, reactions } = event.payload;
-            set((s) => ({
-              messages: s.messages.map((m) =>
-                m.id === id ? { ...m, reactions } : m
-              ),
-            }));
             break;
           }
           case "typing": {
@@ -1281,7 +1285,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         wsConsecutiveFailures = isOffline ? 1 : 0;
       }
 
-      if (isOffline || wsConsecutiveFailures >= 1) {
+      if (isOffline || wsConsecutiveFailures >= 2) {
         set({
           connectionStatus: "error",
           connectionError: isOffline ? "offline" : "Connection lost",
@@ -2627,7 +2631,6 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         imageData: imageData ?? null,
         videoUrl: videoUrl ?? null,
         videoMeta: videoMeta ?? null,
-        reactions: [],
       };
 
       set((state) => ({ messages: [...state.messages, optimistic] }));
@@ -2724,47 +2727,6 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       if (token) {
         void riftBackendApi
           .updatePeerPrefs(token, peerId, { pinnedMessageId: nextPinnedId })
-          .catch(() => {});
-      }
-    },
-
-    toggleMessageReaction: (messageId, emoji) => {
-      const myId = get().myUserId ?? "me";
-      set((state) => ({
-        messages: state.messages.map((m) => {
-          if (m.id !== messageId) return m;
-          const prev = m.reactions ?? [];
-          const existing = prev.find((r) => r.emoji === emoji);
-          let next;
-          if (existing) {
-            const hasMe = existing.userIds.includes(myId) || existing.userIds.includes("me");
-            if (hasMe) {
-              const filtered = existing.userIds.filter((u) => u !== myId && u !== "me");
-              next = filtered.length > 0
-                ? prev.map((r) => (r.emoji === emoji ? { ...r, userIds: filtered } : r))
-                : prev.filter((r) => r.emoji !== emoji);
-            } else {
-              next = prev.map((r) =>
-                r.emoji === emoji ? { ...r, userIds: [...r.userIds, myId] } : r
-              );
-            }
-          } else {
-            next = [...prev, { emoji, userIds: [myId] }];
-          }
-          return { ...m, reactions: next };
-        }),
-      }));
-      const token = get().authToken;
-      if (token && !messageId.startsWith("msg_tmp_")) {
-        void riftBackendApi
-          .toggleMessageReaction(token, messageId, emoji)
-          .then((res) => {
-            set((state) => ({
-              messages: state.messages.map((m) =>
-                m.id === messageId ? { ...m, reactions: res.reactions } : m
-              ),
-            }));
-          })
           .catch(() => {});
       }
     },

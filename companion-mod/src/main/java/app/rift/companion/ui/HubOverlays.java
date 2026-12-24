@@ -33,8 +33,6 @@ final class HubOverlays {
             renderAttachPopover(ctx, g, mx, my);
         } else if (ctx.wallAttachPopoverOpen) {
             renderWallAttachPopover(ctx, g, mx, my);
-        } else if (ctx.reactionPickerMsgId != null) {
-            renderReactionBar(ctx, g, mx, my);
         } else if (ctx.chatMessageMenu != null) {
             ChatMessageActions.renderMenu(ctx, g, mx, my);
         } else if (ctx.friendMenuPeerId != null) {
@@ -590,38 +588,7 @@ final class HubOverlays {
         }));
     }
 
-    // ---- 6. Quick Emoji Reaction Bar Popover ----
-
-    private static void renderReactionBar(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
-        Font font = ctx.font();
-        String msgId = ctx.reactionPickerMsgId;
-        int count = HubContext.QUICK_REACTIONS.length;
-        ctx.popoverW = count * 19 + 8;
-        ctx.popoverH = 22;
-        ctx.popoverX = Math.clamp(ctx.popoverX, ctx.winX + 8, ctx.winX + ctx.winW - ctx.popoverW - 8);
-        ctx.popoverY = Math.clamp(ctx.popoverY, ctx.winY + 8, ctx.winY + ctx.winH - ctx.popoverH - 8);
-
-        RiftUiTextures.drawWindowShadow(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
-        RiftUiTextures.drawPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH,
-                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
-
-        int ex = ctx.popoverX + 4;
-        for (String em : HubContext.QUICK_REACTIONS) {
-            boolean hov = ctx.isInRect(mx, my, ex, ctx.popoverY + 2, 18, 18);
-            if (hov) RiftUiTextures.drawRect(g, ex, ctx.popoverY + 2, 18, 18, RiftUiTextures.BG_SELECTED);
-            RiftUiTextures.drawTextCentered(g, font, em, ex, ctx.popoverY + 2, 18, 18, RiftUiTextures.TEXT_PRIMARY);
-            ctx.popoverHitRects.add(new HubContext.HitRect(ex, ctx.popoverY + 2, 18, 18, () -> {
-                ctx.playClick();
-                ctx.reactionPickerMsgId = null;
-                if (ctx.requireConnected()) {
-                    ctx.ipc.toggleMessageReaction(msgId, em);
-                }
-            }));
-            ex += 19;
-        }
-    }
-
-    // ---- 7. Wall Composer Attachment Popover (Screenshots / Modpacks) ----
+    // ---- 6. Wall Composer Attachment Popover (Screenshots / Modpacks) ----
 
     private static void renderWallAttachPopover(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
         Font font = ctx.font();

@@ -42,18 +42,16 @@ const DOT_SIZE: Record<NonNullable<PlayerAvatarProps["size"]>, string> = {
   xl: "w-4 h-4 bottom-0.5 right-0.5 ring-[3px]",
 };
 
-export function presenceDotClass(presence: PlayerPresence): string | null {
-  switch (presence) {
-    case "in_game":
-      return "bg-accent-text shadow-[0_0_8px_var(--accent)]";
-    case "online":
-      return "dark:bg-emerald-400 light:bg-emerald-500";
-    case "dnd":
-      return "dark:bg-amber-400 light:bg-amber-500";
-    default:
-      return null;
-  }
-}
+export const PRESENCE = {
+  in_game: {
+    label: "playersStatusInGame",
+    text: "text-tone-info",
+    dot: "bg-tone-info shadow-[0_0_8px_var(--tone-info)]",
+  },
+  online: { label: "playersStatusOnline", text: "text-tone-success", dot: "bg-tone-success" },
+  dnd: { label: "playersStatusDnd", text: "text-tone-warn", dot: "bg-tone-warn-icon" },
+  offline: { label: "playersStatusOffline", text: "text-(color:--text-muted)", dot: null },
+} as const satisfies Record<PlayerPresence, { label: string; text: string; dot: string | null }>;
 
 export function PlayerAvatar({
   username,
@@ -69,7 +67,7 @@ export function PlayerAvatar({
   overlay,
 }: PlayerAvatarProps) {
   const box = BOX_CLASS[size];
-  const dotColor = showPresenceDot && presence ? presenceDotClass(presence) : null;
+  const dotColor = showPresenceDot && presence ? PRESENCE[presence].dot : null;
 
   const primarySrc = customAvatarData || null;
   const fallbackSrc = skinHeadData || DEMO_HEADS.selfFallback;

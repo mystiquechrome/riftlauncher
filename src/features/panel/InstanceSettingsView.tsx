@@ -359,7 +359,6 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
       if (nextLoader === loader) return;
       setLoader(nextLoader);
       setLoaderVersion("");
-      setLoaderVersionMenuOpen(false);
     },
     [loader]
   );
@@ -975,13 +974,18 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
       : src;
   }, [instance.modpackSource, instance.modpackVersionName]);
 
-  const selectedLoaderVersionMeta = useMemo(
-    () =>
-      loaderVersion.trim()
-        ? loaderVersions.find((v) => v.version === loaderVersion.trim())
-        : null,
-    [loaderVersion, loaderVersions]
-  );
+  const mcVersionTypeLabel = useMemo(() => {
+    switch (selectedMcVersionMeta?.releaseType) {
+      case "snapshot":
+        return t("versionSnapshot");
+      case "old_beta":
+        return t("versionBeta");
+      case "old_alpha":
+        return t("versionAlpha");
+      default:
+        return t("versionRelease");
+    }
+  }, [selectedMcVersionMeta?.releaseType, t]);
 
   const loaderVersionButtonLabel = loaderVersion.trim()
     ? loaderVersion.trim()
@@ -1056,7 +1060,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
               <span
                 className={`hidden @[580px]:inline text-[11.5px] mr-1 transition-colors ${
                   saveState === "saved"
-                    ? "text-accent-text/85"
+                    ? "text-tone-success"
                     : "text-(color:--text-muted)/60"
                 }`}
               >
@@ -1177,7 +1181,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
             {/* Top Identity Hero — taller banner, no gray strip underneath, full-width description input */}
             <section className="space-y-3">
               {hasBanner && (
-                <div className="relative h-[116px] @[560px]:h-[136px] rounded-[18px] overflow-hidden">
+                <div className="relative h-[clamp(116px,calc(116px+(100cqw-480px)*0.16),136px)] rounded-[18px] overflow-hidden">
                   {resolvedBanner.kind === "image" ? (
                     <img
                       src={resolvedBanner.src}
@@ -1386,68 +1390,42 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                 </div>
               </section>
 
-              {/* 2. Minecraft & Loader (always open; 1 clear dropdown for build version) */}
-              <section className="py-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
+              {/* 2. Minecraft & Loader — single row with fused MC + loader/build pill */}
+              <section className="py-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                  <div className="flex items-center gap-2.5 min-w-0 shrink-0">
                     <MenuIcon.Layers className="size-4 shrink-0 text-(color:--text-muted)" />
                     <span className="text-[13px] text-(color:--text-primary)">
                       {t("changeVersionLoaderTitle")}
                     </span>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setMcVersionDialogOpen(true)}
-                    title={t("minecraftVersion")}
-                    className="h-7.5 px-2.5 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-[12px] text-(color:--text-primary) inline-flex items-center gap-1.5 transition-colors cursor-pointer tabular-nums"
-                  >
-                    <span>Minecraft {mcVersion}</span>
-                    <ChevronDown className="size-3 text-(color:--text-muted)" />
-                  </button>
-                </div>
+                  <div className="relative inline-flex items-center h-8 p-0.5 rounded-xl bg-(--bg-recessed) border border-(--border-default) max-w-full min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoaderVersionMenuOpen(false);
+                        setJavaMenuOpen(false);
+                        setMoreMenuOpen(false);
+                        setBannerMenuOpen(false);
+                        setAvatarMenuOpen(false);
+                        setMcVersionDialogOpen(true);
+                      }}
+                      title={t("minecraftVersion")}
+                      aria-label={`${t("minecraftVersion")}: ${mcVersion}`}
+                      className="h-6.5 px-2.5 rounded-[9px] inline-flex items-center gap-1.5 text-[12px] text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer tabular-nums shrink-0"
+                    >
+                      <span className="text-(color:--text-muted) hidden @[460px]:inline">
+                        Minecraft
+                      </span>
+                      <span className="font-mono">{mcVersion}</span>
+                      <ChevronDown className="size-3 text-(color:--text-muted)" />
+                    </button>
 
-                {/* Open 5-loader strip */}
-                <div className="grid grid-cols-5 gap-1.5">
-                  {LOADER_ITEMS.map((item) => {
-                    const compat = isLoaderCompatible(
-                      item.value,
-                      mcVersion,
-                      selectedMcVersionMeta,
-                      lang
-                    );
-                    const active = loader === item.value;
-                    return (
-                      <button
-                        key={item.value}
-                        type="button"
-                        disabled={!compat.compatible}
-                        title={!compat.compatible ? compat.reason : item.label}
-                        onClick={() => handleSelectLoader(item.value)}
-                        className={`h-9 px-2 rounded-xl border flex items-center justify-center gap-1.5 text-[12px] transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
-                          active
-                            ? "bg-(--bg-selected) border-(--border-default) text-(color:--text-primary) font-medium shadow-[inset_0_1px_0_var(--bevel-subtle)]"
-                            : "bg-ink/[0.025] border-(--border-subtle) text-(color:--text-secondary) enabled:hover:bg-ink/[0.055] enabled:hover:text-(color:--text-primary)"
-                        }`}
-                      >
-                        <LoaderIcon
-                          loader={item.value}
-                          className="size-3.5 shrink-0"
-                        />
-                        <span className="truncate hidden @[360px]:inline">
-                          {item.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Single clean build version selector when modded */}
-                {loader !== "vanilla" && (
-                  <div className="flex items-center justify-between gap-3 pt-0.5">
-                    <span className="text-[12px] text-(color:--text-muted)">
-                      {LOADER_VISUALS[loader].label} · {t("loaderBuildVersion")}
-                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="w-px h-4 shrink-0 bg-(--border-default)"
+                    />
 
                     <button
                       ref={loaderVersionBtnRef}
@@ -1460,34 +1438,47 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                         setAvatarMenuOpen(false);
                       }}
                       aria-expanded={loaderVersionMenuOpen}
-                      aria-haspopup="menu"
-                      className="h-7.5 px-2.5 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-[12px] text-(color:--text-primary) inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      aria-haspopup="dialog"
+                      className={`h-6.5 px-2.5 rounded-[9px] inline-flex items-center gap-1.5 text-[12px] text-(color:--text-primary) transition-colors cursor-pointer min-w-0 ${
+                        loaderVersionMenuOpen
+                          ? "bg-(--bg-selected)"
+                          : "hover:bg-ink/[0.06]"
+                      }`}
                     >
-                      <span
-                        className={
-                          loaderVersion.trim()
-                            ? "font-mono tabular-nums"
-                            : ""
-                        }
-                      >
-                        {loaderVersionButtonLabel}
+                      <LoaderIcon loader={loader} className="size-4 shrink-0" />
+                      <span className="font-medium truncate">
+                        {LOADER_VISUALS[loader].label}
                       </span>
-                      {selectedLoaderVersionMeta?.stable && (
-                        <span className="text-[10.5px] text-accent-text/90">
-                          {t("loaderStable")}
-                        </span>
+                      {loader !== "vanilla" && (
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className="text-(color:--text-muted)"
+                          >
+                            ·
+                          </span>
+                          <span
+                            className={`truncate text-(color:--text-secondary) ${
+                              loaderVersion.trim()
+                                ? "font-mono tabular-nums"
+                                : ""
+                            }`}
+                          >
+                            {loaderVersionButtonLabel}
+                          </span>
+                        </>
                       )}
                       <ChevronDown
-                        className={`size-3 text-(color:--text-muted) transition-transform ${
+                        className={`size-3 text-(color:--text-muted) shrink-0 transition-transform ${
                           loaderVersionMenuOpen ? "rotate-180" : ""
                         }`}
                       />
                     </button>
                   </div>
-                )}
+                </div>
 
                 {versionOrLoaderChanged && installedMods.length > 0 && (
-                  <div className="flex items-center gap-1.5 text-[11.5px] text-tone-warn pt-0.5">
+                  <div className="flex items-center gap-1.5 text-[11.5px] text-tone-warn">
                     <AlertTriangle className="size-3.5 text-tone-warn-icon shrink-0" />
                     <span>
                       {t("changeVersionWarning")} ({installedMods.length}{" "}
@@ -1519,7 +1510,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                             : t("companionSettingsInstalled")}
                         </span>
                         {companionStatus.updateAvailable && (
-                          <span className="text-[11.5px] font-mono tabular-nums text-accent-text">
+                          <span className="text-[11.5px] font-mono tabular-nums text-tone-info">
                             →{" "}
                             {formatCompanionVersionDiff(
                               companionStatus,
@@ -1597,7 +1588,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                     onChange={(e) => setQuickPlayServer(e.target.value)}
                     placeholder={t("quickPlayServerPlaceholder")}
                     spellCheck={false}
-                    className={`w-full ${INPUT_SM} pr-7 font-mono text-[12px]`}
+                    className="w-full h-8 px-3 pr-7 rounded-xl bg-(--bg-recessed) border border-(--border-default) hover:border-(--border-strong) focus:border-(--border-strong) font-mono text-[12px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors"
                   />
                   {quickPlayServer && (
                     <button
@@ -1619,7 +1610,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                   <span>{t("hideOnLaunchOverrideLabel")}</span>
                 </div>
 
-                <div className={SEGMENT_TRACK}>
+                <div className="inline-flex items-center h-8 p-0.5 rounded-xl bg-(--bg-recessed) border border-(--border-default)">
                   {(
                     [
                       {
@@ -1673,34 +1664,40 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                       <X className="size-3.5" />
                     </button>
                   )}
-                  <button
-                    ref={javaMenuBtnRef}
-                    type="button"
-                    onClick={() => {
-                      setJavaMenuOpen((v) => !v);
-                      setLoaderVersionMenuOpen(false);
-                      setMoreMenuOpen(false);
-                      setBannerMenuOpen(false);
-                      setAvatarMenuOpen(false);
-                    }}
-                    title={javaPath.trim() || javaSummary}
-                    aria-expanded={javaMenuOpen}
-                    aria-haspopup="menu"
-                    className="h-8 px-3 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-[12px] text-(color:--text-primary) inline-flex items-center gap-2 transition-colors cursor-pointer max-w-[260px]"
-                  >
-                    <span
-                      className={`truncate ${
-                        javaPath.trim() ? "text-accent-text font-medium" : ""
+                  <div className="inline-flex items-center h-8 p-0.5 rounded-xl bg-(--bg-recessed) border border-(--border-default) max-w-[260px] min-w-0">
+                    <button
+                      ref={javaMenuBtnRef}
+                      type="button"
+                      onClick={() => {
+                        setJavaMenuOpen((v) => !v);
+                        setLoaderVersionMenuOpen(false);
+                        setMoreMenuOpen(false);
+                        setBannerMenuOpen(false);
+                        setAvatarMenuOpen(false);
+                      }}
+                      title={javaPath.trim() || javaSummary}
+                      aria-expanded={javaMenuOpen}
+                      aria-haspopup="menu"
+                      className={`h-6.5 px-2.5 rounded-[9px] text-[12px] text-(color:--text-primary) inline-flex items-center gap-1.5 transition-colors cursor-pointer min-w-0 ${
+                        javaMenuOpen
+                          ? "bg-(--bg-selected)"
+                          : "hover:bg-ink/[0.06]"
                       }`}
                     >
-                      {javaSummary}
-                    </span>
-                    <ChevronDown
-                      className={`size-3 shrink-0 text-(color:--text-muted) transition-transform ${
-                        javaMenuOpen ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
+                      <span
+                        className={`truncate ${
+                          javaPath.trim() ? "text-accent-text font-medium" : ""
+                        }`}
+                      >
+                        {javaSummary}
+                      </span>
+                      <ChevronDown
+                        className={`size-3 shrink-0 text-(color:--text-muted) transition-transform ${
+                          javaMenuOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
               </section>
 
@@ -1775,7 +1772,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                       </div>
 
                       {/* Pre-launch & post-exit hooks */}
-                      <div className="grid grid-cols-1 @[440px]:grid-cols-2 gap-2.5">
+                      <div data-smooth-reflow="grid" className="grid grid-cols-1 @[440px]:grid-cols-2 gap-2.5">
                         <div className="space-y-1">
                           <label className="block text-[11.5px] text-(color:--text-muted)">
                             {t("preLaunchHook")}
@@ -1827,77 +1824,134 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
         </ScrollArea>
       )}
 
-      {/* Loader Version Picker Popover (portaled cleanly) */}
+      {/* Unified Loader & Build Picker Popover (portaled cleanly) */}
       {loaderVersionMenuOpen &&
-        loader !== "vanilla" &&
         createPortal(
           <FixedMenu
             ref={loaderVersionPortalRef}
             anchorRef={loaderVersionBtnRef}
             align="right"
-            aria-label={t("loaderBuildVersion")}
-            className="z-50 !w-[230px] !p-1.5"
+            role="dialog"
+            aria-label={t("changeVersionLoaderTitle")}
+            className="z-50 !w-[364px] !p-2 !rounded-2xl space-y-2"
           >
-            <ScrollArea
-              className="max-h-[220px]"
-              viewportClassName="max-h-[220px]"
-              contentClassName="space-y-0.5"
-              trackInset={2}
-              fadeEdges
-            >
-              <button
-                role="menuitem"
-                type="button"
-                onClick={() => {
-                  setLoaderVersion("");
-                  setLoaderVersionMenuOpen(false);
-                }}
-                className={`w-full px-2.5 h-7 rounded-[7px] flex items-center justify-between text-[12px] cursor-pointer transition-colors ${
-                  !loaderVersion.trim()
-                    ? "bg-ink/[0.1] text-(color:--text-primary)"
-                    : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
-                }`}
-              >
-                <span>{t("loaderLatest")}</span>
-                <span className="text-[10.5px] text-(color:--text-muted)/75">
-                  auto
-                </span>
-              </button>
-
-              {loadingLoaderVersions ? (
-                <div className="py-6 text-center text-[11.5px] text-(color:--text-muted)">
-                  {t("loaderLoading")}
-                </div>
-              ) : loaderVersions.length === 0 ? (
-                <div className="py-6 px-2 text-center text-[11.5px] text-(color:--text-muted)">
-                  {t("loaderNoneFound")}
-                </div>
-              ) : (
-                loaderVersions.map((lv) => (
+            <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-ink/[0.04] border border-(--border-subtle)">
+              {LOADER_ITEMS.map((item) => {
+                const compat = isLoaderCompatible(
+                  item.value,
+                  mcVersion,
+                  selectedMcVersionMeta,
+                  lang
+                );
+                const visual = LOADER_VISUALS[item.value];
+                const active = loader === item.value;
+                return (
                   <button
-                    key={lv.version}
-                    role="menuitem"
+                    key={item.value}
+                    type="button"
+                    disabled={!compat.compatible}
+                    aria-pressed={active}
+                    aria-label={item.label}
+                    title={!compat.compatible ? compat.reason : undefined}
+                    onClick={() => handleSelectLoader(item.value)}
+                    style={
+                      active
+                        ? {
+                            backgroundColor: `color-mix(in srgb, ${visual.accent} 18%, var(--bg-control))`,
+                            boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${visual.accent} 42%, transparent)`,
+                          }
+                        : undefined
+                    }
+                    className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-lg text-[10.5px] leading-none transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                      active
+                        ? "text-(color:--text-primary) font-medium"
+                        : "text-(color:--text-muted) enabled:hover:bg-ink/[0.06] enabled:hover:text-(color:--text-primary)"
+                    }`}
+                  >
+                    <LoaderIcon
+                      loader={item.value}
+                      className="size-5 shrink-0"
+                    />
+                    <span className="truncate max-w-full">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {loader === "vanilla" ? (
+              <div className="px-2.5 py-2 rounded-xl bg-ink/[0.03] border border-(--border-subtle) flex items-center justify-between gap-2 text-[12px]">
+                <span className="text-(color:--text-secondary) truncate">
+                  Vanilla · {mcVersionTypeLabel}
+                </span>
+                <span className="font-mono tabular-nums text-(color:--text-primary) shrink-0">
+                  {mcVersion}
+                </span>
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <div className="px-2 text-[11.5px] text-(color:--text-muted)">
+                  {LOADER_VISUALS[loader].label} · {t("loaderBuildVersion")}
+                </div>
+                <ScrollArea
+                  className="max-h-[196px]"
+                  viewportClassName="max-h-[196px]"
+                  contentClassName="space-y-0.5"
+                  trackInset={2}
+                  fadeEdges
+                >
+                  <button
                     type="button"
                     onClick={() => {
-                      setLoaderVersion(lv.version);
+                      setLoaderVersion("");
                       setLoaderVersionMenuOpen(false);
                     }}
-                    className={`w-full px-2.5 h-7 rounded-[7px] flex items-center justify-between text-[12px] font-mono tabular-nums cursor-pointer transition-colors ${
-                      loaderVersion.trim() === lv.version
-                        ? "bg-ink/[0.1] text-(color:--text-primary)"
+                    className={`w-full px-2.5 h-7 rounded-[7px] flex items-center justify-between text-[12px] cursor-pointer transition-colors ${
+                      !loaderVersion.trim()
+                        ? "bg-ink/[0.085] text-(color:--text-primary)"
                         : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
                     }`}
                   >
-                    <span className="truncate">{lv.version}</span>
-                    {lv.stable && (
-                      <span className="text-[10px] font-sans text-accent-text/85 shrink-0">
-                        {t("loaderStable")}
-                      </span>
-                    )}
+                    <span>{t("loaderLatest")}</span>
+                    <span className="text-[10.5px] text-(color:--text-muted)/75">
+                      auto
+                    </span>
                   </button>
-                ))
-              )}
-            </ScrollArea>
+
+                  {loadingLoaderVersions ? (
+                    <div className="py-6 text-center text-[11.5px] text-(color:--text-muted)">
+                      {t("loaderLoading")}
+                    </div>
+                  ) : loaderVersions.length === 0 ? (
+                    <div className="py-6 px-2 text-center text-[11.5px] text-(color:--text-muted)">
+                      {t("loaderNoneFound")}
+                    </div>
+                  ) : (
+                    loaderVersions.map((lv) => (
+                      <button
+                        key={lv.version}
+                        type="button"
+                        onClick={() => {
+                          setLoaderVersion(lv.version);
+                          setLoaderVersionMenuOpen(false);
+                        }}
+                        className={`w-full px-2.5 h-7 rounded-[7px] flex items-center justify-between text-[12px] font-mono tabular-nums cursor-pointer transition-colors ${
+                          loaderVersion.trim() === lv.version
+                            ? "bg-ink/[0.085] text-(color:--text-primary)"
+                            : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
+                        }`}
+                      >
+                        <span className="truncate">{lv.version}</span>
+                        {lv.stable && (
+                          <span className="text-[10px] font-sans text-tone-success shrink-0">
+                            {t("loaderStable")}
+                          </span>
+                        )}
+                      </button>
+                    ))
+                  )}
+                </ScrollArea>
+              </div>
+            )}
           </FixedMenu>,
           document.body
         )}
@@ -1928,7 +1982,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                 }}
                 className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                   !javaPath.trim()
-                    ? "bg-(--bg-selected) text-(color:--text-primary)"
+                    ? "bg-ink/[0.085] text-(color:--text-primary)"
                     : "hover:bg-ink/[0.065] text-(color:--text-secondary)"
                 }`}
               >
@@ -1962,7 +2016,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                           setJavaMenuOpen(false);
                         }}
                         className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                          active ? "bg-(--bg-selected)" : "hover:bg-ink/[0.065]"
+                          active ? "bg-ink/[0.085]" : "hover:bg-ink/[0.065]"
                         }`}
                       >
                         <div className="min-w-0">
@@ -2015,7 +2069,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                           setJavaMenuOpen(false);
                         }}
                         className={`w-full px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
-                          active ? "bg-(--bg-selected)" : "hover:bg-ink/[0.065]"
+                          active ? "bg-ink/[0.085]" : "hover:bg-ink/[0.065]"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 text-[12px]">
@@ -2454,9 +2508,9 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
               </div>
 
               {lastExportResult && (
-                <div className="rounded-xl bg-accent/[0.09] border border-accent-text/25 px-3 py-2.5 flex items-center justify-between gap-2 text-[11.5px]">
+                <div className="rounded-xl bg-tone-success/[0.09] border border-tone-success/25 px-3 py-2.5 flex items-center justify-between gap-2 text-[11.5px]">
                   <div className="min-w-0">
-                    <div className="text-accent-text font-medium truncate">
+                    <div className="text-tone-success font-medium truncate">
                       {lastExportResult.outputPath.split(/[\\/]/).pop()}
                     </div>
                     <div className="text-(color:--text-muted) font-mono tabular-nums mt-0.5">
@@ -2557,7 +2611,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                   </div>
                   <div className="h-1.5 rounded-full bg-ink/[0.08] overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-accent transition-[width] duration-200"
+                      className="h-full rounded-full bg-tone-info transition-[width] duration-200"
                       style={{
                         width: `${Math.max(4, Math.min(100, repairProgress.progress))}%`,
                       }}
@@ -2581,8 +2635,8 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
               )}
 
               {repairResult && !repairing && (
-                <div className="rounded-xl bg-accent/[0.08] border border-accent-text/25 p-3 space-y-2.5 view-enter">
-                  <div className="flex items-center gap-2 text-[12.5px] font-medium text-accent-text">
+                <div className="rounded-xl bg-tone-success/[0.08] border border-tone-success/25 p-3 space-y-2.5 view-enter">
+                  <div className="flex items-center gap-2 text-[12.5px] font-medium text-tone-success">
                     <ShieldCheck className="w-4 h-4 shrink-0" />
                     <span>{t("repairDoneTitle")}</span>
                   </div>
@@ -2726,7 +2780,7 @@ function InstanceMcVersionDialog({
     <InstancePickerDialog
       title={t("minecraftVersion")}
       onDismiss={onDismiss}
-      className="h-[min(440px,76dvh)]"
+      className="h-[min(440px,calc(76dvh/var(--app-preview-ratio,1)))]"
       actions={
         <button
           type="button"

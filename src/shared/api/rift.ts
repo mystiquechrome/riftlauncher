@@ -1,10 +1,12 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { DEFAULT_ACCENT_COLOR, normalizeHexColor } from "@/shared/color";
 import {
   DEFAULT_THEME,
+  DEFAULT_WINDOW_TRANSPARENCY,
   normalizeAppTheme,
   readInitialTheme,
+  readInitialWindowTransparency,
   writeStoredTheme,
+  writeStoredWindowTransparency,
 } from "@/shared/theme";
 import {
   clampUiScale,
@@ -60,7 +62,9 @@ import type {
   ModrinthSearchResult,
   ModrinthVersion,
   MrpackInspectInfo,
+  NativeDragOutcome,
   PlatformInfo,
+  PreparedDragExport,
   RepairInstanceResult,
   RepairProgress,
   SaveGlobalMcOptionsInput,
@@ -162,11 +166,10 @@ let mockSettings: AppSettings = {
   customJavaPath: null,
   language: "en",
   uiScale: DEFAULT_UI_SCALE,
-  accentColor: DEFAULT_ACCENT_COLOR,
   theme: DEFAULT_THEME,
+  windowTransparency: DEFAULT_WINDOW_TRANSPARENCY,
   dataDir: "~/Library/Application Support/app.rift.launcher",
 };
-const PREVIEW_ACCENT_STORAGE_KEY = "rift_accent_color";
 const PREVIEW_GLOBAL_MC_OPTIONS_KEY = "rift_global_mc_options_v1";
 
 function loadMockGlobalPreset(): GlobalMcOptionsPreset {
@@ -304,9 +307,13 @@ export const riftApi = {
 
   async listInstances(): Promise<Instance[]> {
     if (!isTauriRuntime()) {
-      return [...mockInstances].sort(
-        (a, b) => Number(b.isFavorite) - Number(a.isFavorite)
-      );
+      return [...mockInstances].sort((a, b) => {
+        const aHas = a.sortOrder !== null && a.sortOrder !== undefined;
+        const bHas = b.sortOrder !== null && b.sortOrder !== undefined;
+        if (aHas && bHas) return a.sortOrder! - b.sortOrder!;
+        if (aHas !== bHas) return aHas ? -1 : 1;
+        return Number(b.isFavorite) - Number(a.isFavorite);
+      });
     }
     return invoke<Instance[]>("list_instances");
   },
@@ -483,6 +490,53 @@ export const riftApi = {
       return found;
     }
     return invoke<Instance>("toggle_favorite", { id });
+  },
+
+  async reorderInstances(orderedIds: string[]): Promise<Instance[]> {
+    if (!isTauriRuntime()) {
+      const rank = new Map(orderedIds.map((id, idx) => [id, idx]));
+      let tail = orderedIds.length;
+      mockInstances = mockInstances.map((inst) => {
+        const idx = rank.get(inst.id);
+        return {
+          ...inst,
+          sortOrder: idx !== undefined ? idx : tail++,
+        };
+      });
+      return this.listInstances();
+    }
+    return invoke<Instance[]>("reorder_instances", { orderedIds });
+  },
+
+  async prepareInstanceDragExport(
+    instanceId: string
+  ): Promise<PreparedDragExport> {
+    if (!isTauriRuntime()) {
+      const inst = mockInstances.find((i) => i.id === instanceId);
+      const safeName = `${(inst?.name || "modpack").replace(/[^\w.-]+/g, "-")}.mrpack`;
+      return {
+        filePath: `/tmp/${safeName}`,
+        fileName: safeName,
+        totalSizeBytes: 12_400,
+        cached: false,
+      };
+    }
+    return invoke<PreparedDragExport>("prepare_instance_drag_export", {
+      instanceId,
+    });
+  },
+
+  async startFileDrag(
+    filePath: string,
+    iconPngBase64?: string | null
+  ): Promise<NativeDragOutcome> {
+    if (!isTauriRuntime()) {
+      return "cancelled";
+    }
+    return invoke<NativeDragOutcome>("start_file_drag", {
+      filePath,
+      iconPngBase64: iconPngBase64 ?? null,
+    });
   },
 
   async deleteInstance(id: string): Promise<void> {
@@ -1353,9 +1407,8 @@ export const riftApi = {
   async getSettings(): Promise<AppSettings> {
     if (!isTauriRuntime()) {
       try {
-        const saved = window.localStorage.getItem(PREVIEW_ACCENT_STORAGE_KEY);
-        mockSettings.accentColor = normalizeHexColor(saved ?? "") ?? mockSettings.accentColor;
         mockSettings.theme = readInitialTheme();
+        mockSettings.windowTransparency = readInitialWindowTransparency();
         mockSettings.uiScale = readInitialUiScale();
       } catch {
         // The preview falls back to in-memory settings when storage is unavailable.
@@ -1367,21 +1420,16 @@ export const riftApi = {
 
   async updateSettings(input: UpdateSettingsInput): Promise<AppSettings> {
     if (!isTauriRuntime()) {
-      const { accentColor, theme, ...settings } = input;
+      const { theme, windowTransparency, ...settings } = input;
       mockSettings = { ...mockSettings, ...settings };
       const normalizedTheme = normalizeAppTheme(theme);
       if (normalizedTheme) {
         mockSettings.theme = normalizedTheme;
         writeStoredTheme(normalizedTheme);
       }
-      const normalized = normalizeHexColor(accentColor ?? "");
-      if (normalized) {
-        mockSettings.accentColor = normalized;
-        try {
-          window.localStorage.setItem(PREVIEW_ACCENT_STORAGE_KEY, normalized);
-        } catch {
-          // Keep the selection in memory for this preview session.
-        }
+      if (typeof windowTransparency === "boolean") {
+        mockSettings.windowTransparency = windowTransparency;
+        writeStoredWindowTransparency(windowTransparency);
       }
       return { ...mockSettings };
     }
@@ -2878,7 +2926,7 @@ export const riftApi = {
       const firstInst = mockInstances[0];
       const baseId = firstInst?.id ?? "preview-inst";
       const baseName = firstInst?.name ?? "Pine Valley";
-      const baseAccent = firstInst?.iconAccent ?? "#cfe391";
+      const baseAccent = firstInst?.iconAccent ?? "#e6e6e6";
       const baseLoader = firstInst?.loader ?? "fabric";
       const baseMc = firstInst?.mcVersion ?? "1.21.4";
       const samples: Array<{ file: string; minsAgo: number }> = [

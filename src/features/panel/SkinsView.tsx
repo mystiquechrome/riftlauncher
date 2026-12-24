@@ -612,7 +612,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
             className={`${BTN_ICON} hidden @[560px]:inline-flex`}
           >
             <RefreshCw
-              className={`w-4 h-4 ${isSyncing ? "animate-spin text-accent-text" : ""}`}
+              className={`w-4 h-4 ${isSyncing ? "animate-spin text-tone-info" : ""}`}
             />
           </button>
         )}

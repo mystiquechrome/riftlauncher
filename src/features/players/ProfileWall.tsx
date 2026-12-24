@@ -12,7 +12,11 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useLauncherStore, useT } from "@/app/store";
-import { getCssZoomFactor } from "@/shared/zoom";
+import {
+  getCssZoomFactor,
+  isZoomTransitionActive,
+  subscribeZoomSettled,
+} from "@/shared/zoom";
 import { RotateCcw } from "@/shared/ui/icons";
 import type { WallDrawingStroke, WallPosition, WallPost } from "./types";
 import {
@@ -341,6 +345,7 @@ export function ProfileWall({
   const stageOffsetX = useRef(0);
   const stageTopPx = useRef(WALL_TOP_INSET);
   const stageHeight = useRef(0);
+  const contentStageHeight = useRef(0);
   const reveal = useRef<string | null>(null);
   const suppressClick = useRef(false);
 
@@ -651,45 +656,86 @@ export function ProfileWall({
     finishDraw: (_save: boolean, _event?: PointerEvent<HTMLDivElement>) => {},
   });
 
-  function applyStageMetrics(height: number) {
+  function applyStageMetrics(
+    height: number,
+    options?: { skipState?: boolean; smooth?: boolean }
+  ) {
     const wrap = outer.current;
     const root = wall.current;
     if (!wrap || !root) return;
+    const skipState = options?.skipState ?? false;
+    const smooth = options?.smooth ?? false;
     stageHeight.current = height;
     if (searching) {
       stageScale.current = 1;
       stageOffsetX.current = 0;
       stageTopPx.current = 0;
-      setRenderScale((prev) => (prev === 1 ? prev : 1));
+      if (!skipState) {
+        setRenderScale((prev) => (prev === 1 ? prev : 1));
+      }
       root.style.width = "100%";
       root.style.height = height + "px";
       root.style.left = "";
       root.style.top = "";
       root.style.transform = "";
       root.style.transformOrigin = "";
+      root.style.willChange = "";
       wrap.style.height = height + "px";
       return;
     }
     const available = wrap.clientWidth;
     const postAvailable = Math.max(0, available - STAGE_EDGE_GUTTER * 2);
     const scale = getStageScale(postAvailable, WALL_STAGE_WIDTH);
-    const offsetX = Math.max(0, Math.round((available - WALL_STAGE_WIDTH * scale) / 2));
-    const topPx = Math.round(WALL_TOP_INSET * scale);
+    const rawOffsetX = Math.max(0, (available - WALL_STAGE_WIDTH * scale) / 2);
+    const rawTopPx = WALL_TOP_INSET * scale;
+    const offsetX = smooth ? rawOffsetX : Math.round(rawOffsetX);
+    const topPx = smooth ? rawTopPx : Math.round(rawTopPx);
+    let effectiveHeight = height;
+    if (smooth && canDraw && viewport.current) {
+      const vp = viewport.current;
+      const zoom = getCssZoomFactor();
+      const outerRect = wrap.getBoundingClientRect();
+      const vpRect = vp.getBoundingClientRect();
+      const topInScroll = (outerRect.top - vpRect.top) / zoom + vp.scrollTop;
+      const remaining = vp.clientHeight - topInScroll - topPx;
+      const minHeight = Math.ceil(
+        Math.max(posts.length === 0 ? 260 : 0, remaining / scale)
+      );
+      effectiveHeight = Math.max(contentStageHeight.current, minHeight);
+      stageHeight.current = effectiveHeight;
+    }
     stageScale.current = scale;
     stageOffsetX.current = offsetX;
     stageTopPx.current = topPx;
-    setRenderScale((prev) => (Math.abs(prev - scale) < 0.001 ? prev : scale));
+    if (!skipState) {
+      setRenderScale((prev) => (Math.abs(prev - scale) < 0.001 ? prev : scale));
+    }
 
-    root.style.width = WALL_STAGE_WIDTH + "px";
-    root.style.height = height + "px";
-    root.style.left = offsetX + "px";
-    root.style.top = topPx + "px";
-    if (scale < 1) {
-      root.style.transform = `scale(${scale})`;
+    const stageW = WALL_STAGE_WIDTH + "px";
+    const stageH = effectiveHeight + "px";
+    if (root.style.width !== stageW) root.style.width = stageW;
+    if (root.style.height !== stageH) root.style.height = stageH;
+
+    if (smooth) {
+      root.style.left = "0px";
+      root.style.top = "0px";
       root.style.transformOrigin = "top left";
+      root.style.willChange = "transform";
+      root.style.transform =
+        scale < 1
+          ? `translate3d(${offsetX}px, ${topPx}px, 0) scale(${scale})`
+          : `translate3d(${offsetX}px, ${topPx}px, 0)`;
     } else {
-      root.style.transform = "";
-      root.style.transformOrigin = "";
+      root.style.left = offsetX + "px";
+      root.style.top = topPx + "px";
+      root.style.willChange = "";
+      if (scale < 1) {
+        root.style.transform = `scale(${scale})`;
+        root.style.transformOrigin = "top left";
+      } else {
+        root.style.transform = "";
+        root.style.transformOrigin = "";
+      }
     }
     if (drawingGroupRef.current) {
       drawingGroupRef.current.setAttribute(
@@ -699,7 +745,10 @@ export function ProfileWall({
           : `translate(${offsetX} ${topPx})`
       );
     }
-    wrap.style.height = Math.ceil(topPx + height * scale) + "px";
+    const nextWrapHeight = Math.ceil(topPx + effectiveHeight * scale) + "px";
+    if (wrap.style.height !== nextWrapHeight) {
+      wrap.style.height = nextWrapHeight;
+    }
   }
 
   // Measure the real cards on the fixed logical stage, including late media loads and threads.
@@ -737,6 +786,7 @@ export function ProfileWall({
       const drawingHeight = getDrawingBoundsHeight(strokesRef.current);
       const contentBottom = Math.max(finalHeight, drawingHeight);
       finalHeight = contentBottom > 0 ? contentBottom + 16 : 0;
+      contentStageHeight.current = finalHeight;
 
       const vp = viewport.current;
       if (canDraw && vp) {
@@ -798,12 +848,29 @@ export function ProfileWall({
     if (rotateSession.current && (searching || !canMove || !rotateSession.current.node.isConnected)) finishRotate(false);
     if (drawSession.current && (searching || !canDraw)) finishDraw(false);
     arrange();
-    const observer = new ResizeObserver(arrange);
+    let deferredArrange = false;
+    const observer = new ResizeObserver(() => {
+      if (isZoomTransitionActive() && !searching) {
+        deferredArrange = true;
+        applyStageMetrics(stageHeight.current, { skipState: true, smooth: true });
+        return;
+      }
+      arrange();
+    });
     observer.observe(wrap);
     if (viewport.current) observer.observe(viewport.current);
     if (searching) observer.observe(root);
     for (const node of root.querySelectorAll(":scope > [data-wall-id]")) observer.observe(node);
-    return () => observer.disconnect();
+    const unsubZoom = subscribeZoomSettled(() => {
+      if (deferredArrange) {
+        deferredArrange = false;
+        arrange();
+      }
+    });
+    return () => {
+      observer.disconnect();
+      unsubZoom();
+    };
   }, [posts, localStrokes, searching, canMove, canDraw, undo]);
 
   // Reset draw state if drawing becomes unavailable (modal opens, search starts, etc.)

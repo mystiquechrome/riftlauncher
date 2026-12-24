@@ -4,16 +4,16 @@ import { Pipette } from "@/shared/ui/icons";
 import { normalizeHexColor } from "@/shared/color";
 import { getFixedAnchorRect, getFixedViewportSize } from "@/shared/zoom";
 
-export const RGB_ACCENTS = ["#ef6c6c", "#46c97f", "#5b9cf5"] as const;
+export const RGB_ACCENTS = ["#f2a7b8", "#9ee3be", "#9dc7f7"] as const;
 
 const CUSTOM_SWATCHES = [
-  "#ec8c4c",
-  "#e2be4a",
-  "#38bda8",
-  "#4eaee8",
-  "#9b82ec",
-  "#e272a8",
-  "#d4d8e0",
+  "#f2a7b8",
+  "#f3c699",
+  "#cfe391",
+  "#9ee3be",
+  "#9dc7f7",
+  "#a8b3ff",
+  "#c7aef6",
 ];
 
 interface Hsv {
@@ -84,7 +84,6 @@ interface AccentColorPickerProps {
   size?: "sm" | "md";
   placement?: "bottom-start" | "bottom-end" | "top-start" | "top-end";
   ringOffsetClass?: string;
-  presets?: readonly string[];
   customColorLabel?: string;
   selectColorLabel?: string;
   /** Optional custom trigger renderer (e.g. for a standalone color swatch tile). */
@@ -101,7 +100,6 @@ export function AccentColorPicker({
   size = "sm",
   placement = "bottom-start",
   ringOffsetClass = "ring-offset-(color:--bg-panel)",
-  presets = RGB_ACCENTS,
   customColorLabel = "Custom color",
   selectColorLabel = "Select color",
   renderCustomTrigger,
@@ -116,9 +114,7 @@ export function AccentColorPicker({
   const svAreaRef = useRef<HTMLDivElement>(null);
   const hueBarRef = useRef<HTMLDivElement>(null);
 
-  const isPreset = presets.some(
-    (c) => c.toLowerCase() === value.toLowerCase()
-  );
+  const isPreset = RGB_ACCENTS.some((c) => c === value.toLowerCase());
 
   useEffect(() => {
     const normalized = normalizeHexColor(value);
@@ -255,8 +251,8 @@ export function AccentColorPicker({
         })
       ) : (
         <>
-          {presets.map((c) => {
-            const active = value.toLowerCase() === c.toLowerCase();
+          {RGB_ACCENTS.map((c) => {
+            const active = c === value.toLowerCase();
             return (
               <button
                 key={c}

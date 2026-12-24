@@ -3,6 +3,7 @@ use std::fs::{self, File};
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
+use base64::prelude::{Engine as _, BASE64_STANDARD};
 use flate2::write::GzEncoder;
 use flate2::Compression;
 
@@ -25,6 +26,14 @@ fn main() {
 
     let version = read_app_version(&manifest_dir);
     println!("cargo:rustc-env=RIFT_APP_VERSION={version}");
+
+    // The standalone installer loads its HTML from memory, without a filesystem base URL.
+    let logo = BASE64_STANDARD.encode(include_bytes!("../src-tauri/icons/128x128.png"));
+    let html = include_str!("src/ui.html").replace(
+        "../../src-tauri/icons/128x128.png",
+        &format!("data:image/png;base64,{logo}"),
+    );
+    fs::write(out_dir.join("ui.html"), html).expect("Failed to embed installer logo");
 
     // Locate compiled Windows launcher binary to compress and embed inside Rift-Setup.exe
     let launcher_exe = env::var("RIFT_LAUNCHER_EXE")

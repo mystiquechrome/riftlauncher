@@ -7,17 +7,19 @@ mod s3;
 mod state;
 mod ws;
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
     extract::DefaultBodyLimit,
-    http::{HeaderValue, Method},
+    http::{header, HeaderValue, Method, StatusCode},
+    response::Response,
     routing::{delete, get, patch, post, put},
     Json, Router,
 };
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
 use tower_http::{
+    compression::{CompressionLayer, Predicate},
     cors::{Any, CorsLayer},
     trace::TraceLayer,
 };
@@ -49,6 +51,8 @@ async fn main() {
 
     let db = PgPoolOptions::new()
         .max_connections(16)
+        .acquire_timeout(Duration::from_secs(10))
+        .idle_timeout(Duration::from_secs(300))
         .connect(&cfg.database_url)
         .await
         .expect("Failed to connect to PostgreSQL");
@@ -76,6 +80,7 @@ async fn main() {
         hub: Arc::new(RealtimeHub::new()),
     };
 
+    let cors_max_age = Duration::from_secs(86_400);
     let cors = if cfg.cors_origins.trim() == "*" {
         CorsLayer::new()
             .allow_origin(Any)
@@ -88,6 +93,7 @@ async fn main() {
                 Method::OPTIONS,
             ])
             .allow_headers(Any)
+            .max_age(cors_max_age)
     } else {
         let origins: Vec<HeaderValue> = cfg
             .cors_origins
@@ -105,6 +111,7 @@ async fn main() {
                 Method::OPTIONS,
             ])
             .allow_headers(Any)
+            .max_age(cors_max_age)
     };
 
     let app = Router::new()
@@ -153,10 +160,6 @@ async fn main() {
             get(routes::social::list_messages_history)
                 .patch(routes::social::edit_message)
                 .delete(routes::social::delete_message),
-        )
-        .route(
-            "/api/v1/messages/{id}/react",
-            post(routes::social::toggle_message_reaction),
         )
         .route(
             "/api/v1/messages/{id}/read",
@@ -262,6 +265,7 @@ async fn main() {
             post(routes::releases::presign_release_upload),
         )
         .layer(DefaultBodyLimit::max(25 * 1024 * 1024)) // 25 MB for accessory models/textures/images
+        .layer(CompressionLayer::new().gzip(true).compress_when(JsonOrTextPredicate))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state);
@@ -272,8 +276,69 @@ async fn main() {
         .expect("Failed to bind TCP listener");
     tracing::info!("Listening on http://{addr}");
     axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("Server terminated with error");
+}
+
+#[derive(Clone, Copy)]
+struct JsonOrTextPredicate;
+
+impl Predicate for JsonOrTextPredicate {
+    fn should_compress<B>(&self, response: &Response<B>) -> bool
+    where
+        B: axum::body::HttpBody,
+    {
+        if response.status() == StatusCode::SWITCHING_PROTOCOLS {
+            return false;
+        }
+        let Some(ct) = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+        else {
+            return false;
+        };
+        let compressible_type = ct.starts_with("application/json")
+            || (ct.starts_with("text/") && !ct.starts_with("text/event-stream"));
+        if !compressible_type {
+            return false;
+        }
+        match response
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+        {
+            Some(len) => len >= 256,
+            None => true,
+        }
+    }
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("Failed to install Ctrl+C handler");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("Failed to install SIGTERM handler")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+    tracing::info!("Shutdown signal received, draining connections");
 }
 
 async fn health() -> Json<serde_json::Value> {

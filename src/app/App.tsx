@@ -7,39 +7,34 @@ import {
   AlertCircle,
   Copy,
   Minus,
-  Plus,
   WindowMaximize,
   X,
 } from "@/shared/ui/icons";
 import { BTN_SECONDARY_SM, MODAL_BACKDROP, MODAL_CARD } from "@/shared/ui/ui";
 import { isTauriRuntime, riftApi } from "@/shared/api/rift";
-import { applyAccentColor } from "@/shared/color";
 import {
   applyThemeToDocument,
+  applyWindowTransparencyToDocument,
   normalizeAppTheme,
   resolveTheme,
   subscribeSystemTheme,
 } from "@/shared/theme";
 import type { Instance, ModpackImportProgressEvent } from "@/shared/types";
-import {
-  applyUiScaleToRuntime,
-  DEFAULT_UI_SCALE,
-  formatUiScalePercent,
-  MAX_UI_SCALE,
-  MIN_UI_SCALE,
-} from "@/shared/zoom";
+import { applyUiScaleToRuntime } from "@/shared/zoom";
+import { observeSmoothReflowRoot } from "@/shared/smoothReflow";
 import { launchInstanceSession, type LaunchEventPayload } from "@/app/launch";
 import { cancelActiveModpackImport } from "@/app/modpackImport";
 import { useLauncherStore, useT } from "@/app/store";
 import { NavRail, isInstancesSectionMode } from "@/app/NavRail";
 import { TitlebarDownloads } from "./TitlebarDownloads";
 import { TitlebarHistory } from "./TitlebarHistory";
-import { TitlebarSearch } from "./TitlebarSearch";
+import { AuthZoomHud, TitlebarSearch } from "./TitlebarSearch";
 import { TitlebarNotificationCenter } from "@/app/TitlebarNotificationCenter";
 import {
   VersionSidebar,
   sortInstancesFavoritesFirst,
 } from "@/app/VersionSidebar";
+import { InstanceDragOverlay } from "@/app/InstanceDragOverlay";
 import { InstanceOverview } from "@/features/panel/InstanceOverview";
 import { ModCatalogView } from "@/features/panel/ModCatalogView";
 import { ConsoleView } from "@/features/panel/ConsoleView";
@@ -85,14 +80,9 @@ export function App() {
   const resolvedTheme = useLauncherStore((s) => s.resolvedTheme);
   const setTheme = useLauncherStore((s) => s.setTheme);
   const setResolvedTheme = useLauncherStore((s) => s.setResolvedTheme);
-  const accentColor = useLauncherStore((s) => s.accentColor);
-  const setAccentColor = useLauncherStore((s) => s.setAccentColor);
-  const uiScale = useLauncherStore((s) => s.uiScale);
-  const zoomHudTick = useLauncherStore((s) => s.zoomHudTick);
+  const windowTransparency = useLauncherStore((s) => s.windowTransparency);
+  const setWindowTransparency = useLauncherStore((s) => s.setWindowTransparency);
   const hydrateUiScale = useLauncherStore((s) => s.hydrateUiScale);
-  const zoomIn = useLauncherStore((s) => s.zoomIn);
-  const zoomOut = useLauncherStore((s) => s.zoomOut);
-  const resetUiScale = useLauncherStore((s) => s.resetUiScale);
   const toasts = useLauncherStore((s) => s.toasts);
   const dismissToast = useLauncherStore((s) => s.dismissToast);
   const pushToast = useLauncherStore((s) => s.pushToast);
@@ -125,15 +115,15 @@ export function App() {
   }, [settings?.language, setLanguage]);
 
   const hydratedScaleRef = useRef(false);
-  const hydratedAccentRef = useRef(false);
-  const hydratedThemeRef = useRef(false);
+  const workspaceSectionRef = useRef<HTMLElement>(null);
 
-  useLayoutEffect(() => {
-    if (!hydratedAccentRef.current && typeof settings?.accentColor === "string") {
-      hydratedAccentRef.current = true;
-      setAccentColor(settings.accentColor);
-    }
-  }, [settings, setAccentColor]);
+  useEffect(() => {
+    const el = workspaceSectionRef.current;
+    if (!el) return;
+    return observeSmoothReflowRoot(el);
+  }, []);
+  const hydratedThemeRef = useRef(false);
+  const hydratedTransparencyRef = useRef(false);
 
   useLayoutEffect(() => {
     if (!hydratedThemeRef.current && settings?.theme) {
@@ -145,6 +135,20 @@ export function App() {
     }
   }, [settings?.theme, setTheme]);
 
+  useLayoutEffect(() => {
+    if (
+      !hydratedTransparencyRef.current &&
+      typeof settings?.windowTransparency === "boolean"
+    ) {
+      hydratedTransparencyRef.current = true;
+      setWindowTransparency(settings.windowTransparency);
+    }
+  }, [settings?.windowTransparency, setWindowTransparency]);
+
+  useLayoutEffect(() => {
+    applyWindowTransparencyToDocument(windowTransparency, platform?.os);
+  }, [windowTransparency, platform?.os]);
+
   useEffect(() => {
     if (theme !== "system") return;
     setResolvedTheme(resolveTheme("system"));
@@ -155,12 +159,11 @@ export function App() {
 
   useLayoutEffect(() => {
     applyThemeToDocument(resolvedTheme);
-    applyAccentColor(accentColor, resolvedTheme);
-  }, [accentColor, resolvedTheme]);
+  }, [resolvedTheme]);
 
   // Ensure initial UI scale is applied on mount (e.g. browser preview or fresh reload)
   useEffect(() => {
-    void applyUiScaleToRuntime(useLauncherStore.getState().uiScale);
+    void applyUiScaleToRuntime(useLauncherStore.getState().uiScale, { animate: false });
   }, []);
 
   // Silent automatic check & background download for Rift Launcher updates
@@ -501,7 +504,18 @@ export function App() {
 
   useEffect(() => {
     setTool(null);
-  }, [activeAccount?.id, zoomHudTick]);
+  }, [activeAccount?.id]);
+
+  // Close open titlebar popovers when zoom HUD triggers without re-rendering App on every zoom tick.
+  useEffect(() => {
+    let prevTick = useLauncherStore.getState().zoomHudTick;
+    return useLauncherStore.subscribe((state) => {
+      if (state.zoomHudTick !== prevTick) {
+        prevTick = state.zoomHudTick;
+        setTool((curr) => (curr === null ? curr : null));
+      }
+    });
+  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -531,54 +545,6 @@ export function App() {
       document.removeEventListener("focusin", closeOutside, true);
     };
   }, [hasAccounts, tool, notificationCenterOpen, setNotificationCenterOpen, openSearch]);
-
-  const [zoomHudVisible, setZoomHudVisible] = useState(false);
-  const [zoomHudRendered, setZoomHudRendered] = useState(false);
-  const zoomHudHoveredRef = useRef(false);
-  const zoomHudTimerRef = useRef<number | null>(null);
-
-  const scheduleZoomHudHide = useCallback(() => {
-    if (zoomHudTimerRef.current !== null) {
-      window.clearTimeout(zoomHudTimerRef.current);
-    }
-    zoomHudTimerRef.current = window.setTimeout(() => {
-      zoomHudTimerRef.current = null;
-      if (!zoomHudHoveredRef.current) {
-        setZoomHudVisible(false);
-      }
-    }, 1500);
-  }, []);
-
-  useEffect(() => {
-    if (zoomHudTick === 0) return;
-    setZoomHudRendered(true);
-    setZoomHudVisible(true);
-    scheduleZoomHudHide();
-  }, [zoomHudTick, scheduleZoomHudHide]);
-
-  useEffect(() => {
-    if (isToastVisible) {
-      zoomHudHoveredRef.current = false;
-      setZoomHudVisible(false);
-    }
-  }, [isToastVisible]);
-
-  useEffect(() => {
-    if (zoomHudVisible) return;
-    zoomHudHoveredRef.current = false;
-    const timer = window.setTimeout(() => setZoomHudRendered(false), 160);
-    return () => window.clearTimeout(timer);
-  }, [zoomHudVisible]);
-
-  useEffect(() => {
-    return () => {
-      if (zoomHudTimerRef.current !== null) {
-        window.clearTimeout(zoomHudTimerRef.current);
-      }
-    };
-  }, []);
-
-  const isZoomHudShown = zoomHudVisible && !isToastVisible && !searchOpen;
 
   // Global keyboard shortcuts: Esc, ⌘N, ⌘,, ⌘↵, ⌘1..9
   useEffect(() => {
@@ -781,7 +747,9 @@ export function App() {
             key={activeAccount.id}
             mac={platform?.os === "macos"}
             open={searchOpen}
-            hidden={!searchOpen && (zoomHudRendered || isToastVisible)}
+            hidden={!searchOpen && isToastVisible}
+            toastVisible={isToastVisible}
+            modKeyPrefix={modKeyPrefix}
             onOpen={openSearch}
             onClose={() => setTool(null)}
             instances={sortedInstances}
@@ -799,74 +767,17 @@ export function App() {
           )}
           <TitlebarNotificationCenter
             searchOpen={searchOpen}
-            isZoomHudShown={isZoomHudShown || zoomHudRendered}
             onInspectError={(item) => setDetailError(item)}
             onCopyText={(text) => void handleCopyText(text)}
           />
         </div>
 
-        {zoomHudRendered && !isToastVisible && !searchOpen && (
-          <div
-            className={`pointer-events-none absolute inset-0 z-40 flex items-center justify-center transition-opacity duration-150 ${
-              isZoomHudShown ? "opacity-100" : "opacity-0"
-            }`}
-          >
-            <div
-              onMouseEnter={() => {
-                zoomHudHoveredRef.current = true;
-                if (zoomHudTimerRef.current !== null) {
-                  window.clearTimeout(zoomHudTimerRef.current);
-                  zoomHudTimerRef.current = null;
-                }
-              }}
-              onMouseLeave={() => {
-                zoomHudHoveredRef.current = false;
-                scheduleZoomHudHide();
-              }}
-              className={`toast-enter h-7 px-1.5 rounded-full text-(color:--text-primary) text-[12px] font-medium flex items-center gap-0.5 hover:bg-ink/[0.05] transition-colors ${
-                isZoomHudShown ? "pointer-events-auto" : "pointer-events-none"
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => zoomOut()}
-                disabled={uiScale <= MIN_UI_SCALE}
-                title={`${t("zoomOut")} (${modKeyPrefix}−)`}
-                aria-label={t("zoomOut")}
-                className="w-5 h-5 rounded-full flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.08] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
-              >
-                <Minus className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => resetUiScale()}
-                disabled={uiScale === DEFAULT_UI_SCALE}
-                title={
-                  uiScale === DEFAULT_UI_SCALE
-                    ? formatUiScalePercent(DEFAULT_UI_SCALE)
-                    : `${t("zoomReset")} (${modKeyPrefix}0)`
-                }
-                aria-label={t("zoomReset")}
-                className={`h-5 px-1.5 rounded-full tabular-nums text-[12px] leading-none transition-colors ${
-                  uiScale === DEFAULT_UI_SCALE
-                    ? "text-(color:--text-secondary) cursor-default"
-                    : "text-(color:--text-primary) hover:bg-ink/[0.08] cursor-pointer"
-                }`}
-              >
-                {formatUiScalePercent(uiScale)}
-              </button>
-              <button
-                type="button"
-                onClick={() => zoomIn()}
-                disabled={uiScale >= MAX_UI_SCALE}
-                title={`${t("zoomIn")} (${modKeyPrefix}+)`}
-                aria-label={t("zoomIn")}
-                className="w-5 h-5 rounded-full flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.08] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
-              >
-                <Plus className="w-3 h-3" />
-              </button>
-            </div>
-          </div>
+        {!activeAccount && (
+          <AuthZoomHud
+            toastVisible={isToastVisible}
+            searchOpen={searchOpen}
+            modKeyPrefix={modKeyPrefix}
+          />
         )}
 
         {showCustomWindowControls && (
@@ -894,7 +805,7 @@ export function App() {
               onClick={handleCloseWindow}
               title={t("windowClose")}
               aria-label={t("windowClose")}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted) hover:text-white hover:bg-danger/90 transition-colors cursor-pointer"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted) hover:text-on-danger hover:bg-danger/90 transition-colors cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -951,7 +862,10 @@ export function App() {
         </div>
 
         {/* Right panel */}
-        <section className="@container flex-1 min-w-0 h-full rounded-2xl bg-(--bg-panel) panel-surface overflow-hidden p-4">
+        <section
+          ref={workspaceSectionRef}
+          className="@container flex-1 min-w-0 h-full rounded-2xl bg-(--bg-panel) panel-surface overflow-hidden p-4"
+        >
           <div key={viewKey} className="h-full view-enter">
             {isLoadingAccounts ? (
               <div className="h-full flex flex-col gap-3 animate-pulse">
@@ -1050,6 +964,7 @@ export function App() {
       </div>
 
       {/* Error detail modal */}
+      <InstanceDragOverlay />
       {detailError &&
         createPortal(
           <div className={MODAL_BACKDROP} style={{ zIndex: 85 }}>

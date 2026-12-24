@@ -27,8 +27,11 @@ import {
   segmentTabClass,
 } from "@/shared/ui/ui";
 import { isTauriRuntime, riftApi } from "@/shared/api/rift";
-import { DEFAULT_ACCENT_COLOR } from "@/shared/color";
-import { DEFAULT_THEME, normalizeAppTheme } from "@/shared/theme";
+import {
+  DEFAULT_THEME,
+  DEFAULT_WINDOW_TRANSPARENCY,
+  normalizeAppTheme,
+} from "@/shared/theme";
 import { formatFileSize, getFileManagerLabel } from "@/shared/i18n";
 import type {
   AppTheme,
@@ -45,7 +48,6 @@ import {
   MAX_UI_SCALE,
   MIN_UI_SCALE,
 } from "@/shared/zoom";
-import { AccentColorPicker, RGB_ACCENTS } from "@/shared/ui/AccentColorPicker";
 import { CurseForgeMark } from "@/shared/ui/CurseForgeMark";
 import { RangeSlider } from "@/shared/ui/RangeSlider";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
@@ -55,8 +57,6 @@ import {
   CURSEFORGE_API_KEY_QUERY_KEY,
   CURSEFORGE_CONSOLE_URL,
 } from "@/features/panel/CurseForgeApiKeySetup";
-
-const INTERFACE_ACCENTS = [DEFAULT_ACCENT_COLOR, RGB_ACCENTS[0], RGB_ACCENTS[2]];
 
 export function ProfileSettingsView() {
   const { t } = useT();
@@ -68,8 +68,8 @@ export function ProfileSettingsView() {
   const storeLanguage = useLauncherStore((s) => s.language);
   const theme = useLauncherStore((s) => s.theme);
   const setTheme = useLauncherStore((s) => s.setTheme);
-  const accentColor = useLauncherStore((s) => s.accentColor);
-  const setAccentColor = useLauncherStore((s) => s.setAccentColor);
+  const windowTransparency = useLauncherStore((s) => s.windowTransparency);
+  const setWindowTransparency = useLauncherStore((s) => s.setWindowTransparency);
   const uiScale = useLauncherStore((s) => s.uiScale);
   const zoomIn = useLauncherStore((s) => s.zoomIn);
   const zoomOut = useLauncherStore((s) => s.zoomOut);
@@ -166,7 +166,7 @@ export function ProfileSettingsView() {
     if (searchTarget?.view !== "settings") return;
     const label = document.getElementById("setting-" + searchTarget.value);
     label?.scrollIntoView({ block: "center" });
-    label?.animate([{ color: "var(--accent-text)" }, { color: "inherit" }], 1500);
+    label?.animate([{ color: "var(--tone-info)" }, { color: "inherit" }], 1500);
     useLauncherStore.setState({ searchTarget: null });
   }, [searchTarget]);
   const [removingJavaMajor, setRemovingJavaMajor] = useState<number | null>(
@@ -211,14 +211,18 @@ export function ProfileSettingsView() {
     if (!settings || hydrated) return;
     const initLang = settings.language ?? storeLanguage;
     const initTheme: AppTheme = normalizeAppTheme(settings.theme) ?? DEFAULT_THEME;
+    const initTransparency =
+      typeof settings.windowTransparency === "boolean"
+        ? settings.windowTransparency
+        : DEFAULT_WINDOW_TRANSPARENCY;
     const initPayload: UpdateSettingsInput = {
       defaultMemoryMb: settings.defaultMemoryMb,
       maxConcurrentDownloads: settings.maxConcurrentDownloads,
       closeOnLaunch: settings.closeOnLaunch,
       customJavaPath: settings.customJavaPath?.trim() || null,
       language: initLang,
-      accentColor: settings.accentColor ?? DEFAULT_ACCENT_COLOR,
       theme: initTheme,
+      windowTransparency: initTransparency,
     };
     setMemoryMb(initPayload.defaultMemoryMb);
     setDownloads(initPayload.maxConcurrentDownloads);
@@ -236,10 +240,18 @@ export function ProfileSettingsView() {
       closeOnLaunch,
       customJavaPath: javaPath.trim() || null,
       language,
-      accentColor,
       theme,
+      windowTransparency,
     }),
-    [memoryMb, downloads, closeOnLaunch, javaPath, language, accentColor, theme]
+    [
+      memoryMb,
+      downloads,
+      closeOnLaunch,
+      javaPath,
+      language,
+      theme,
+      windowTransparency,
+    ]
   );
 
   const latestPayloadRef = useRef(currentPayload);
@@ -513,7 +525,7 @@ export function ProfileSettingsView() {
         actions={
           <span
             className={`text-[11.5px] transition-colors ${
-              saveState === "saved" ? "text-accent-text/80" : "text-(color:--text-muted)/60"
+              saveState === "saved" ? "text-tone-success" : "text-(color:--text-muted)/60"
             }`}
           >
             {saveState === "saving"
@@ -678,6 +690,28 @@ export function ProfileSettingsView() {
             </div>
           </div>
 
+          {/* Window transparency */}
+          <div className="py-3.5 flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <span
+                id="setting-windowTransparencyLabel"
+                className="text-[13px] text-(color:--text-secondary)"
+              >
+                {t("windowTransparencyLabel")}
+              </span>
+              {platform?.os === "linux" && (
+                <div className="text-[11px] text-(color:--text-muted) mt-0.5">
+                  {t("windowTransparencyHintLinux")}
+                </div>
+              )}
+            </div>
+            <Switch
+              checked={windowTransparency}
+              onChange={setWindowTransparency}
+              ariaLabel={t("windowTransparencyLabel")}
+            />
+          </div>
+
           {/* Interface scale */}
           <div className="py-3.5 flex items-center justify-between gap-4">
             <span id="setting-uiScaleLabel" className="text-[13px] text-(color:--text-secondary)">{t("uiScaleLabel")}</span>
@@ -720,23 +754,6 @@ export function ProfileSettingsView() {
             </div>
           </div>
 
-          <div className="py-3.5 flex items-center justify-between gap-4">
-            <span id="setting-accentColorLabel" className="text-[13px] text-(color:--text-secondary)">{t("accentColorLabel")}</span>
-            <div className="flex items-center gap-3">
-              <span className="font-mono text-[11px] text-(color:--text-muted)">
-                {accentColor.toUpperCase()}
-              </span>
-              <AccentColorPicker
-                value={accentColor}
-                onChange={setAccentColor}
-                presets={INTERFACE_ACCENTS}
-                size="md"
-                customColorLabel={t("customAccentColor")}
-                selectColorLabel={t("selectAccentColor")}
-              />
-            </div>
-          </div>
-
           {/* Managed Eclipse Temurin Java runtimes */}
           <div className="py-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
@@ -751,7 +768,7 @@ export function ProfileSettingsView() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 @[520px]:grid-cols-2 gap-2">
+            <div data-smooth-reflow="grid" className="grid grid-cols-1 @[520px]:grid-cols-2 gap-2">
               {managedJavas.map((rt) => {
                 const isInstallingThis = installingJavaMajor === rt.major;
                 const isRemovingThis = removingJavaMajor === rt.major;
@@ -771,7 +788,7 @@ export function ProfileSettingsView() {
                         <div className="flex items-center gap-1.5">
                           <span
                             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                              rt.installed ? "bg-accent-text" : "bg-ink/22"
+                              rt.installed ? "bg-tone-success" : "bg-ink/22"
                             }`}
                           />
                           <span className="text-[12.5px] font-medium text-(color:--text-primary)">
@@ -854,7 +871,7 @@ export function ProfileSettingsView() {
                       <div className="space-y-1">
                         <div className="h-1 rounded-full bg-ink/[0.08] overflow-hidden">
                           <div
-                            className="h-full rounded-full bg-accent transition-[width] duration-200"
+                            className="h-full rounded-full bg-tone-info transition-[width] duration-200"
                             style={{
                               width: `${Math.max(4, Math.min(100, javaInstallProgress.progress))}%`,
                             }}
@@ -990,9 +1007,9 @@ export function ProfileSettingsView() {
             </div>
 
             {dataDirInfo?.restartRequired && (
-              <div className="rounded-xl bg-accent/[0.09] border border-accent-text/25 px-3 py-2 flex items-center justify-between gap-2 text-[11.5px]">
+              <div className="rounded-xl bg-tone-warn/[0.09] border border-tone-warn/25 px-3 py-2 flex items-center justify-between gap-2 text-[11.5px]">
                 <div className="min-w-0">
-                  <div className="text-accent-text font-medium">
+                  <div className="text-tone-warn font-medium">
                     {t("dataDirRestartBanner")}
                   </div>
                   <div className="text-[10.5px] font-mono text-(color:--text-muted) truncate">
@@ -1213,7 +1230,7 @@ export function ProfileSettingsView() {
               <div className="space-y-1">
                 <div className="h-1 rounded-full bg-(--bg-recessed) overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-accent transition-[width] duration-150"
+                    className="h-full rounded-full bg-tone-info transition-[width] duration-150"
                     style={{
                       width:
                         updateStatus === "installing"
@@ -1255,7 +1272,7 @@ export function ProfileSettingsView() {
               role="dialog"
               aria-modal="true"
               onClick={(e) => e.stopPropagation()}
-              className={`${MODAL_CARD} w-full max-w-[440px] max-h-[calc(100vh-32px)] overflow-y-auto rift-scroll-viewport p-4 space-y-3.5 popover-enter`}
+              className={`${MODAL_CARD} w-full max-w-[440px] max-h-full overflow-y-auto rift-scroll-viewport p-4 space-y-3.5 popover-enter`}
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
