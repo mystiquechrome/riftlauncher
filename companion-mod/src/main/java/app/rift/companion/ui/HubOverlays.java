@@ -10,7 +10,10 @@ import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -20,6 +23,7 @@ import java.util.UUID;
  * - Chat Attachment popover (Pick Screenshot / Share Modpack / Invite to Server)
  * - Confirmation Dialog modal (safe delete / remove friend)
  * - Full-screen Chat Image Lightbox modal
+ * - Profile & Friend actions dropdown (sections + stats + friend actions)
  */
 final class HubOverlays {
     private HubOverlays() {}
@@ -63,42 +67,44 @@ final class HubOverlays {
     // ---- 1. Own Status Popover ----
 
     private static void renderStatusPopover(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int accent = ctx.state.getAccentArgb();
         CompanionState.MeInfo me = ctx.state.getSnapshot().me();
         String myName = ctx.resolveOwnUsername(me);
         UUID myUuid = ctx.resolveOwnUuid(me, myName);
 
-        ctx.popoverW = 164;
-        ctx.popoverH = 148;
+        ctx.popoverW = 166;
+        ctx.popoverH = 150;
         ctx.popoverX = ctx.railX + HubContext.RAIL_W + 6;
         ctx.popoverY = ctx.islandY + ctx.islandH - ctx.popoverH - 4;
 
-        RiftUiTextures.drawWindowShadow(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
-        RiftUiTextures.drawPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH,
-                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
+        RiftUiTextures.drawMenuPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
 
         if (ctx.mc() != null) {
-            RiftUiTextures.drawPlayerHead(g, ctx.mc(), myUuid, myName, ctx.popoverX + 10, ctx.popoverY + 9, 20, me.presence(), RiftUiTextures.BG_ELEVATED);
+            RiftUiTextures.drawPlayerHead(g, ctx.mc(), myUuid, myName, ctx.popoverX + 10, ctx.popoverY + 9, 20, me.presence(), t.bgMenu());
         }
-        g.text(font, font.plainSubstrByWidth(myName, ctx.popoverW - 44), ctx.popoverX + 36, ctx.popoverY + 10, RiftUiTextures.TEXT_PRIMARY, false);
+        g.text(font, font.plainSubstrByWidth(myName, ctx.popoverW - 44), ctx.popoverX + 36, ctx.popoverY + 10, t.textPrimary(), false);
         g.text(font, Component.translatable(RiftUiTextures.presenceKey(me.presence())),
-                ctx.popoverX + 36, ctx.popoverY + 21, RiftUiTextures.presenceColor(me.presence()), false);
-        RiftUiTextures.drawHorizontalLine(g, ctx.popoverX + 8, ctx.popoverY + 35, ctx.popoverW - 16, RiftUiTextures.BORDER_SUBTLE);
+                ctx.popoverX + 36, ctx.popoverY + 21, RiftUiTextures.presenceTextColor(me.presence()), false);
+        RiftUiTextures.drawHorizontalLine(g, ctx.popoverX + 8, ctx.popoverY + 35, ctx.popoverW - 16, t.borderSubtle());
 
         int y = ctx.popoverY + 40;
         String current = me.presence() != null ? me.presence() : "in_game";
         for (String status : HubContext.STATUS_OPTIONS) {
             boolean active = status.equals(current);
-            boolean hov = ctx.isInRect(mx, my, ctx.popoverX + 6, y, ctx.popoverW - 12, 19);
+            boolean hov = ctx.isInRect(mx, my, ctx.popoverX + 5, y, ctx.popoverW - 10, 19);
             if (active || hov) {
-                RiftUiTextures.drawRect(g, ctx.popoverX + 6, y, ctx.popoverW - 12, 19,
-                        active ? RiftUiTextures.BG_SELECTED : 0x10FFFFFF);
+                RiftUiTextures.drawRoundedRect(g, ctx.popoverX + 5, y, ctx.popoverW - 10, 19, 1,
+                        active ? t.bgRowSelected() : t.inkHover());
             }
-            RiftUiTextures.drawDot(g, ctx.popoverX + 13, y + 7, 5, RiftUiTextures.presenceColor(status));
+            RiftUiTextures.drawDot(g, ctx.popoverX + 12, y + 7, 5, RiftUiTextures.presenceColor(status));
             g.text(font, Component.translatable(RiftUiTextures.presenceKey(status)),
-                    ctx.popoverX + 24, y + 6, active ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY, false);
-            ctx.popoverHitRects.add(new HubContext.HitRect(ctx.popoverX + 6, y, ctx.popoverW - 12, 19, () -> {
+                    ctx.popoverX + 23, RiftUiTextures.centerTextY(y, 19),
+                    active ? t.textPrimary() : t.textSecondary(), false);
+            if (active) {
+                RiftIcons.drawCentered(g, RiftIcons.Icon.CHECK, ctx.popoverX + ctx.popoverW - 22, y + 3, 12, 12, t.accent());
+            }
+            ctx.popoverHitRects.add(new HubContext.HitRect(ctx.popoverX + 5, y, ctx.popoverW - 10, 19, () -> {
                 ctx.playClick();
                 ctx.statusPopoverOpen = false;
                 if (ctx.requireConnected()) {
@@ -108,12 +114,15 @@ final class HubOverlays {
             y += 20;
         }
 
-        RiftUiTextures.drawHorizontalLine(g, ctx.popoverX + 8, y + 2, ctx.popoverW - 16, RiftUiTextures.BORDER_SUBTLE);
+        RiftUiTextures.drawHorizontalLine(g, ctx.popoverX + 8, y + 2, ctx.popoverW - 16, t.borderSubtle());
         int profY = y + 6;
-        boolean pHov = ctx.isInRect(mx, my, ctx.popoverX + 6, profY, ctx.popoverW - 12, 19);
-        if (pHov) RiftUiTextures.drawRect(g, ctx.popoverX + 6, profY, ctx.popoverW - 12, 19, 0x10FFFFFF);
-        g.text(font, Component.translatable("riftcompanion.profile.open_mine"), ctx.popoverX + 12, profY + 6, accent, false);
-        ctx.popoverHitRects.add(new HubContext.HitRect(ctx.popoverX + 6, profY, ctx.popoverW - 12, 19, () -> {
+        boolean pHov = ctx.isInRect(mx, my, ctx.popoverX + 5, profY, ctx.popoverW - 10, 19);
+        if (pHov) RiftUiTextures.drawRoundedRect(g, ctx.popoverX + 5, profY, ctx.popoverW - 10, 19, 1, t.inkHover());
+        RiftIcons.drawCentered(g, RiftIcons.Icon.PROFILE, ctx.popoverX + 9, profY + 3, 12, 12,
+                pHov ? t.textPrimary() : t.textSecondary());
+        g.text(font, Component.translatable("riftcompanion.profile.open_mine"),
+                ctx.popoverX + 25, RiftUiTextures.centerTextY(profY, 19), t.textPrimary(), false);
+        ctx.popoverHitRects.add(new HubContext.HitRect(ctx.popoverX + 5, profY, ctx.popoverW - 10, 19, () -> {
             ctx.playClick();
             ctx.screen.openMyProfile();
         }));
@@ -122,21 +131,19 @@ final class HubOverlays {
     // ---- 2. Scrollable & Searchable Share Friend Picker ----
 
     private static void renderShareFriendPicker(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int accent = ctx.state.getAccentArgb();
         List<CompanionState.FriendInfo> friends = ctx.state.getSortedFriends(ctx.shareFriendQuery);
 
-        ctx.popoverW = 196;
+        ctx.popoverW = 198;
         int listH = Math.min(168, Math.max(36, Math.min(7, Math.max(1, friends.size())) * 24));
         ctx.popoverH = 58 + listH + 8;
         ctx.popoverX = ctx.mainX + ctx.mainW - ctx.popoverW - 12;
         ctx.popoverY = ctx.islandY + HubContext.HEADER_H + 4;
 
-        RiftUiTextures.drawWindowShadow(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
-        RiftUiTextures.drawPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH,
-                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
+        RiftUiTextures.drawMenuPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
 
-        g.text(font, Component.translatable("riftcompanion.shots.pick_friend"), ctx.popoverX + 10, ctx.popoverY + 9, RiftUiTextures.TEXT_PRIMARY, false);
+        g.text(font, Component.translatable("riftcompanion.shots.pick_friend"), ctx.popoverX + 10, ctx.popoverY + 9, t.textPrimary(), false);
 
         // Search box frame inside popover (actual EditBox rendered by RiftHubScreen above popovers)
         ctx.pickerSearchBoxX = ctx.popoverX + 8;
@@ -144,9 +151,9 @@ final class HubOverlays {
         ctx.pickerSearchBoxW = ctx.popoverW - 16;
         ctx.pickerSearchBoxH = 21;
         boolean pFocused = ctx.pickerSearchBox != null && ctx.pickerSearchBox.isFocused();
-        RiftUiTextures.drawInputBox(g, ctx.pickerSearchBoxX, ctx.pickerSearchBoxY, ctx.pickerSearchBoxW, ctx.pickerSearchBoxH, pFocused, accent);
+        RiftUiTextures.drawInputBox(g, ctx.pickerSearchBoxX, ctx.pickerSearchBoxY, ctx.pickerSearchBoxW, ctx.pickerSearchBoxH, pFocused);
         RiftIcons.drawCentered(g, RiftIcons.Icon.SEARCH, ctx.pickerSearchBoxX + 2, ctx.pickerSearchBoxY, 15, ctx.pickerSearchBoxH,
-                pFocused ? accent : RiftUiTextures.TEXT_MUTED);
+                pFocused ? t.textPrimary() : t.textMuted());
         if (ctx.pickerSearchBox != null) {
             ctx.pickerSearchBox.setX(ctx.pickerSearchBoxX + 18);
             ctx.pickerSearchBox.setY(RiftUiTextures.centerTextY(ctx.pickerSearchBoxY, ctx.pickerSearchBoxH));
@@ -158,7 +165,7 @@ final class HubOverlays {
         int listBottom = listTop + listH;
 
         if (friends.isEmpty()) {
-            g.text(font, Component.translatable("riftcompanion.chats.empty_friends"), ctx.popoverX + 10, listTop + 8, RiftUiTextures.TEXT_MUTED, false);
+            g.text(font, Component.translatable("riftcompanion.chats.empty_friends"), ctx.popoverX + 10, listTop + 8, t.textMuted(), false);
             return;
         }
 
@@ -178,13 +185,14 @@ final class HubOverlays {
             int cH = Math.min(y + 21, listBottom) - cTop;
             boolean hov = cH > 0 && ctx.isInRect(mx, my, ctx.popoverX + 6, cTop, rowW, cH);
             if (hov) {
-                RiftUiTextures.drawRect(g, ctx.popoverX + 6, y, rowW, 21, RiftUiTextures.BG_SELECTED);
+                RiftUiTextures.drawRoundedRect(g, ctx.popoverX + 6, y, rowW, 21, 1, t.bgRowHover());
             }
             if (ctx.mc() != null) {
                 RiftUiTextures.drawPlayerHead(g, ctx.mc(), f.parsedUuid(), f.username(), ctx.popoverX + 10, y + 3, 15, f.presence(),
-                        hov ? RiftUiTextures.BG_SELECTED : RiftUiTextures.BG_ELEVATED);
+                        hov ? t.bgRowHover() : t.bgMenu());
             }
-            RiftUiTextures.drawTextCenteredY(g, font, font.plainSubstrByWidth(f.username(), rowW - 36), ctx.popoverX + 31, y, 21, RiftUiTextures.TEXT_PRIMARY);
+            RiftUiTextures.drawTextCenteredY(g, font, font.plainSubstrByWidth(f.username(), rowW - 36),
+                    ctx.popoverX + 31, y, 21, t.textPrimary());
 
             if (cH > 0) {
                 ctx.popoverHitRects.add(new HubContext.HitRect(ctx.popoverX + 6, cTop, rowW, cH, () -> {
@@ -239,8 +247,8 @@ final class HubOverlays {
     // ---- 3. Chat Attachment Popover (Menu / Screenshots / Modpacks) ----
 
     private static void renderAttachPopover(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int accent = ctx.state.getAccentArgb();
         CompanionState.FriendInfo friend = ctx.state.findFriend(ctx.selectedPeerId);
         if (friend == null) {
             ctx.attachPopoverOpen = false;
@@ -248,20 +256,18 @@ final class HubOverlays {
         }
 
         if (ctx.attachSubMode == HubContext.AttachSubMode.MENU) {
-            ctx.popoverW = 178;
+            ctx.popoverW = 180;
             ctx.popoverH = 92;
             ctx.popoverX = ctx.mainX + 10;
             ctx.popoverY = ctx.chatBoxY - ctx.popoverH - 6;
 
-            RiftUiTextures.drawWindowShadow(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
-            RiftUiTextures.drawPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH,
-                    RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
+            RiftUiTextures.drawMenuPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
 
             int y = ctx.popoverY + 8;
             drawAttachMenuRow(ctx, g, ctx.popoverX + 6, y, ctx.popoverW - 12,
                     RiftIcons.Icon.SCREENSHOTS,
                     Component.translatable("riftcompanion.chats.attach_shot").getString(),
-                    true, accent, mx, my, () -> {
+                    true, mx, my, () -> {
                         ctx.attachSubMode = HubContext.AttachSubMode.SCREENSHOTS;
                         ctx.attachScroll = 0;
                     });
@@ -270,7 +276,7 @@ final class HubOverlays {
             drawAttachMenuRow(ctx, g, ctx.popoverX + 6, y, ctx.popoverW - 12,
                     RiftIcons.Icon.MODPACK,
                     Component.translatable("riftcompanion.chats.attach_pack").getString(),
-                    !ctx.state.getSnapshot().packs().isEmpty(), accent, mx, my, () -> {
+                    !ctx.state.getSnapshot().packs().isEmpty(), mx, my, () -> {
                         ctx.attachSubMode = HubContext.AttachSubMode.MODPACKS;
                         ctx.attachScroll = 0;
                     });
@@ -280,7 +286,7 @@ final class HubOverlays {
             drawAttachMenuRow(ctx, g, ctx.popoverX + 6, y, ctx.popoverW - 12,
                     RiftIcons.Icon.GLOBE,
                     Component.translatable("riftcompanion.chats.attach_invite").getString(),
-                    serverAddr != null, accent, mx, my, () -> {
+                    serverAddr != null, mx, my, () -> {
                         ctx.closePopovers();
                         ctx.sendServerInvite(friend.id(), friend.username());
                     });
@@ -294,10 +300,7 @@ final class HubOverlays {
             ctx.popoverX = ctx.mainX + 10;
             ctx.popoverY = ctx.chatBoxY - ctx.popoverH - 6;
 
-            RiftUiTextures.drawWindowShadow(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
-            RiftUiTextures.drawPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH,
-                    RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
-
+            RiftUiTextures.drawMenuPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
             renderAttachPopoverHeader(ctx, g, Component.translatable("riftcompanion.chats.attach_shot").getString(), mx, my);
 
             int gridTop = ctx.popoverY + 28;
@@ -306,7 +309,7 @@ final class HubOverlays {
 
             if (shots.isEmpty()) {
                 RiftUiTextures.drawTextCentered(g, font, Component.translatable("riftcompanion.shots.none"),
-                        ctx.popoverX, gridTop, ctx.popoverW, gridH, RiftUiTextures.TEXT_MUTED);
+                        ctx.popoverX, gridTop, ctx.popoverW, gridH, t.textMuted());
                 return;
             }
 
@@ -333,19 +336,19 @@ final class HubOverlays {
                 int cTop = Math.max(cy, gridTop);
                 int cH = Math.min(cy + cellH, gridBottom) - cTop;
                 boolean hov = cH > 0 && ctx.isInRect(mx, my, cx, cTop, cellW, cH);
-                RiftUiTextures.drawPanel(g, cx, cy, cellW, cellH,
-                        hov ? RiftUiTextures.BG_SELECTED : RiftUiTextures.BG_CARD,
-                        hov ? RiftUiTextures.withAlpha(accent, 0x99) : RiftUiTextures.BORDER_SUBTLE);
-                RiftUiTextures.drawRect(g, cx + 2, cy + 2, cellW - 4, thumbH, RiftUiTextures.BG_RECESSED);
+                int cardBg = hov ? t.bgCardHover() : t.bgCard();
+                RiftUiTextures.drawRoundedRect(g, cx, cy, cellW, cellH, 1, cardBg);
+                RiftUiTextures.drawRoundedRect(g, cx + 2, cy + 2, cellW - 4, thumbH, 1, t.bgRecessed());
 
                 ScreenshotGalleryManager.LoadedTex tex = ctx.gallery.getOrRequestThumbnail(ctx.mc(), item);
                 if (tex != null) {
                     g.blit(RenderPipelines.GUI_TEXTURED, tex.id(),
                             cx + 2, cy + 2, 0, 0, cellW - 4, thumbH,
                             tex.width(), tex.height(), tex.width(), tex.height(), 0xFFFFFFFF);
+                    RiftUiTextures.drawCornerNotches(g, cx + 2, cy + 2, cellW - 4, thumbH, 1, cardBg);
                 }
                 g.text(font, font.plainSubstrByWidth(item.formattedTime(), cellW - 6),
-                        cx + 4, cy + thumbH + 4, RiftUiTextures.TEXT_MUTED, false);
+                        cx + 4, cy + thumbH + 4, t.textMuted(), false);
 
                 if (cH > 0) {
                     ctx.popoverHitRects.add(new HubContext.HitRect(cx, cTop, cellW, cH, () -> {
@@ -386,10 +389,7 @@ final class HubOverlays {
         ctx.popoverX = ctx.mainX + 10;
         ctx.popoverY = ctx.chatBoxY - ctx.popoverH - 6;
 
-        RiftUiTextures.drawWindowShadow(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
-        RiftUiTextures.drawPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH,
-                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
-
+        RiftUiTextures.drawMenuPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
         renderAttachPopoverHeader(ctx, g, Component.translatable("riftcompanion.chats.attach_pack").getString(), mx, my);
 
         int listTop = ctx.popoverY + 28;
@@ -409,13 +409,11 @@ final class HubOverlays {
             int cTop = Math.max(y, listTop);
             int cH = Math.min(y + 24, listBottom) - cTop;
             boolean hov = cH > 0 && ctx.isInRect(mx, my, ctx.popoverX + 7, cTop, rowW, cH);
-            RiftUiTextures.drawPanel(g, ctx.popoverX + 7, y, rowW, 24,
-                    hov ? RiftUiTextures.BG_SELECTED : RiftUiTextures.BG_CARD,
-                    hov ? RiftUiTextures.withAlpha(accent, 0x88) : RiftUiTextures.BORDER_SUBTLE);
-            RiftIcons.draw(g, RiftIcons.Icon.MODPACK, ctx.popoverX + 12, y + 6, 12, accent);
-            g.text(font, font.plainSubstrByWidth(p.name(), rowW - 32), ctx.popoverX + 28, y + 4, RiftUiTextures.TEXT_PRIMARY, false);
+            RiftUiTextures.drawRoundedRect(g, ctx.popoverX + 7, y, rowW, 24, 1, hov ? t.bgCardHover() : t.bgCard());
+            RiftIcons.draw(g, RiftIcons.Icon.MODPACK, ctx.popoverX + 12, y + 6, 12, t.accent());
+            g.text(font, font.plainSubstrByWidth(p.name(), rowW - 32), ctx.popoverX + 28, y + 4, t.textPrimary(), false);
             g.text(font, font.plainSubstrByWidth(p.mcVersion() + " · " + HubContext.capitalize(p.loader()), rowW - 32),
-                    ctx.popoverX + 28, y + 14, RiftUiTextures.TEXT_MUTED, false);
+                    ctx.popoverX + 28, y + 14, t.textMuted(), false);
 
             if (cH > 0) {
                 ctx.popoverHitRects.add(new HubContext.HitRect(ctx.popoverX + 7, cTop, rowW, cH, () -> {
@@ -435,18 +433,19 @@ final class HubOverlays {
     }
 
     private static void renderAttachPopoverHeader(HubContext ctx, GuiGraphicsExtractor g, String title, int mx, int my) {
+        RiftTheme t = ctx.theme();
         int bx = ctx.popoverX + 6;
         int by = ctx.popoverY + 5;
         boolean bHov = ctx.isInRect(mx, my, bx, by, 16, 16);
-        if (bHov) RiftUiTextures.drawRect(g, bx, by, 16, 16, RiftUiTextures.BG_SELECTED);
-        RiftIcons.draw(g, RiftIcons.Icon.BACK, bx + 3, by + 3, 10, RiftUiTextures.TEXT_PRIMARY);
+        if (bHov) RiftUiTextures.drawRoundedRect(g, bx, by, 16, 16, 1, t.inkHover());
+        RiftIcons.draw(g, RiftIcons.Icon.BACK, bx + 3, by + 3, 10, t.textPrimary());
         ctx.popoverHitRects.add(new HubContext.HitRect(bx, by, 16, 16, () -> {
             ctx.playClick();
             ctx.attachSubMode = HubContext.AttachSubMode.MENU;
             ctx.attachScroll = 0;
         }));
-        g.text(ctx.font(), title, bx + 20, by + 4, RiftUiTextures.TEXT_PRIMARY, false);
-        RiftUiTextures.drawHorizontalLine(g, ctx.popoverX + 6, ctx.popoverY + 24, ctx.popoverW - 12, RiftUiTextures.BORDER_SUBTLE);
+        g.text(ctx.font(), title, bx + 20, by + 4, t.textPrimary(), false);
+        RiftUiTextures.drawHorizontalLine(g, ctx.popoverX + 6, ctx.popoverY + 24, ctx.popoverW - 12, t.borderSubtle());
     }
 
     private static void drawAttachMenuRow(
@@ -458,19 +457,19 @@ final class HubOverlays {
             RiftIcons.Icon icon,
             String label,
             boolean enabled,
-            int accent,
             int mx,
             int my,
             Runnable onClick
     ) {
+        RiftTheme t = ctx.theme();
         boolean hov = enabled && ctx.isInRect(mx, my, x, y, w, 22);
         if (hov) {
-            RiftUiTextures.drawRect(g, x, y, w, 22, RiftUiTextures.BG_SELECTED);
+            RiftUiTextures.drawRoundedRect(g, x, y, w, 22, 1, t.bgRowHover());
         }
         RiftIcons.draw(g, icon, x + 6, y + 5, 12,
-                !enabled ? RiftUiTextures.TEXT_SUBTLE : (hov ? accent : RiftUiTextures.TEXT_SECONDARY));
-        g.text(ctx.font(), ctx.font().plainSubstrByWidth(label, w - 28), x + 24, y + 7,
-                !enabled ? RiftUiTextures.TEXT_SUBTLE : (hov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY), false);
+                !enabled ? t.textSubtle() : (hov ? t.textPrimary() : t.textSecondary()));
+        g.text(ctx.font(), ctx.font().plainSubstrByWidth(label, w - 28), x + 24, RiftUiTextures.centerTextY(y, 22),
+                !enabled ? t.textSubtle() : (hov ? t.textPrimary() : t.textSecondary()), false);
         ctx.popoverHitRects.add(new HubContext.HitRect(x, y, w, 22, () -> {
             ctx.playClick();
             if (enabled) {
@@ -484,72 +483,94 @@ final class HubOverlays {
     // ---- 4. Full-size Chat Image Lightbox Modal ----
 
     private static void renderChatImageLightbox(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        RiftUiTextures.drawRect(g, 0, 0, ctx.vWidth, ctx.vHeight, 0xB809090B);
-
-        ctx.modalW = Math.min(ctx.winW - 36, 560);
-        ctx.modalH = Math.min(ctx.winH - 28, 360);
-        ctx.modalX = (ctx.vWidth - ctx.modalW) / 2;
-        ctx.modalY = (ctx.vHeight - ctx.modalH) / 2;
-
-        RiftUiTextures.drawWindowShadow(g, ctx.modalX, ctx.modalY, ctx.modalW, ctx.modalH);
-        RiftUiTextures.drawPanel(g, ctx.modalX, ctx.modalY, ctx.modalW, ctx.modalH,
-                RiftUiTextures.BG_PANEL, RiftUiTextures.BORDER_STRONG);
-
-        // Close button top-right
-        int cx = ctx.modalX + ctx.modalW - 24;
-        int cy = ctx.modalY + 6;
-        boolean cHov = ctx.isInRect(mx, my, cx, cy, 18, 18);
-        RiftUiTextures.drawPanel(g, cx, cy, 18, 18,
-                cHov ? RiftUiTextures.BG_SELECTED : RiftUiTextures.BG_CONTROL, RiftUiTextures.BORDER_SUBTLE);
-        RiftIcons.draw(g, RiftIcons.Icon.CLOSE, cx + 4, cy + 4, 10, RiftUiTextures.TEXT_PRIMARY);
-        ctx.modalHitRects.add(new HubContext.HitRect(cx, cy, 18, 18, () -> {
-            ctx.playClick();
-            ctx.chatLightboxImageUrl = null;
-        }));
-
-        int stageX = ctx.modalX + 8;
-        int stageY = ctx.modalY + 28;
-        int stageW = ctx.modalW - 16;
-        int stageH = ctx.modalH - 36;
-        RiftUiTextures.drawPanel(g, stageX, stageY, stageW, stageH, RiftUiTextures.BG_RECESSED, RiftUiTextures.BORDER_SUBTLE);
+        RiftUiTextures.drawRect(g, 0, 0, ctx.vWidth, ctx.vHeight, t.modalBackdrop());
 
         ChatImageCache.LoadedTex tex = ctx.chatImages.getOrRequestFull(ctx.mc(), ctx.chatLightboxImageUrl);
+        int closeSize = 17;
+
         if (tex != null && tex.width() > 0 && tex.height() > 0) {
-            int pad = 6;
-            double ratio = Math.min((double) (stageW - pad * 2) / tex.width(), (double) (stageH - pad * 2) / tex.height());
+            int frame = 3;
+            int maxModalW = Math.max(80, Math.min(ctx.vWidth - 28, ctx.winW - 24));
+            int maxModalH = Math.max(64, Math.min(ctx.vHeight - 28, ctx.winH - 20));
+            int maxImgW = Math.max(48, maxModalW - frame * 2);
+            int maxImgH = Math.max(48, maxModalH - frame * 2);
+
+            double ratio = Math.min((double) maxImgW / tex.width(), (double) maxImgH / tex.height());
+            ratio = Math.min(ratio, 3.0);
             int dw = Math.max(16, (int) Math.round(tex.width() * ratio));
             int dh = Math.max(16, (int) Math.round(tex.height() * ratio));
-            int dx = stageX + (stageW - dw) / 2;
-            int dy = stageY + (stageH - dh) / 2;
+
+            ctx.modalW = Math.max(dw + frame * 2, closeSize + frame * 2 + 8);
+            ctx.modalH = Math.max(dh + frame * 2, closeSize + frame * 2 + 8);
+            ctx.modalX = (ctx.vWidth - ctx.modalW) / 2;
+            ctx.modalY = (ctx.vHeight - ctx.modalH) / 2;
+
+            RiftUiTextures.drawModalPanel(g, ctx.modalX, ctx.modalY, ctx.modalW, ctx.modalH);
+
+            int dx = ctx.modalX + (ctx.modalW - dw) / 2;
+            int dy = ctx.modalY + (ctx.modalH - dh) / 2;
             g.blit(RenderPipelines.GUI_TEXTURED, tex.id(),
                     dx, dy, 0, 0, dw, dh, tex.width(), tex.height(), tex.width(), tex.height(), 0xFFFFFFFF);
+            RiftUiTextures.drawCornerNotches(g, dx, dy, dw, dh, 1, t.bgElevated());
+
+            // Floating close pill over top-right corner of image (no empty header bar)
+            int cx = ctx.modalX + ctx.modalW - frame - closeSize - 4;
+            int cy = ctx.modalY + frame + 4;
+            boolean cHov = ctx.isInRect(mx, my, cx, cy, closeSize, closeSize);
+            RiftUiTextures.drawRoundedPanel(
+                    g, cx, cy, closeSize, closeSize, 1,
+                    cHov ? 0xD8141414 : 0x94141414,
+                    cHov ? 0x48FFFFFF : 0x24FFFFFF
+            );
+            RiftIcons.drawCompactCentered(g, RiftIcons.Icon.CLOSE, cx, cy, closeSize, closeSize,
+                    cHov ? 0xFFFFFFFF : 0xD8FFFFFF);
+            ctx.modalHitRects.add(new HubContext.HitRect(cx, cy, closeSize, closeSize, () -> {
+                ctx.playClick();
+                ctx.chatLightboxImageUrl = null;
+            }));
         } else {
-            RiftUiTextures.drawTextCentered(g, font, Component.translatable("riftcompanion.chats.loading_image"),
-                    stageX, stageY, stageW, stageH, RiftUiTextures.TEXT_MUTED);
+            String loadingTxt = Component.translatable("riftcompanion.chats.loading_image").getString();
+            ctx.modalW = Math.max(124, RiftUiTextures.visualTextWidth(font, loadingTxt) + 46);
+            ctx.modalH = 34;
+            ctx.modalX = (ctx.vWidth - ctx.modalW) / 2;
+            ctx.modalY = (ctx.vHeight - ctx.modalH) / 2;
+
+            RiftUiTextures.drawModalPanel(g, ctx.modalX, ctx.modalY, ctx.modalW, ctx.modalH);
+            RiftUiTextures.drawTextCenteredY(g, font, loadingTxt, ctx.modalX + 12, ctx.modalY, ctx.modalH, t.textMuted());
+
+            int cx = ctx.modalX + ctx.modalW - closeSize - 8;
+            int cy = ctx.modalY + (ctx.modalH - closeSize) / 2;
+            boolean cHov = ctx.isInRect(mx, my, cx, cy, closeSize, closeSize);
+            RiftUiTextures.drawStyledButton(g, cx, cy, closeSize, closeSize, RiftUiTextures.ButtonStyle.GHOST, true, cHov);
+            RiftIcons.drawCompactCentered(g, RiftIcons.Icon.CLOSE, cx, cy, closeSize, closeSize,
+                    cHov ? t.textPrimary() : t.textSecondary());
+            ctx.modalHitRects.add(new HubContext.HitRect(cx, cy, closeSize, closeSize, () -> {
+                ctx.playClick();
+                ctx.chatLightboxImageUrl = null;
+            }));
         }
     }
 
     // ---- 5. Centered Confirmation Dialog Modal ----
 
     private static void renderConfirmDialog(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
         HubContext.ConfirmDialog dlg = ctx.confirmDialog;
-        int accent = ctx.state.getAccentArgb();
 
-        RiftUiTextures.drawRect(g, 0, 0, ctx.vWidth, ctx.vHeight, 0x9C09090B);
+        RiftUiTextures.drawRect(g, 0, 0, ctx.vWidth, ctx.vHeight, t.modalBackdrop());
 
         ctx.modalW = 248;
         ctx.modalH = 104;
         ctx.modalX = (ctx.vWidth - ctx.modalW) / 2;
         ctx.modalY = (ctx.vHeight - ctx.modalH) / 2;
 
-        RiftUiTextures.drawWindowShadow(g, ctx.modalX, ctx.modalY, ctx.modalW, ctx.modalH);
-        RiftUiTextures.drawPanel(g, ctx.modalX, ctx.modalY, ctx.modalW, ctx.modalH,
-                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_STRONG);
+        RiftUiTextures.drawModalPanel(g, ctx.modalX, ctx.modalY, ctx.modalW, ctx.modalH);
 
-        g.text(font, dlg.title(), ctx.modalX + 14, ctx.modalY + 13, RiftUiTextures.TEXT_PRIMARY, false);
-        g.textWithWordWrap(font, Component.literal(dlg.body()), ctx.modalX + 14, ctx.modalY + 30, ctx.modalW - 28, RiftUiTextures.TEXT_SECONDARY);
+        g.text(font, dlg.title(), ctx.modalX + 14, ctx.modalY + 13, t.textPrimary(), false);
+        g.textWithWordWrap(font, Component.literal(dlg.body()), ctx.modalX + 14, ctx.modalY + 30, ctx.modalW - 28, t.textSecondary(), false);
 
         int btnY = ctx.modalY + ctx.modalH - 30;
         String cancelTxt = Component.translatable("riftcompanion.confirm.cancel").getString();
@@ -561,9 +582,9 @@ final class HubOverlays {
         int cancelX = okX - cancelW - 6;
 
         boolean cancelHov = ctx.isInRect(mx, my, cancelX, btnY, cancelW, 19);
-        RiftUiTextures.drawButtonBox(g, cancelX, btnY, cancelW, 19, false, true, cancelHov, accent);
+        RiftUiTextures.drawStyledButton(g, cancelX, btnY, cancelW, 19, RiftUiTextures.ButtonStyle.SECONDARY, true, cancelHov);
         RiftUiTextures.drawTextCentered(g, font, cancelTxt, cancelX, btnY, cancelW, 19,
-                cancelHov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY);
+                cancelHov ? t.textPrimary() : t.textSecondary());
         ctx.modalHitRects.add(new HubContext.HitRect(cancelX, btnY, cancelW, 19, () -> {
             ctx.playClick();
             ctx.confirmDialog = null;
@@ -571,12 +592,11 @@ final class HubOverlays {
 
         boolean okHov = ctx.isInRect(mx, my, okX, btnY, okW, 19);
         if (dlg.danger()) {
-            RiftUiTextures.drawPanel(g, okX, btnY, okW, 19,
-                    okHov ? RiftUiTextures.COLOR_DANGER_HOV : RiftUiTextures.COLOR_DANGER, 0);
-            RiftUiTextures.drawTextCentered(g, font, okTxt, okX, btnY, okW, 19, RiftUiTextures.TEXT_PRIMARY);
+            RiftUiTextures.drawStyledButton(g, okX, btnY, okW, 19, RiftUiTextures.ButtonStyle.DANGER, true, okHov);
+            RiftUiTextures.drawTextCentered(g, font, okTxt, okX, btnY, okW, 19, t.onDanger());
         } else {
-            RiftUiTextures.drawButtonBox(g, okX, btnY, okW, 19, true, true, okHov, accent);
-            RiftUiTextures.drawTextCentered(g, font, okTxt, okX, btnY, okW, 19, RiftUiTextures.contrastText(accent));
+            RiftUiTextures.drawStyledButton(g, okX, btnY, okW, 19, RiftUiTextures.ButtonStyle.PRIMARY, true, okHov);
+            RiftUiTextures.drawTextCentered(g, font, okTxt, okX, btnY, okW, 19, t.onAccent());
         }
         ctx.modalHitRects.add(new HubContext.HitRect(okX, btnY, okW, 19, () -> {
             ctx.playClick();
@@ -591,31 +611,29 @@ final class HubOverlays {
     // ---- 6. Wall Composer Attachment Popover (Screenshots / Modpacks) ----
 
     private static void renderWallAttachPopover(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int accent = ctx.state.getAccentArgb();
         ctx.popoverW = Math.min(270, ctx.mainW - 24);
         ctx.popoverH = 176;
         ctx.popoverX = ctx.mainX + (ctx.mainW - ctx.popoverW) / 2;
         ctx.popoverY = ctx.islandY + (ctx.islandH - ctx.popoverH) / 2;
 
-        RiftUiTextures.drawWindowShadow(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
-        RiftUiTextures.drawPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH,
-                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
+        RiftUiTextures.drawMenuPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
 
         String title = ctx.wallAttachSubMode == HubContext.AttachSubMode.SCREENSHOTS
                 ? Component.translatable("riftcompanion.profile.attach_shot").getString()
                 : Component.translatable("riftcompanion.profile.attach_pack").getString();
-        g.text(font, title, ctx.popoverX + 10, ctx.popoverY + 8, RiftUiTextures.TEXT_PRIMARY, false);
+        g.text(font, title, ctx.popoverX + 10, ctx.popoverY + 8, t.textPrimary(), false);
 
         int closeX = ctx.popoverX + ctx.popoverW - 20;
         boolean cHov = ctx.isInRect(mx, my, closeX, ctx.popoverY + 4, 16, 16);
-        if (cHov) RiftUiTextures.drawRect(g, closeX, ctx.popoverY + 4, 16, 16, RiftUiTextures.BG_SELECTED);
-        RiftIcons.draw(g, RiftIcons.Icon.CLOSE, closeX + 3, ctx.popoverY + 7, 10, RiftUiTextures.TEXT_MUTED);
+        if (cHov) RiftUiTextures.drawRoundedRect(g, closeX, ctx.popoverY + 4, 16, 16, 1, t.inkHover());
+        RiftIcons.draw(g, RiftIcons.Icon.CLOSE, closeX + 3, ctx.popoverY + 7, 10, cHov ? t.textPrimary() : t.textMuted());
         ctx.popoverHitRects.add(new HubContext.HitRect(closeX, ctx.popoverY + 4, 16, 16, () -> {
             ctx.playClick();
             ctx.wallAttachPopoverOpen = false;
         }));
-        RiftUiTextures.drawHorizontalLine(g, ctx.popoverX + 6, ctx.popoverY + 23, ctx.popoverW - 12, RiftUiTextures.BORDER_SUBTLE);
+        RiftUiTextures.drawHorizontalLine(g, ctx.popoverX + 6, ctx.popoverY + 23, ctx.popoverW - 12, t.borderSubtle());
 
         int listTop = ctx.popoverY + 27;
         int listBottom = ctx.popoverY + ctx.popoverH - 6;
@@ -625,7 +643,7 @@ final class HubOverlays {
             List<ScreenshotGalleryManager.ShotItem> shots = ctx.gallery.getItems();
             if (shots.isEmpty()) {
                 RiftUiTextures.drawTextCentered(g, font, Component.translatable("riftcompanion.shots.none"),
-                        ctx.popoverX, listTop, ctx.popoverW, listH, RiftUiTextures.TEXT_MUTED);
+                        ctx.popoverX, listTop, ctx.popoverW, listH, t.textMuted());
                 return;
             }
             int cols = 2;
@@ -648,17 +666,18 @@ final class HubOverlays {
                 int cTop = Math.max(cy, listTop);
                 int cH = Math.min(cy + cellH, listBottom) - cTop;
                 boolean hov = cH > 0 && ctx.isInRect(mx, my, cx, cTop, cellW, cH);
-                RiftUiTextures.drawPanel(g, cx, cy, cellW, cellH,
-                        hov ? RiftUiTextures.BG_SELECTED : RiftUiTextures.BG_CARD,
-                        hov ? RiftUiTextures.withAlpha(accent, 0x99) : RiftUiTextures.BORDER_SUBTLE);
+                int cardBg = hov ? t.bgCardHover() : t.bgCard();
+                RiftUiTextures.drawRoundedRect(g, cx, cy, cellW, cellH, 1, cardBg);
+                RiftUiTextures.drawRoundedRect(g, cx + 2, cy + 2, cellW - 4, thumbH, 1, t.bgRecessed());
                 ScreenshotGalleryManager.LoadedTex tex = ctx.gallery.getOrRequestThumbnail(ctx.mc(), item);
                 if (tex != null) {
                     g.blit(RenderPipelines.GUI_TEXTURED, tex.id(),
                             cx + 2, cy + 2, 0, 0, cellW - 4, thumbH,
                             tex.width(), tex.height(), tex.width(), tex.height(), 0xFFFFFFFF);
+                    RiftUiTextures.drawCornerNotches(g, cx + 2, cy + 2, cellW - 4, thumbH, 1, cardBg);
                 }
                 g.text(font, font.plainSubstrByWidth(item.formattedTime(), cellW - 6),
-                        cx + 4, cy + thumbH + 4, RiftUiTextures.TEXT_MUTED, false);
+                        cx + 4, cy + thumbH + 4, t.textMuted(), false);
                 if (cH > 0) {
                     ctx.popoverHitRects.add(new HubContext.HitRect(cx, cTop, cellW, cH, () -> {
                         ctx.playClick();
@@ -674,7 +693,7 @@ final class HubOverlays {
             List<CompanionState.PackInfo> packs = ctx.state.getSnapshot().packs();
             if (packs.isEmpty()) {
                 RiftUiTextures.drawTextCentered(g, font, Component.translatable("riftcompanion.pack.no_shared"),
-                        ctx.popoverX, listTop, ctx.popoverW, listH, RiftUiTextures.TEXT_MUTED);
+                        ctx.popoverX, listTop, ctx.popoverW, listH, t.textMuted());
                 return;
             }
             int rowH = 26;
@@ -691,11 +710,10 @@ final class HubOverlays {
                 int cTop = Math.max(y, listTop);
                 int cH = Math.min(y + 21, listBottom) - cTop;
                 boolean hov = cH > 0 && ctx.isInRect(mx, my, ctx.popoverX + 8, cTop, rowW, cH);
-                RiftUiTextures.drawPanel(g, ctx.popoverX + 8, y, rowW, 21,
-                        hov ? RiftUiTextures.BG_SELECTED : RiftUiTextures.BG_CARD, RiftUiTextures.BORDER_SUBTLE);
-                RiftIcons.drawCentered(g, RiftIcons.Icon.MODPACK, ctx.popoverX + 10, y, 15, 21, accent);
+                RiftUiTextures.drawRoundedRect(g, ctx.popoverX + 8, y, rowW, 21, 1, hov ? t.bgCardHover() : t.bgCard());
+                RiftIcons.drawCentered(g, RiftIcons.Icon.MODPACK, ctx.popoverX + 10, y, 15, 21, t.accent());
                 RiftUiTextures.drawTextCenteredY(g, font, font.plainSubstrByWidth(p.name() + " · " + p.mcVersion(), rowW - 28),
-                        ctx.popoverX + 27, y, 21, RiftUiTextures.TEXT_PRIMARY);
+                        ctx.popoverX + 27, y, 21, t.textPrimary());
                 if (cH > 0) {
                     ctx.popoverHitRects.add(new HubContext.HitRect(ctx.popoverX + 8, cTop, rowW, cH, () -> {
                         ctx.playClick();
@@ -710,27 +728,25 @@ final class HubOverlays {
         }
     }
 
-    // ---- 8. In-Game Profile Editor Modal (Bio, Banner Preset, Presence) ----
+    // ---- 7. In-Game Profile Editor Modal (Bio, Banner Preset, Presence) ----
 
     private static void renderProfileEditorModal(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int accent = ctx.state.getAccentArgb();
 
-        RiftUiTextures.drawRect(g, 0, 0, ctx.vWidth, ctx.vHeight, 0x9C09090B);
+        RiftUiTextures.drawRect(g, 0, 0, ctx.vWidth, ctx.vHeight, t.modalBackdrop());
 
         ctx.modalW = 268;
-        ctx.modalH = 176;
+        ctx.modalH = 186;
         ctx.modalX = (ctx.vWidth - ctx.modalW) / 2;
         ctx.modalY = (ctx.vHeight - ctx.modalH) / 2;
 
-        RiftUiTextures.drawWindowShadow(g, ctx.modalX, ctx.modalY, ctx.modalW, ctx.modalH);
-        RiftUiTextures.drawPanel(g, ctx.modalX, ctx.modalY, ctx.modalW, ctx.modalH,
-                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_STRONG);
+        RiftUiTextures.drawModalPanel(g, ctx.modalX, ctx.modalY, ctx.modalW, ctx.modalH);
 
         g.text(font, Component.translatable("riftcompanion.profile.edit_tooltip"),
-                ctx.modalX + 12, ctx.modalY + 10, RiftUiTextures.TEXT_PRIMARY, false);
+                ctx.modalX + 12, ctx.modalY + 10, t.textPrimary(), false);
 
-        // Live mini banner preview
+        // Live dissolving mini banner preview
         int prevBannerColor = 0xFF3D6B4F;
         for (HubContext.BannerPreset bp : HubContext.BANNER_PRESETS) {
             if (bp.id().equals(ctx.editBannerPreset)) {
@@ -738,58 +754,68 @@ final class HubOverlays {
                 break;
             }
         }
-        int py = ctx.modalY + 25;
-        RiftUiTextures.drawPanel(g, ctx.modalX + 12, py, ctx.modalW - 24, 22, RiftUiTextures.BG_RECESSED, RiftUiTextures.BORDER_SUBTLE);
-        g.fillGradient(ctx.modalX + 13, py + 1, ctx.modalX + ctx.modalW - 13, py + 21,
-                RiftUiTextures.withAlpha(prevBannerColor, 0xDD), RiftUiTextures.withAlpha(prevBannerColor, 0x44));
-        g.text(font, ctx.resolveOwnUsername(ctx.state.getSnapshot().me()), ctx.modalX + 18, py + 7, RiftUiTextures.TEXT_PRIMARY, false);
+        int py = ctx.modalY + 24;
+        int prevW = ctx.modalW - 24;
+        int prevH = 30;
+        RiftUiTextures.drawRoundedRect(g, ctx.modalX + 12, py, prevW, prevH, 2, t.bgPanel());
+        RiftUiTextures.drawDissolvingBanner(g, ctx.modalX + 12, py, prevW, 18, 12, prevBannerColor, t.bgElevated(), true);
+        RiftUiTextures.drawTopCornerNotches(g, ctx.modalX + 12, py, prevW, 2, t.bgElevated());
+        g.text(font, ctx.resolveOwnUsername(ctx.state.getSnapshot().me()), ctx.modalX + 18, py + 8,
+                t.light() ? 0xFF1C1C1C : 0xFFECECEC, false);
 
         // Banner color preset swatches
-        int swY = py + 28;
-        g.text(font, Component.translatable("riftcompanion.profile.banner_color"), ctx.modalX + 12, swY, RiftUiTextures.TEXT_MUTED, false);
+        int swY = py + prevH + 5;
+        g.text(font, Component.translatable("riftcompanion.profile.banner_color"), ctx.modalX + 12, swY, t.textMuted(), false);
         swY += 11;
         int swGap = 5;
-        int swW = (ctx.modalW - 24 - swGap * (HubContext.BANNER_PRESETS.length - 1)) / HubContext.BANNER_PRESETS.length;
+        int swW = (prevW - swGap * (HubContext.BANNER_PRESETS.length - 1)) / HubContext.BANNER_PRESETS.length;
         for (int i = 0; i < HubContext.BANNER_PRESETS.length; i++) {
             HubContext.BannerPreset bp = HubContext.BANNER_PRESETS[i];
             int sx = ctx.modalX + 12 + i * (swW + swGap);
             boolean active = bp.id().equals(ctx.editBannerPreset);
             boolean hov = ctx.isInRect(mx, my, sx, swY, swW, 14);
-            RiftUiTextures.drawPanel(g, sx, swY, swW, 14, bp.argb(),
-                    active ? accent : (hov ? RiftUiTextures.BORDER_STRONG : RiftUiTextures.BORDER_SUBTLE));
+            RiftUiTextures.drawRoundedPanel(g, sx, swY, swW, 14, 1, bp.argb(),
+                    active ? t.accent() : (hov ? t.borderStrong() : 0));
             ctx.modalHitRects.add(new HubContext.HitRect(sx, swY, swW, 14, () -> {
                 ctx.playClick();
                 ctx.editBannerPreset = bp.id();
             }));
         }
 
-        // Status segmented buttons
+        // Status segmented control (recessed track)
         int stY = swY + 20;
+        int segW = prevW;
+        RiftUiTextures.drawRoundedRect(g, ctx.modalX + 12, stY, segW, 19, 1, t.bgRecessed());
         String[] statuses = { "online", "dnd", "offline" };
-        int stW = (ctx.modalW - 24 - 8) / 3;
+        int stW = (segW - 4) / 3;
         for (int i = 0; i < statuses.length; i++) {
             String st = statuses[i];
-            int sx = ctx.modalX + 12 + i * (stW + 4);
+            int sx = ctx.modalX + 14 + i * stW;
+            int actualW = (i == statuses.length - 1) ? (ctx.modalX + 12 + segW - 2 - sx) : stW;
             boolean active = st.equals(ctx.editPresenceDraft);
-            boolean hov = ctx.isInRect(mx, my, sx, stY, stW, 17);
-            RiftUiTextures.drawButtonBox(g, sx, stY, stW, 17, active, true, hov, accent);
+            boolean hov = ctx.isInRect(mx, my, sx, stY + 2, actualW, 15);
+            if (active) {
+                RiftUiTextures.drawRoundedRect(g, sx, stY + 2, actualW, 15, 1, t.bgSelected());
+            } else if (hov) {
+                RiftUiTextures.drawRoundedRect(g, sx, stY + 2, actualW, 15, 1, t.inkHover());
+            }
             RiftUiTextures.drawTextCentered(g, font, Component.translatable(RiftUiTextures.presenceKey(st)),
-                    sx, stY, stW, 17, active ? RiftUiTextures.contrastText(accent) : RiftUiTextures.TEXT_SECONDARY);
-            ctx.modalHitRects.add(new HubContext.HitRect(sx, stY, stW, 17, () -> {
+                    sx, stY + 2, actualW, 15, active ? t.textPrimary() : (hov ? t.textPrimary() : t.textMuted()));
+            ctx.modalHitRects.add(new HubContext.HitRect(sx, stY + 2, actualW, 15, () -> {
                 ctx.playClick();
                 ctx.editPresenceDraft = st;
             }));
         }
 
         // Bio input field (EditBox drawn above modal by RiftHubScreen)
-        int bioLabelY = stY + 22;
-        g.text(font, Component.translatable("riftcompanion.profile.bio_label"), ctx.modalX + 12, bioLabelY, RiftUiTextures.TEXT_MUTED, false);
+        int bioLabelY = stY + 24;
+        g.text(font, Component.translatable("riftcompanion.profile.bio_label"), ctx.modalX + 12, bioLabelY, t.textMuted(), false);
         ctx.profileBioBoxX = ctx.modalX + 12;
         ctx.profileBioBoxY = bioLabelY + 11;
-        ctx.profileBioBoxW = ctx.modalW - 24;
+        ctx.profileBioBoxW = prevW;
         ctx.profileBioBoxH = 21;
         boolean bFoc = ctx.profileBioBox != null && ctx.profileBioBox.isFocused();
-        RiftUiTextures.drawInputBox(g, ctx.profileBioBoxX, ctx.profileBioBoxY, ctx.profileBioBoxW, ctx.profileBioBoxH, bFoc, accent);
+        RiftUiTextures.drawInputBox(g, ctx.profileBioBoxX, ctx.profileBioBoxY, ctx.profileBioBoxW, ctx.profileBioBoxH, bFoc);
         if (ctx.profileBioBox != null) {
             ctx.profileBioBox.setX(ctx.profileBioBoxX + 5);
             ctx.profileBioBox.setY(RiftUiTextures.centerTextY(ctx.profileBioBoxY, ctx.profileBioBoxH));
@@ -807,9 +833,9 @@ final class HubOverlays {
         int cancelX = saveX - cancelW - 6;
 
         boolean cHov = ctx.isInRect(mx, my, cancelX, btnY, cancelW, 19);
-        RiftUiTextures.drawButtonBox(g, cancelX, btnY, cancelW, 19, false, true, cHov, accent);
+        RiftUiTextures.drawStyledButton(g, cancelX, btnY, cancelW, 19, RiftUiTextures.ButtonStyle.SECONDARY, true, cHov);
         RiftUiTextures.drawTextCentered(g, font, cancelTxt, cancelX, btnY, cancelW, 19,
-                cHov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY);
+                cHov ? t.textPrimary() : t.textSecondary());
         ctx.modalHitRects.add(new HubContext.HitRect(cancelX, btnY, cancelW, 19, () -> {
             ctx.playClick();
             ctx.profileEditorOpen = false;
@@ -817,8 +843,8 @@ final class HubOverlays {
         }));
 
         boolean sHov = ctx.isInRect(mx, my, saveX, btnY, saveW, 19);
-        RiftUiTextures.drawButtonBox(g, saveX, btnY, saveW, 19, true, true, sHov, accent);
-        RiftUiTextures.drawTextCentered(g, font, saveTxt, saveX, btnY, saveW, 19, RiftUiTextures.contrastText(accent));
+        RiftUiTextures.drawStyledButton(g, saveX, btnY, saveW, 19, RiftUiTextures.ButtonStyle.PRIMARY, true, sHov);
+        RiftUiTextures.drawTextCentered(g, font, saveTxt, saveX, btnY, saveW, 19, t.onAccent());
         ctx.modalHitRects.add(new HubContext.HitRect(saveX, btnY, saveW, 19, () -> {
             ctx.playClick();
             ctx.profileEditorOpen = false;
@@ -830,11 +856,15 @@ final class HubOverlays {
         }));
     }
 
-    // ---- 9. Friend Actions Dropdown Popover (Profile [UserCheck v] & Chat Header [...]) ----
+    // ---- 8. Unified Profile Sections / Friend Actions Dropdown Popover ----
 
     private static void renderFriendActionsPopover(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        if (ctx.friendMenuIsProfileMenu) {
+            renderProfileMenuPopover(ctx, g, mx, my);
+            return;
+        }
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int accent = ctx.state.getAccentArgb();
         CompanionState.FriendInfo friend = ctx.state.findFriend(ctx.friendMenuPeerId);
         if (friend == null) {
             ctx.friendMenuPeerId = null;
@@ -843,14 +873,12 @@ final class HubOverlays {
 
         int rowH = 19;
         int rows = (ctx.friendMenuShowProfileLink ? 1 : 0) + 3; // [Open Profile] + Fav + Mute + Remove
-        ctx.popoverW = 148;
+        ctx.popoverW = 152;
         ctx.popoverH = rows * rowH + 14;
         ctx.popoverX = Math.clamp(ctx.friendMenuAnchorX - ctx.popoverW, ctx.winX + 8, ctx.winX + ctx.winW - ctx.popoverW - 8);
         ctx.popoverY = Math.clamp(ctx.friendMenuAnchorY + 4, ctx.winY + 8, ctx.winY + ctx.winH - ctx.popoverH - 8);
 
-        RiftUiTextures.drawWindowShadow(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
-        RiftUiTextures.drawPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH,
-                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
+        RiftUiTextures.drawMenuPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
 
         int rx = ctx.popoverX + 4;
         int rw = ctx.popoverW - 8;
@@ -858,11 +886,12 @@ final class HubOverlays {
 
         if (ctx.friendMenuShowProfileLink) {
             boolean pHov = ctx.isInRect(mx, my, rx, ry, rw, rowH);
-            if (pHov) RiftUiTextures.drawRect(g, rx, ry, rw, rowH, RiftUiTextures.BG_SELECTED);
-            RiftIcons.draw(g, RiftIcons.Icon.PROFILE, rx + 5, ry + (rowH - RiftIcons.SMALL_SIZE) / 2, accent);
+            if (pHov) RiftUiTextures.drawRoundedRect(g, rx, ry, rw, rowH, 1, t.bgRowHover());
+            RiftIcons.draw(g, RiftIcons.Icon.PROFILE, rx + 5, ry + (rowH - RiftIcons.SMALL_SIZE) / 2,
+                    pHov ? t.textPrimary() : t.textSecondary());
             RiftUiTextures.drawTextCenteredY(g, font,
                     font.plainSubstrByWidth(Component.translatable("riftcompanion.chats.profile").getString(), rw - 24),
-                    rx + 20, ry, rowH, pHov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY);
+                    rx + 20, ry, rowH, pHov ? t.textPrimary() : t.textSecondary());
             ctx.popoverHitRects.add(new HubContext.HitRect(rx, ry, rw, rowH, () -> {
                 ctx.playClick();
                 ctx.closePopovers();
@@ -873,17 +902,142 @@ final class HubOverlays {
             ry += rowH;
         }
 
+        drawFriendToggleRows(ctx, g, friend, rx, ry, rw, rowH, mx, my);
+    }
+
+    private static void renderProfileMenuPopover(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
+        Font font = ctx.font();
+        boolean isMe = "me".equals(ctx.friendMenuPeerId);
+        CompanionState.Snapshot snap = ctx.state.getSnapshot();
+        CompanionState.FriendInfo remote = isMe ? null : ctx.state.findFriend(ctx.friendMenuPeerId);
+        if (!isMe && remote == null) {
+            ctx.friendMenuPeerId = null;
+            ctx.friendMenuIsProfileMenu = false;
+            return;
+        }
+
+        String ownerId = isMe ? "me" : remote.id();
+        List<CompanionState.WallPostInfo> wallPosts = ctx.state.getWallPostsFor(ownerId);
+        List<CompanionState.WallPostInfo> guestPosts = ctx.state.getGuestWallPostsFor(ownerId);
+
+        int packsCount = 0;
+        for (CompanionState.PackInfo p : snap.packs()) {
+            boolean mine = "me".equals(p.ownerId()) || (snap.me().id() != null && snap.me().id().equals(p.ownerId()));
+            if (isMe ? (mine && !"private".equals(p.visibility())) : ownerId.equals(p.ownerId())) {
+                packsCount++;
+            }
+        }
+        int mediaCount = 0;
+        for (CompanionState.WallPostInfo post : wallPosts) {
+            mediaCount += post.images().size();
+        }
+        int friendsCount = 0;
+        if (isMe) {
+            for (CompanionState.FriendInfo f : snap.friends()) {
+                if (f.isFriend()) friendsCount++;
+            }
+        } else if (remote.mutualFriendIds() != null && !remote.mutualFriendIds().isEmpty()) {
+            Set<String> allowed = new HashSet<>(remote.mutualFriendIds());
+            for (CompanionState.FriendInfo f : snap.friends()) {
+                if (allowed.contains(f.id())) friendsCount++;
+            }
+        }
+
+        double hours = isMe ? snap.me().playtimeHours() : remote.playtimeHours();
+        int statFriends = isMe ? friendsCount : remote.friendsCount();
+        boolean ru = ctx.isRussian();
+        String statsLine = ru
+                ? (int) Math.round(hours) + " ч · " + packsCount + " сборок · " + statFriends + " друзей"
+                : (int) Math.round(hours) + "h · " + packsCount + " packs · " + statFriends + " friends";
+
+        record SectionItem(HubContext.ProfileTab tab, RiftIcons.Icon icon, String label, int count) {}
+        List<SectionItem> items = new ArrayList<>();
+        if (ctx.profileTab != HubContext.ProfileTab.WALL) {
+            items.add(new SectionItem(HubContext.ProfileTab.WALL, RiftIcons.Icon.COMMENT,
+                    Component.translatable("riftcompanion.profile.tab_wall").getString(), wallPosts.size()));
+        }
+        items.add(new SectionItem(HubContext.ProfileTab.FRIENDS, RiftIcons.Icon.PLAYERS,
+                Component.translatable(isMe ? "riftcompanion.friends.title" : "riftcompanion.profile.mutual_friends").getString(),
+                friendsCount));
+        items.add(new SectionItem(HubContext.ProfileTab.MEDIA, RiftIcons.Icon.IMAGE,
+                Component.translatable("riftcompanion.profile.tab_media").getString(), mediaCount));
+        items.add(new SectionItem(HubContext.ProfileTab.PACKS, RiftIcons.Icon.MODPACK,
+                Component.translatable("riftcompanion.profile.tab_packs").getString(), packsCount));
+        items.add(new SectionItem(HubContext.ProfileTab.GUESTBOOK, RiftIcons.Icon.PROFILE,
+                Component.translatable("riftcompanion.profile.tab_guestbook").getString(), guestPosts.size()));
+
+        boolean showFriendActions = remote != null && remote.isFriend();
+        int rowH = 19;
+        int statsH = 18;
+        int actionsH = showFriendActions ? (6 + rowH * 2 + 6 + rowH) : 0;
+        ctx.popoverW = Math.max(158, font.width(statsLine) + 20);
+        ctx.popoverH = 4 + statsH + 5 + items.size() * rowH + actionsH + 4;
+        ctx.popoverX = Math.clamp(ctx.friendMenuAnchorX - ctx.popoverW, ctx.winX + 8, ctx.winX + ctx.winW - ctx.popoverW - 8);
+        ctx.popoverY = Math.clamp(ctx.friendMenuAnchorY + 4, ctx.winY + 8, ctx.winY + ctx.winH - ctx.popoverH - 8);
+
+        RiftUiTextures.drawMenuPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
+
+        int rx = ctx.popoverX + 4;
+        int rw = ctx.popoverW - 8;
+        int ry = ctx.popoverY + 4;
+
+        // Compact stats header line
+        RiftUiTextures.drawTextCenteredY(g, font, font.plainSubstrByWidth(statsLine, rw - 10),
+                rx + 6, ry, statsH, t.textMuted());
+        ry += statsH;
+        RiftUiTextures.drawHorizontalLine(g, rx + 2, ry + 1, rw - 4, t.borderSubtle());
+        ry += 5;
+
+        // Section links with right-aligned counts
+        for (SectionItem si : items) {
+            boolean active = ctx.profileTab == si.tab();
+            boolean hov = ctx.isInRect(mx, my, rx, ry, rw, rowH);
+            if (active || hov) {
+                RiftUiTextures.drawRoundedRect(g, rx, ry, rw, rowH, 1, active ? t.bgRowSelected() : t.bgRowHover());
+            }
+            RiftIcons.draw(g, si.icon(), rx + 5, ry + (rowH - RiftIcons.SMALL_SIZE) / 2,
+                    active ? t.textPrimary() : (hov ? t.textPrimary() : t.textSecondary()));
+            String countStr = String.valueOf(si.count());
+            int countW = font.width(countStr);
+            RiftUiTextures.drawTextCenteredY(g, font, font.plainSubstrByWidth(si.label(), rw - 28 - countW),
+                    rx + 20, ry, rowH, active ? t.textPrimary() : (hov ? t.textPrimary() : t.textSecondary()));
+            RiftUiTextures.drawTextCenteredY(g, font, countStr, rx + rw - countW - 6, ry, rowH, t.textMuted());
+
+            ctx.popoverHitRects.add(new HubContext.HitRect(rx, ry, rw, rowH, () -> {
+                ctx.playClick();
+                ctx.profileTab = si.tab();
+                ctx.profileScroll = 0;
+                ctx.closePopovers();
+            }));
+            ry += rowH;
+        }
+
+        if (showFriendActions) {
+            RiftUiTextures.drawHorizontalLine(g, rx + 2, ry + 2, rw - 4, t.borderSubtle());
+            ry += 6;
+            drawFriendToggleRows(ctx, g, remote, rx, ry, rw, rowH, mx, my);
+        }
+    }
+
+    private static void drawFriendToggleRows(
+            HubContext ctx, GuiGraphicsExtractor g, CompanionState.FriendInfo friend,
+            int rx, int ry, int rw, int rowH, int mx, int my
+    ) {
+        RiftTheme t = ctx.theme();
+        Font font = ctx.font();
+
         // Favorite toggle
         boolean fHov = ctx.isInRect(mx, my, rx, ry, rw, rowH);
-        if (fHov) RiftUiTextures.drawRect(g, rx, ry, rw, rowH, RiftUiTextures.BG_SELECTED);
+        if (fHov) RiftUiTextures.drawRoundedRect(g, rx, ry, rw, rowH, 1, t.bgRowHover());
         RiftIcons.draw(g, friend.isFavorite() ? RiftIcons.Icon.STAR_FILLED : RiftIcons.Icon.STAR,
                 rx + 5, ry + (rowH - RiftIcons.SMALL_SIZE) / 2,
-                friend.isFavorite() ? RiftUiTextures.COLOR_WARN : RiftUiTextures.TEXT_MUTED);
+                friend.isFavorite() ? t.toneWarnIcon() : t.textMuted());
         String favLbl = Component.translatable(friend.isFavorite()
                 ? "riftcompanion.profile.unfavorite"
                 : "riftcompanion.profile.favorite").getString();
         RiftUiTextures.drawTextCenteredY(g, font, font.plainSubstrByWidth(favLbl, rw - 24),
-                rx + 20, ry, rowH, fHov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY);
+                rx + 20, ry, rowH, fHov ? t.textPrimary() : t.textSecondary());
         ctx.popoverHitRects.add(new HubContext.HitRect(rx, ry, rw, rowH, () -> {
             ctx.playClick();
             ctx.closePopovers();
@@ -895,14 +1049,14 @@ final class HubOverlays {
 
         // Mute / Unmute notifications
         boolean mHov = ctx.isInRect(mx, my, rx, ry, rw, rowH);
-        if (mHov) RiftUiTextures.drawRect(g, rx, ry, rw, rowH, RiftUiTextures.BG_SELECTED);
+        if (mHov) RiftUiTextures.drawRoundedRect(g, rx, ry, rw, rowH, 1, t.bgRowHover());
         RiftIcons.draw(g, friend.isMuted() ? RiftIcons.Icon.BELL : RiftIcons.Icon.BELL_OFF,
-                rx + 5, ry + (rowH - RiftIcons.SMALL_SIZE) / 2, RiftUiTextures.TEXT_MUTED);
+                rx + 5, ry + (rowH - RiftIcons.SMALL_SIZE) / 2, t.textMuted());
         String muteLbl = Component.translatable(friend.isMuted()
                 ? "riftcompanion.profile.unmute"
                 : "riftcompanion.profile.mute").getString();
         RiftUiTextures.drawTextCenteredY(g, font, font.plainSubstrByWidth(muteLbl, rw - 24),
-                rx + 20, ry, rowH, mHov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY);
+                rx + 20, ry, rowH, mHov ? t.textPrimary() : t.textSecondary());
         ctx.popoverHitRects.add(new HubContext.HitRect(rx, ry, rw, rowH, () -> {
             ctx.playClick();
             ctx.closePopovers();
@@ -917,24 +1071,24 @@ final class HubOverlays {
         ry += rowH;
 
         // Divider + Morph-confirm Remove Friend
-        RiftUiTextures.drawHorizontalLine(g, rx + 2, ry + 2, rw - 4, RiftUiTextures.BORDER_SUBTLE);
+        RiftUiTextures.drawHorizontalLine(g, rx + 2, ry + 2, rw - 4, t.borderSubtle());
         ry += 6;
         String remKey = "rem_friend:" + friend.id();
         boolean remArmed = ctx.isMorphArmed(remKey);
         boolean rHov = ctx.isInRect(mx, my, rx, ry, rw, rowH);
         if (remArmed) {
-            RiftUiTextures.drawRect(g, rx, ry, rw, rowH, RiftUiTextures.COLOR_DANGER);
+            RiftUiTextures.drawRoundedRect(g, rx, ry, rw, rowH, 1, t.danger());
         } else if (rHov) {
-            RiftUiTextures.drawRect(g, rx, ry, rw, rowH, RiftUiTextures.withAlpha(RiftUiTextures.COLOR_DANGER, 0x38));
+            RiftUiTextures.drawRoundedRect(g, rx, ry, rw, rowH, 1, RiftUiTextures.withAlpha(t.danger(), 0x2E));
         }
         RiftIcons.draw(g, remArmed ? RiftIcons.Icon.CHECK : RiftIcons.Icon.USER_MINUS,
                 rx + 5, ry + (rowH - RiftIcons.SMALL_SIZE) / 2,
-                remArmed ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.COLOR_DND);
+                remArmed ? t.onDanger() : t.toneDangerIcon());
         String remLbl = Component.translatable(remArmed
                 ? "riftcompanion.confirm.click_again"
                 : "riftcompanion.profile.remove_friend").getString();
         RiftUiTextures.drawTextCenteredY(g, font, font.plainSubstrByWidth(remLbl, rw - 24),
-                rx + 20, ry, rowH, remArmed ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.COLOR_DND);
+                rx + 20, ry, rowH, remArmed ? t.onDanger() : t.toneDangerIcon());
         ctx.popoverHitRects.add(new HubContext.HitRect(rx, ry, rw, rowH, () -> {
             ctx.playClick();
             if (!ctx.requireConnected()) return;
@@ -949,9 +1103,10 @@ final class HubOverlays {
         }));
     }
 
-    // ---- 10. Chat Composer Emoji Picker Popover ----
+    // ---- 9. Chat Composer Emoji Picker Popover ----
 
     private static void renderChatEmojiPopover(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
         int cols = 6;
         int cell = 19;
@@ -961,9 +1116,7 @@ final class HubOverlays {
         ctx.popoverX = Math.clamp(ctx.chatBoxX + ctx.chatBoxW - ctx.popoverW + 24, ctx.mainX + 8, ctx.mainX + ctx.mainW - ctx.popoverW - 8);
         ctx.popoverY = ctx.chatBoxY - ctx.popoverH - 5;
 
-        RiftUiTextures.drawWindowShadow(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
-        RiftUiTextures.drawPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH,
-                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
+        RiftUiTextures.drawMenuPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
 
         for (int i = 0; i < HubContext.COMPOSER_EMOJIS.length; i++) {
             String em = HubContext.COMPOSER_EMOJIS[i];
@@ -972,8 +1125,8 @@ final class HubOverlays {
             int ex = ctx.popoverX + 4 + c * cell;
             int ey = ctx.popoverY + 4 + r * cell;
             boolean hov = ctx.isInRect(mx, my, ex, ey, cell, cell);
-            if (hov) RiftUiTextures.drawRect(g, ex, ey, cell, cell, RiftUiTextures.BG_SELECTED);
-            RiftUiTextures.drawTextCentered(g, font, em, ex, ey, cell, cell, RiftUiTextures.TEXT_PRIMARY);
+            if (hov) RiftUiTextures.drawRoundedRect(g, ex, ey, cell, cell, 1, t.inkHover());
+            RiftUiTextures.drawTextCentered(g, font, em, ex, ey, cell, cell, t.textPrimary());
             ctx.popoverHitRects.add(new HubContext.HitRect(ex, ey, cell, cell, () -> {
                 ctx.playClick();
                 if (ctx.chatInputBox != null) {
@@ -984,44 +1137,42 @@ final class HubOverlays {
         }
     }
 
-    // ---- 11. Wardrobe Pose & Blockbench Animation Popover ----
+    // ---- 10. Wardrobe Pose & Blockbench Animation Popover ----
 
     private static void renderWardrobePosePopover(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int accent = ctx.state.getAccentArgb();
         WardrobeStorage storage = RiftCompanionClient.getWardrobe();
         List<String> customAnims = storage != null ? storage.getAvailableAnimations() : List.of();
         String activeManual = storage != null ? storage.getManualAnimationName() : null;
 
         String[] poses = { "idle", "walk", "sprint", "crouch", "elytra" };
         int animSectionH = customAnims.isEmpty() ? 0 : (16 + Math.min(customAnims.size(), 6) * 18 + 6);
-        ctx.popoverW = 136;
+        ctx.popoverW = 138;
         ctx.popoverH = 18 + poses.length * 18 + animSectionH + 6;
         ctx.popoverX = ctx.wardrobeStageX + ctx.wardrobeStageW - ctx.popoverW - 7;
         ctx.popoverY = ctx.wardrobeStageY + 29;
 
-        RiftUiTextures.drawWindowShadow(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
-        RiftUiTextures.drawPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH,
-                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
+        RiftUiTextures.drawMenuPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
 
         int y = ctx.popoverY + 6;
         g.text(font, Component.translatable("riftcompanion.wardrobe.pose_header"),
-                ctx.popoverX + 8, y, RiftUiTextures.TEXT_SUBTLE, false);
+                ctx.popoverX + 8, y, t.textSubtle(), false);
         y += 12;
 
         for (String pose : poses) {
             boolean active = (activeManual == null || activeManual.isBlank()) && pose.equals(ctx.wardrobePose);
             boolean hov = ctx.isInRect(mx, my, ctx.popoverX + 5, y, ctx.popoverW - 10, 17);
             if (active || hov) {
-                RiftUiTextures.drawRect(g, ctx.popoverX + 5, y, ctx.popoverW - 10, 17,
-                        active ? RiftUiTextures.BG_SELECTED : 0x10FFFFFF);
+                RiftUiTextures.drawRoundedRect(g, ctx.popoverX + 5, y, ctx.popoverW - 10, 17, 1,
+                        active ? t.bgRowSelected() : t.inkHover());
             }
             if (active) {
-                RiftIcons.drawCentered(g, RiftIcons.Icon.CHECK, ctx.popoverX + 7, y + 2, 12, 12, accent);
+                RiftIcons.drawCentered(g, RiftIcons.Icon.CHECK, ctx.popoverX + 7, y + 2, 12, 12, t.accent());
             }
             String lbl = Component.translatable("riftcompanion.wardrobe.pose_" + pose).getString();
             g.text(font, lbl, ctx.popoverX + (active ? 21 : 10), RiftUiTextures.centerTextY(y, 17),
-                    active ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY, false);
+                    active ? t.textPrimary() : t.textSecondary(), false);
             ctx.popoverHitRects.add(new HubContext.HitRect(ctx.popoverX + 5, y, ctx.popoverW - 10, 17, () -> {
                 ctx.playClick();
                 ctx.wardrobePose = pose;
@@ -1032,10 +1183,10 @@ final class HubOverlays {
         }
 
         if (!customAnims.isEmpty()) {
-            RiftUiTextures.drawHorizontalLine(g, ctx.popoverX + 6, y + 2, ctx.popoverW - 12, RiftUiTextures.BORDER_SUBTLE);
+            RiftUiTextures.drawHorizontalLine(g, ctx.popoverX + 6, y + 2, ctx.popoverW - 12, t.borderSubtle());
             y += 6;
             g.text(font, Component.translatable("riftcompanion.wardrobe.anims_header"),
-                    ctx.popoverX + 8, y, RiftUiTextures.TEXT_SUBTLE, false);
+                    ctx.popoverX + 8, y, t.textSubtle(), false);
             y += 12;
             int maxShown = Math.min(customAnims.size(), 6);
             for (int i = 0; i < maxShown; i++) {
@@ -1043,14 +1194,14 @@ final class HubOverlays {
                 boolean active = animName.equalsIgnoreCase(activeManual);
                 boolean hov = ctx.isInRect(mx, my, ctx.popoverX + 5, y, ctx.popoverW - 10, 17);
                 if (active || hov) {
-                    RiftUiTextures.drawRect(g, ctx.popoverX + 5, y, ctx.popoverW - 10, 17,
-                            active ? RiftUiTextures.BG_SELECTED : 0x10FFFFFF);
+                    RiftUiTextures.drawRoundedRect(g, ctx.popoverX + 5, y, ctx.popoverW - 10, 17, 1,
+                            active ? t.bgRowSelected() : t.inkHover());
                 }
                 RiftIcons.drawCentered(g, active ? RiftIcons.Icon.CHECK : RiftIcons.Icon.PLAY,
-                        ctx.popoverX + 7, y + 2, 12, 12, active ? accent : RiftUiTextures.TEXT_MUTED);
+                        ctx.popoverX + 7, y + 2, 12, 12, active ? t.accent() : t.textMuted());
                 g.text(font, font.plainSubstrByWidth(animName, ctx.popoverW - 28),
                         ctx.popoverX + 21, RiftUiTextures.centerTextY(y, 17),
-                        active ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY, false);
+                        active ? t.textPrimary() : t.textSecondary(), false);
                 ctx.popoverHitRects.add(new HubContext.HitRect(ctx.popoverX + 5, y, ctx.popoverW - 10, 17, () -> {
                     ctx.playClick();
                     if (storage != null) {
@@ -1068,11 +1219,11 @@ final class HubOverlays {
         }
     }
 
-    // ---- 12. Wardrobe Vanilla Body Parts & Quick Actions Popover ----
+    // ---- 11. Wardrobe Vanilla Body Parts & Quick Actions Popover ----
 
     private static void renderWardrobeLayersPopover(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int accent = ctx.state.getAccentArgb();
         WardrobeStorage storage = RiftCompanionClient.getWardrobe();
         VanillaPartMask mask = storage != null ? storage.getEffectiveVanillaMask() : VanillaPartMask.NONE;
 
@@ -1094,13 +1245,11 @@ final class HubOverlays {
         ctx.popoverX = ctx.wardrobeStageX + ctx.wardrobeStageW - ctx.popoverW - 7;
         ctx.popoverY = ctx.wardrobeStageY + 29;
 
-        RiftUiTextures.drawWindowShadow(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
-        RiftUiTextures.drawPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH,
-                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
+        RiftUiTextures.drawMenuPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
 
         int y = ctx.popoverY + 6;
         g.text(font, Component.translatable("riftcompanion.wardrobe.vanilla_parts_header"),
-                ctx.popoverX + 8, y, RiftUiTextures.TEXT_SUBTLE, false);
+                ctx.popoverX + 8, y, t.textSubtle(), false);
         y += 12;
 
         // 2-column compact chip grid for showing/hiding vanilla Minecraft body parts
@@ -1115,14 +1264,13 @@ final class HubOverlays {
             boolean hov = ctx.isInRect(mx, my, cx, cy, colW, 17);
 
             int bg = isVisible
-                    ? (hov ? RiftUiTextures.BG_SELECTED : RiftUiTextures.BG_CONTROL)
-                    : (hov ? RiftUiTextures.BG_CARD : RiftUiTextures.BG_RECESSED);
-            int border = isVisible ? RiftUiTextures.BORDER_DEFAULT : RiftUiTextures.BORDER_SUBTLE;
-            RiftUiTextures.drawPanel(g, cx, cy, colW, 17, bg, border);
-            RiftUiTextures.drawDot(g, cx + 5, cy + 6, 4, isVisible ? accent : RiftUiTextures.TEXT_SUBTLE);
+                    ? (hov ? t.bgControlHover() : t.bgControl())
+                    : (hov ? t.bgCardHover() : t.bgRecessed());
+            RiftUiTextures.drawRoundedRect(g, cx, cy, colW, 17, 1, bg);
+            RiftUiTextures.drawDot(g, cx + 5, cy + 6, 4, isVisible ? t.accent() : t.textSubtle());
             String lbl = font.plainSubstrByWidth(Component.translatable(pt.labelKey()).getString(), colW - 15);
             g.text(font, lbl, cx + 12, RiftUiTextures.centerTextY(cy, 17),
-                    isVisible ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_MUTED, false);
+                    isVisible ? t.textPrimary() : t.textMuted(), false);
 
             final boolean hideNext = isVisible;
             ctx.popoverHitRects.add(new HubContext.HitRect(cx, cy, colW, 17, () -> {
@@ -1136,9 +1284,9 @@ final class HubOverlays {
 
         if (hasOverride) {
             boolean rHov = ctx.isInRect(mx, my, ctx.popoverX + 5, y, ctx.popoverW - 10, 17);
-            if (rHov) RiftUiTextures.drawRect(g, ctx.popoverX + 5, y, ctx.popoverW - 10, 17, 0x10FFFFFF);
+            if (rHov) RiftUiTextures.drawRoundedRect(g, ctx.popoverX + 5, y, ctx.popoverW - 10, 17, 1, t.inkHover());
             g.text(font, Component.translatable("riftcompanion.wardrobe.reset_parts"),
-                    ctx.popoverX + 9, RiftUiTextures.centerTextY(y, 17), accent, false);
+                    ctx.popoverX + 9, RiftUiTextures.centerTextY(y, 17), t.textPrimary(), false);
             ctx.popoverHitRects.add(new HubContext.HitRect(ctx.popoverX + 5, y, ctx.popoverW - 10, 17, () -> {
                 ctx.playClick();
                 if (storage != null) storage.resetVanillaMaskOverride();
@@ -1146,10 +1294,9 @@ final class HubOverlays {
             y += 18;
         }
 
-        RiftUiTextures.drawHorizontalLine(g, ctx.popoverX + 6, y + 2, ctx.popoverW - 12, RiftUiTextures.BORDER_SUBTLE);
+        RiftUiTextures.drawHorizontalLine(g, ctx.popoverX + 6, y + 2, ctx.popoverW - 12, t.borderSubtle());
         y += 6;
 
-        // Compact utility actions
         drawPopoverActionRow(ctx, g, ctx.popoverX + 5, y, ctx.popoverW - 10, RiftIcons.Icon.REFRESH,
                 Component.translatable("riftcompanion.wardrobe.reset_camera").getString(), mx, my, () -> {
                     WardrobePanel.resetWardrobeCamera(ctx);
@@ -1176,12 +1323,13 @@ final class HubOverlays {
             int my,
             Runnable action
     ) {
+        RiftTheme t = ctx.theme();
         boolean hov = ctx.isInRect(mx, my, x, y, w, 17);
-        if (hov) RiftUiTextures.drawRect(g, x, y, w, 17, 0x10FFFFFF);
+        if (hov) RiftUiTextures.drawRoundedRect(g, x, y, w, 17, 1, t.inkHover());
         RiftIcons.drawCentered(g, icon, x + 3, y + 2, 12, 12,
-                hov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_MUTED);
+                hov ? t.textPrimary() : t.textMuted());
         g.text(ctx.font(), ctx.font().plainSubstrByWidth(label, w - 22), x + 18, RiftUiTextures.centerTextY(y, 17),
-                hov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY, false);
+                hov ? t.textPrimary() : t.textSecondary(), false);
         ctx.popoverHitRects.add(new HubContext.HitRect(x, y, w, 17, () -> {
             ctx.playClick();
             action.run();

@@ -61,7 +61,7 @@ const ROW_STRIDE = ROW_HEIGHT + ROW_GAP;
 const ROW_SIZE = "w-full h-[54px] shrink-0";
 
 function instanceRowClass(selected: boolean): string {
-  return `rounded-xl transition-all cursor-pointer ${
+  return `rounded-xl transition-colors duration-150 cursor-pointer ${
     selected ? "bg-(--bg-selected)" : "hover:bg-ink/[0.05]"
   }`;
 }
@@ -128,6 +128,7 @@ export function VersionSidebar({
   const [confirmDeleteInst, setConfirmDeleteInst] = useState<Instance | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const listViewportRef = useRef<HTMLDivElement>(null);
+  const addBtnRef = useRef<HTMLButtonElement>(null);
   const deleteDialogRef = useRef<HTMLDivElement>(null);
   const cancelDeleteBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -151,6 +152,93 @@ export function VersionSidebar({
         i.loader.toLowerCase().includes(q)
     );
   }, [sortedInstances, search, showSearch]);
+
+  const isOverlayMode =
+    effectiveMode === "profile_settings" ||
+    effectiveMode === "game_settings" ||
+    effectiveMode === "add_account";
+
+  const liveImportPillId =
+    effectiveMode === "modpack_import"
+      ? selectedImportId && activeImports.some((job) => job.importId === selectedImportId)
+        ? selectedImportId
+        : activeImports[0]?.importId ?? null
+      : null;
+  const liveInstancePillId =
+    panelMode !== "create_instance" &&
+    panelMode !== "game_settings" &&
+    panelMode !== "modpack_import" &&
+    panelMode !== "profile_settings" &&
+    panelMode !== "add_account" &&
+    panelMode !== "skins" &&
+    panelMode !== "screenshots" &&
+    panelMode !== "players"
+      ? selectedId
+      : null;
+  const liveIsCreating =
+    (!isLoading || panelMode === "create_instance") &&
+    effectiveMode === "create_instance";
+
+  // Freeze sidebar selection while collapsing into settings overlays so the
+  // active row doesn't blink/deselect mid-collapse.
+  const frozenSelectionRef = useRef<{
+    importId: string | null;
+    instanceId: string | null;
+    creating: boolean;
+  }>({
+    importId: liveImportPillId,
+    instanceId: liveInstancePillId,
+    creating: liveIsCreating,
+  });
+  if (!isOverlayMode) {
+    frozenSelectionRef.current = {
+      importId: liveImportPillId,
+      instanceId: liveInstancePillId,
+      creating: liveIsCreating,
+    };
+  }
+  const activeImportPillId = frozenSelectionRef.current.importId;
+  const activeInstancePillId = frozenSelectionRef.current.instanceId;
+  const isCreating = frozenSelectionRef.current.creating;
+
+  const prefetchInstanceContent = (inst: Instance) => {
+    const tab = useLauncherStore.getState().instanceOverviewTab;
+    if (inst.loader === "vanilla") {
+      if (tab === "resourcepacks") {
+        void queryClient.prefetchQuery({
+          queryKey: ["instance-resourcepacks", inst.id],
+          queryFn: () => riftApi.listInstanceResourcepacks(inst.id),
+        });
+      } else {
+        void queryClient.prefetchQuery({
+          queryKey: ["instance-worlds", inst.id],
+          queryFn: () => riftApi.listInstanceWorlds(inst.id),
+        });
+      }
+      return;
+    }
+    if (tab === "resourcepacks") {
+      void queryClient.prefetchQuery({
+        queryKey: ["instance-resourcepacks", inst.id],
+        queryFn: () => riftApi.listInstanceResourcepacks(inst.id),
+      });
+    } else if (tab === "shaderpacks") {
+      void queryClient.prefetchQuery({
+        queryKey: ["instance-shaderpacks", inst.id],
+        queryFn: () => riftApi.listInstanceShaderpacks(inst.id),
+      });
+    } else if (tab === "worlds") {
+      void queryClient.prefetchQuery({
+        queryKey: ["instance-worlds", inst.id],
+        queryFn: () => riftApi.listInstanceWorlds(inst.id),
+      });
+    } else {
+      void queryClient.prefetchQuery({
+        queryKey: ["instance-mods", inst.id],
+        queryFn: () => riftApi.listInstanceMods(inst.id),
+      });
+    }
+  };
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -249,9 +337,12 @@ export function VersionSidebar({
     onCancel: () => setConfirmDeleteInst(null),
   });
 
-  const isCreating =
-    (!isLoading || panelMode === "create_instance") &&
-    effectiveMode === "create_instance";
+  const hasNoInstances = !isLoading && instances.length === 0;
+  const forceShowAddButton = isCreating || hasNoInstances;
+  const [sidebarHovered, setSidebarHovered] = useState(false);
+  const hideAddButton =
+    !forceShowAddButton && (isLoading || draggingInstance !== null);
+  const showAddButton = !hideAddButton && (forceShowAddButton || sidebarHovered);
 
   const openContextMenu = (e: React.MouseEvent, inst: Instance) => {
     e.preventDefault();
@@ -280,7 +371,10 @@ export function VersionSidebar({
     platform?.os === "windows" || platform?.os === "linux" ? "Ctrl+N" : "⌘N";
 
   return (
-    <SidebarShell>
+    <SidebarShell
+      onPointerEnter={() => setSidebarHovered(true)}
+      onPointerLeave={() => setSidebarHovered(false)}
+    >
       {showSearch && (
         <SidebarSearchInput
           value={search}
@@ -293,15 +387,13 @@ export function VersionSidebar({
         className="min-h-0 -mr-1.5"
         viewportClassName="pr-1.5"
         contentClassName="gap-1.5"
-        trackInset={4}
+        trackInsetTop={6}
+        trackInsetBottom={10}
         fadeEdges
         viewportRef={listViewportRef}
       >
         {activeImports.map((job) => {
-          const isImportSelected =
-            effectiveMode === "modpack_import" &&
-            (selectedImportId === job.importId ||
-              (!selectedImportId && activeImports[0]?.importId === job.importId));
+          const isImportSelected = activeImportPillId === job.importId;
           const pct = Math.max(
             2,
             Math.min(99, Math.round(job.progress.progress ?? 3))
@@ -366,16 +458,7 @@ export function VersionSidebar({
           </div>
         ) : (
           visibleInstances.map((inst, idx) => {
-            const isSelected =
-              selectedId === inst.id &&
-              panelMode !== "create_instance" &&
-              panelMode !== "game_settings" &&
-              panelMode !== "modpack_import" &&
-              panelMode !== "profile_settings" &&
-              panelMode !== "add_account" &&
-              panelMode !== "skins" &&
-              panelMode !== "screenshots" &&
-              panelMode !== "players";
+            const isSelected = activeInstancePillId === inst.id;
             const instSession = sessions[inst.id];
             const isPreparing = instSession?.status === "preparing";
             const isRunning = instSession?.status === "running";
@@ -431,6 +514,7 @@ export function VersionSidebar({
                     ? { transform: `translate3d(0, ${shiftY}px, 0)` }
                     : undefined
                 }
+                onPointerEnter={() => prefetchInstanceContent(inst)}
                 onPointerDown={(e) => {
                   beginInstancePointerDrag({
                     instance: inst,
@@ -531,7 +615,7 @@ export function VersionSidebar({
                     onClick={(e) => handleQuickPlay(e, inst)}
                     title={t("play")}
                     aria-label={`${t("play")} ${inst.name}`}
-                    className="pointer-events-none group-hover:pointer-events-auto focus-visible:pointer-events-auto absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg btn-play flex items-center justify-center opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100 focus-visible:opacity-100 focus-visible:scale-100 transition-[opacity,transform,background-color] duration-150 cursor-pointer"
+                    className="pointer-events-none group-hover:pointer-events-auto focus-visible:pointer-events-auto absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg bg-ink/[0.08] hover:bg-ink/[0.14] active:bg-ink/[0.18] backdrop-blur-md text-(color:--text-primary) flex items-center justify-center opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100 focus-visible:opacity-100 focus-visible:scale-100 transition-[opacity,transform,background-color] duration-150 cursor-pointer"
                   >
                     <Play className="w-3 h-3 fill-current translate-x-[0.5px]" />
                   </button>
@@ -544,18 +628,35 @@ export function VersionSidebar({
       </ScrollArea>
 
       <button
+        ref={addBtnRef}
         type="button"
+        data-visible={showAddButton ? "true" : "false"}
         onClick={() => setPanelMode("create_instance")}
         title={`${t("addInstance")} (${newInstanceShortcut})`}
         aria-current={isCreating ? "page" : undefined}
-        className={`${ROW_SIZE} mt-1.5 flex items-center justify-center gap-2 rounded-xl border border-dashed text-[12.5px] font-medium cursor-pointer transition-colors duration-150 ${
+        style={
+          showAddButton
+            ? { opacity: 1, transform: "translate3d(0, 0, 0)" }
+            : { opacity: 0, transform: "translate3d(0, 5px, 0)" }
+        }
+        className={`group w-full h-[46px] shrink-0 mt-1.5 px-2.5 flex items-center gap-2.5 rounded-xl text-left text-[13px] font-medium cursor-pointer transition-[opacity,transform,background-color,color] duration-150 ease-out motion-reduce:transition-none motion-reduce:transform-none focus-visible:opacity-100! focus-visible:translate-y-0! focus-visible:pointer-events-auto! ${
+          showAddButton ? "pointer-events-auto" : "pointer-events-none"
+        } ${
           isCreating
-            ? "border-accent-text/60 bg-accent/10 text-accent-text"
-            : "border-ink/25 text-(color:--text-secondary) hover:border-accent-text/65 hover:bg-accent/5 hover:text-accent-text"
+            ? "bg-(--bg-selected) text-(color:--text-primary)"
+            : "text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.05]"
         }`}
       >
-        <Plus className="size-4 shrink-0" />
-        {t("addInstance")}
+        <span
+          className={`w-8 h-8 rounded-[9px] shrink-0 flex items-center justify-center transition-colors duration-150 ${
+            isCreating
+              ? "bg-ink/[0.08] text-(color:--text-primary)"
+              : "bg-ink/[0.04] group-hover:bg-ink/[0.07]"
+          }`}
+        >
+          <Plus className="size-4 shrink-0" />
+        </span>
+        <span className="truncate leading-tight">{t("addInstance")}</span>
       </button>
 
       {/* Right-click context menu */}

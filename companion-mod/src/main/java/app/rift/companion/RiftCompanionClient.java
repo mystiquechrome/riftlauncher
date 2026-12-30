@@ -1,7 +1,13 @@
 package app.rift.companion;
 
+import app.rift.companion.avatar.core.AnimationGraph;
+import app.rift.companion.avatar.core.AvatarAnimator;
+import app.rift.companion.avatar.core.AvatarAnimatorRegistry;
+import app.rift.companion.avatar.core.RemoteAssetCache;
+import app.rift.companion.avatar.core.RemoteAvatarRegistry;
 import app.rift.companion.avatar.core.WardrobeStorage;
 import app.rift.companion.avatar.mc.AvatarTextureManager;
+import app.rift.companion.avatar.mc.NearbyPlayerTracker;
 import app.rift.companion.avatar.mc.RiftAvatarRenderData;
 import app.rift.companion.avatar.mc.RiftAvatarRenderLayer;
 import app.rift.companion.avatar.mc.WardrobeGalleryPipRenderer;
@@ -10,6 +16,8 @@ import app.rift.companion.ipc.RiftIpcClient;
 import app.rift.companion.presence.PresenceTracker;
 import app.rift.companion.state.CompanionConfig;
 import app.rift.companion.state.CompanionState;
+import app.rift.companion.ui.EmoteInteractHud;
+import app.rift.companion.ui.EmoteWheelScreen;
 import app.rift.companion.ui.RiftFlatButton;
 import app.rift.companion.ui.RiftHubScreen;
 import app.rift.companion.ui.RiftToast;
@@ -21,6 +29,8 @@ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.LivingEntityFeatureRenderEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.PictureInPictureRendererRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.fabricmc.loader.api.FabricLoader;
@@ -52,7 +62,13 @@ public final class RiftCompanionClient implements ClientModInitializer {
     private static PresenceTracker presenceTracker;
     private static WardrobeStorage wardrobeStorage;
     private static AvatarTextureManager avatarTextures;
+    private static AvatarAnimatorRegistry avatarAnimators;
+    private static RemoteAssetCache remoteAssetCache;
+    private static RemoteAvatarRegistry remoteAvatars;
+    private static NearbyPlayerTracker nearbyTracker;
     private static KeyMapping openHubKey;
+    private static KeyMapping emoteWheelKey;
+    private static KeyMapping emoteInteractKey;
 
     private static volatile String lastToastPeerId = null;
     private static volatile String lastToastKind = null;
@@ -68,18 +84,29 @@ public final class RiftCompanionClient implements ClientModInitializer {
                 this::handleIncomingToast,
                 () -> {
                     Minecraft mc = Minecraft.getInstance();
-                    if (mc != null && presenceTracker != null) {
-                        mc.execute(() -> presenceTracker.forcePush(mc));
+                    if (mc != null) {
+                        mc.execute(() -> {
+                            if (presenceTracker != null) presenceTracker.forcePush(mc);
+                            if (nearbyTracker != null) nearbyTracker.onIpcConnected(mc);
+                        });
                     }
                 }
         );
         presenceTracker = new PresenceTracker(ipcClient);
 
-        // Initialize Blockbench Wardrobe storage (<gameDir>/rift_wardrobe/) & GPU texture cache
+        // Initialize Blockbench Wardrobe storage (<gameDir>/rift_wardrobe/), GPU texture cache & multiplayer sync
         Path wardrobeDir = FabricLoader.getInstance().getGameDir().resolve("rift_wardrobe");
         wardrobeStorage = new WardrobeStorage(wardrobeDir);
         wardrobeStorage.initialize();
         avatarTextures = new AvatarTextureManager();
+        avatarAnimators = new AvatarAnimatorRegistry();
+        remoteAssetCache = new RemoteAssetCache(wardrobeDir.resolve(".remote_cache"));
+        remoteAvatars = new RemoteAvatarRegistry(wardrobeStorage, remoteAssetCache);
+        nearbyTracker = new NearbyPlayerTracker(ipcClient, wardrobeStorage, remoteAvatars);
+
+        ipcClient.setCompanionEventHandler(nearbyTracker::handleCompanionEvent);
+        wardrobeStorage.addLoadoutListener(nearbyTracker::markLocalLoadoutDirty);
+        wardrobeStorage.addReloadListener(ignored -> nearbyTracker.markLocalLoadoutDirty());
 
         // Register custom Blockbench RenderLayer on all AvatarRenderers (Classic & Slim)
         LivingEntityRenderLayerRegistrationCallback.EVENT.register((entityType, renderer, helper, context) -> {
@@ -98,7 +125,14 @@ public final class RiftCompanionClient implements ClientModInitializer {
         PictureInPictureRendererRegistry.register(ctx -> new WardrobeStagePipRenderer());
         PictureInPictureRendererRegistry.register(ctx -> new WardrobeGalleryPipRenderer());
 
-        // Register hotkey (default: R) in Controls -> Rift Companion
+        // Register unobtrusive HUD prompt for TF2-style paired emotes ([G] High Five · Player)
+        HudElementRegistry.attachElementAfter(
+                VanillaHudElements.CROSSHAIR,
+                Identifier.fromNamespaceAndPath(MOD_ID, "emote_interact_prompt"),
+                EmoteInteractHud::extractRenderState
+        );
+
+        // Register hotkeys (R = Hub, B = Emote Wheel, G = Paired Emote Interact) in Controls -> Rift Companion
         KeyMapping.Category category = KeyMapping.Category.register(
                 Identifier.fromNamespaceAndPath(MOD_ID, "main")
         );
@@ -108,21 +142,39 @@ public final class RiftCompanionClient implements ClientModInitializer {
                 InputConstants.KEY_R,
                 category
         ));
+        emoteWheelKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.riftcompanion.emote_wheel",
+                InputConstants.Type.KEYBOARD,
+                InputConstants.KEY_B,
+                category
+        ));
+        emoteInteractKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.riftcompanion.emote_interact",
+                InputConstants.Type.KEYBOARD,
+                InputConstants.KEY_G,
+                category
+        ));
 
         // Start local IPC client once Minecraft finishes booting
         ClientLifecycleEvents.CLIENT_STARTED.register(client -> ipcClient.start());
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             ipcClient.shutdown();
+            if (remoteAssetCache != null) {
+                remoteAssetCache.shutdown();
+            }
             if (avatarTextures != null) {
                 avatarTextures.dispose(client);
             }
         });
 
-        // Tick: open Hub on hotkey + sync live presence + poll Blockbench wardrobe hot-reload
+        // Tick: open Hub / Emote Wheel / Interact + sync live presence + nearby multiplayer sync + hot-reload
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             presenceTracker.tick(client);
             if (wardrobeStorage != null) {
                 wardrobeStorage.pollHotReload();
+            }
+            if (nearbyTracker != null) {
+                nearbyTracker.tick(client);
             }
             while (openHubKey.consumeClick()) {
                 if (client.gui.screen() == null) {
@@ -134,6 +186,16 @@ public final class RiftCompanionClient implements ClientModInitializer {
                             RiftHubScreen.Section.SOCIAL,
                             jumpPeerId
                     ));
+                }
+            }
+            while (emoteWheelKey.consumeClick()) {
+                if (client.gui.screen() == null && client.player != null) {
+                    client.gui.setScreen(new EmoteWheelScreen());
+                }
+            }
+            while (emoteInteractKey.consumeClick()) {
+                if (client.gui.screen() == null && client.player != null && nearbyTracker != null) {
+                    nearbyTracker.tryInteractWithNearby(client);
                 }
             }
         });
@@ -230,6 +292,70 @@ public final class RiftCompanionClient implements ClientModInitializer {
         return openHubKey != null && KeyMappingHelper.isActiveAndMatches(openHubKey, event);
     }
 
+    public static boolean isEmoteWheelKey(KeyEvent event) {
+        return emoteWheelKey != null && KeyMappingHelper.isActiveAndMatches(emoteWheelKey, event);
+    }
+
+    public static String getEmoteInteractKeyLabel() {
+        return emoteInteractKey != null
+                ? KeyMappingHelper.getBoundKeyOf(emoteInteractKey).getDisplayName().getString()
+                : "G";
+    }
+
+    public static void playLocalEmote(WardrobeStorage.EmoteEntry entry) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null || avatarAnimators == null || entry == null) return;
+        String normUuid = RemoteAvatarRegistry.normalizeUuid(mc.player.getUUID().toString());
+        AvatarAnimator animator = avatarAnimators.getOrCreate(normUuid);
+        long nowMs = System.currentTimeMillis();
+        long syncTimeMs = remoteAvatars != null ? remoteAvatars.estimatedServerTimeMs(nowMs) : nowMs;
+        animator.playEmote(entry.def(), entry.clip(), syncTimeMs);
+
+        if (ipcClient != null && ipcClient.isConnected()) {
+            AnimationGraph.EmoteDef def = entry.def();
+            boolean interactive = def.interactive() != null;
+            String label = interactive ? def.interactive().promptLabel() : def.displayName();
+            float dist = interactive ? def.interactive().pairDistance() : 1.35F;
+            ipcClient.sendEmotePlay(
+                    def.id(),
+                    def.tags(),
+                    def.loop(),
+                    def.syncPhase(),
+                    interactive,
+                    label,
+                    dist
+            );
+        }
+    }
+
+    public static void stopLocalEmote() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null || avatarAnimators == null) return;
+        String normUuid = RemoteAvatarRegistry.normalizeUuid(mc.player.getUUID().toString());
+        AvatarAnimator animator = avatarAnimators.find(normUuid);
+        if (animator != null) {
+            animator.stopEmote();
+        }
+        if (remoteAvatars != null) {
+            remoteAvatars.applyEmoteStopped(normUuid, null);
+        }
+        if (ipcClient != null && ipcClient.isConnected()) {
+            ipcClient.sendEmoteStop();
+        }
+    }
+
+    /** Called by {@link AvatarAnimator} when a local emote finishes or auto-cancels on movement. */
+    public static void notifyLocalEmoteAutoEnded() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.player != null && remoteAvatars != null) {
+            String normUuid = RemoteAvatarRegistry.normalizeUuid(mc.player.getUUID().toString());
+            remoteAvatars.applyEmoteStopped(normUuid, null);
+        }
+        if (ipcClient != null && ipcClient.isConnected()) {
+            ipcClient.sendEmoteStop();
+        }
+    }
+
     public static CompanionConfig getConfig() {
         return config;
     }
@@ -252,5 +378,17 @@ public final class RiftCompanionClient implements ClientModInitializer {
 
     public static AvatarTextureManager getAvatarTextures() {
         return avatarTextures;
+    }
+
+    public static AvatarAnimatorRegistry getAvatarAnimators() {
+        return avatarAnimators;
+    }
+
+    public static RemoteAvatarRegistry getRemoteAvatars() {
+        return remoteAvatars;
+    }
+
+    public static NearbyPlayerTracker getNearbyTracker() {
+        return nearbyTracker;
     }
 }

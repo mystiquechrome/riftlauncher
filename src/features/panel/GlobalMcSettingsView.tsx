@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
+  ChevronUp,
   Download,
   FileText,
   RefreshCw,
@@ -11,14 +13,12 @@ import {
   Trash2,
 } from "@/shared/ui/icons";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
+import { FixedMenu } from "@/shared/ui/FixedMenu";
 import {
   BTN_PRIMARY_SM,
   BTN_SECONDARY_SM,
   POPOVER_SURFACE,
-  SEGMENT_TRACK,
-  SURFACE_CARD,
   checkboxClass,
-  segmentTabClass,
 } from "@/shared/ui/ui";
 import { ConfirmMorphIconButton } from "@/shared/ui/ConfirmMorphButton";
 import { isTauriRuntime, riftApi } from "@/shared/api/rift";
@@ -62,12 +62,15 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
 
   const [importMenuOpen, setImportMenuOpen] = useState(false);
   const [applyMenuOpen, setApplyMenuOpen] = useState(false);
+  const [defaultModeMenuOpen, setDefaultModeMenuOpen] = useState(false);
   const [selectedApplyIds, setSelectedApplyIds] = useState<Set<string>>(
     () => new Set()
   );
 
   const importMenuRef = useRef<HTMLDivElement>(null);
   const applyMenuRef = useRef<HTMLDivElement>(null);
+  const defaultModeBtnRef = useRef<HTMLButtonElement>(null);
+  const defaultModeMenuRef = useRef<HTMLDivElement>(null);
   const browserFileInputRef = useRef<HTMLInputElement>(null);
 
   const confirmedJsonRef = useRef<string>("");
@@ -239,16 +242,21 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
 
   // Close popovers on outside click / Escape
   useEffect(() => {
-    if (!importMenuOpen && !applyMenuOpen) return;
+    if (!importMenuOpen && !applyMenuOpen && !defaultModeMenuOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (
-        importMenuOpen &&
-        !importMenuRef.current?.contains(e.target as Node)
-      ) {
+      const target = e.target as Node;
+      if (importMenuOpen && !importMenuRef.current?.contains(target)) {
         setImportMenuOpen(false);
       }
-      if (applyMenuOpen && !applyMenuRef.current?.contains(e.target as Node)) {
+      if (applyMenuOpen && !applyMenuRef.current?.contains(target)) {
         setApplyMenuOpen(false);
+      }
+      if (
+        defaultModeMenuOpen &&
+        !defaultModeBtnRef.current?.contains(target) &&
+        !defaultModeMenuRef.current?.contains(target)
+      ) {
+        setDefaultModeMenuOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
@@ -256,6 +264,7 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
         e.preventDefault();
         setImportMenuOpen(false);
         setApplyMenuOpen(false);
+        setDefaultModeMenuOpen(false);
       }
     };
     window.addEventListener("mousedown", onDown);
@@ -264,7 +273,7 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [importMenuOpen, applyMenuOpen]);
+  }, [importMenuOpen, applyMenuOpen, defaultModeMenuOpen]);
 
   const flushPendingNow = async () => {
     if (debounceTimerRef.current !== null) {
@@ -513,7 +522,7 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
                         {t("mcSettingsImportNoInstances")}
                       </div>
                     ) : (
-                      <ScrollArea className="max-h-[190px]" trackInset={2} fadeEdges>
+                      <ScrollArea className="max-h-[190px]" viewportClassName="pr-2" trackInset={6} fadeEdges>
                         <div className="space-y-0.5">
                           {instances.map((inst) => (
                             <button
@@ -575,7 +584,7 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
                       </button>
                     )}
 
-                    <ScrollArea className="max-h-[190px]" trackInset={2} fadeEdges>
+                    <ScrollArea className="max-h-[190px]" viewportClassName="pr-2" trackInset={6} fadeEdges>
                       <div className="space-y-0.5">
                         {instances.map((inst) => {
                           const checked = selectedApplyIds.has(inst.id);
@@ -669,69 +678,130 @@ export function GlobalMcSettingsView({ instances }: GlobalMcSettingsViewProps) {
       <MinecraftSettingsEditor
         scope="global"
         options={options}
-        topSlot={
-          <div
-            data-smooth-reflow="flex"
-            className={`${SURFACE_CARD} px-3.5 py-2.5 flex flex-col items-center text-center @[720px]:flex-row @[720px]:items-center @[720px]:text-left justify-between gap-2.5 shrink-0`}
+        className="rounded-2xl bg-(--bg-canvas) p-2.5"
+        sidebarFooter={
+          <button
+            ref={defaultModeBtnRef}
+            type="button"
+            onClick={() => {
+              setDefaultModeMenuOpen((v) => !v);
+              setImportMenuOpen(false);
+              setApplyMenuOpen(false);
+            }}
+            aria-expanded={defaultModeMenuOpen}
+            aria-haspopup="dialog"
+            className={`w-full px-2.5 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+              defaultModeMenuOpen
+                ? "bg-(--bg-selected) border-(--border-default)"
+                : "bg-(--bg-control) hover:bg-(--bg-selected) border-(--border-subtle) hover:border-(--border-default)"
+            }`}
           >
             <div className="min-w-0">
-              <div className="text-[12.5px] font-medium text-(color:--text-primary)">
+              <div className="text-[10.5px] leading-none text-(color:--text-muted) truncate">
                 {t("mcSettingsDefaultForNew")}
               </div>
-              <div className="text-[11px] text-(color:--text-muted) mt-0.5 leading-snug">
-                {defaultMode === "sync"
-                  ? t("mcSettingsModeSyncDesc")
-                  : defaultMode === "once"
-                    ? t("mcSettingsModeOnceDesc")
-                    : t("mcSettingsModeOffDesc")}
+              <div className="mt-1 flex items-center gap-1.5 min-w-0 text-[12px] font-medium text-(color:--text-primary)">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    defaultMode === "sync"
+                      ? "bg-tone-success"
+                      : defaultMode === "once"
+                        ? "bg-accent-text"
+                        : "bg-ink/30"
+                  }`}
+                />
+                <span className="truncate">
+                  {defaultMode === "sync"
+                    ? t("mcSettingsSyncModeChoice")
+                    : defaultMode === "once"
+                      ? t("mcSettingsOnceModeChoice")
+                      : t("mcSettingsOffModeChoice")}
+                </span>
               </div>
             </div>
-
-            <div className={`${SEGMENT_TRACK} flex-wrap justify-center max-w-full shrink-0`}>
-              {(
-                [
-                  {
-                    id: "sync" as const,
-                    label: t("mcSettingsSyncModeChoice"),
-                    icon: RefreshCw,
-                  },
-                  {
-                    id: "once" as const,
-                    label: t("mcSettingsOnceModeChoice"),
-                    icon: Sparkles,
-                  },
-                  {
-                    id: "off" as const,
-                    label: t("mcSettingsOffModeChoice"),
-                    icon: SlidersHorizontal,
-                  },
-                ] as const
-              ).map((item) => {
-                const Icon = item.icon;
-                const active = defaultMode === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    title={item.label}
-                    onClick={() => setDefaultMode(item.id)}
-                    className={segmentTabClass(active)}
-                  >
-                    <Icon
-                      className={`w-3 h-3 shrink-0 ${
-                        active ? "text-accent-text" : "opacity-60"
-                      }`}
-                    />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+            <ChevronUp
+              className={`w-3.5 h-3.5 text-(color:--text-muted) shrink-0 transition-transform ${
+                defaultModeMenuOpen ? "rotate-180" : ""
+              }`}
+            />
+          </button>
         }
         onSetOption={handleSetOption}
         onRemoveOption={handleRemoveOption}
       />
+
+      {defaultModeMenuOpen &&
+        createPortal(
+          <FixedMenu
+            ref={defaultModeMenuRef}
+            anchorRef={defaultModeBtnRef}
+            align="left"
+            preferAbove
+            role="dialog"
+            className="z-[60] w-[280px] p-1.5 space-y-0.5"
+          >
+            {(
+              [
+                {
+                  id: "sync" as const,
+                  label: t("mcSettingsSyncModeChoice"),
+                  desc: t("mcSettingsModeSyncDesc"),
+                  icon: RefreshCw,
+                },
+                {
+                  id: "once" as const,
+                  label: t("mcSettingsOnceModeChoice"),
+                  desc: t("mcSettingsModeOnceDesc"),
+                  icon: Sparkles,
+                },
+                {
+                  id: "off" as const,
+                  label: t("mcSettingsOffModeChoice"),
+                  desc: t("mcSettingsModeOffDesc"),
+                  icon: SlidersHorizontal,
+                },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = defaultMode === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setDefaultMode(item.id);
+                    setDefaultModeMenuOpen(false);
+                  }}
+                  className={`w-full px-2.5 py-2 rounded-lg text-left flex items-start gap-2.5 transition-colors cursor-pointer ${
+                    active
+                      ? "bg-(--bg-selected) text-(color:--text-primary)"
+                      : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
+                  }`}
+                >
+                  <Icon
+                    className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
+                      active ? "text-accent-text" : "opacity-60"
+                    }`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12.5px] font-medium leading-tight">
+                        {item.label}
+                      </span>
+                      {active && (
+                        <Check className="w-3.5 h-3.5 text-accent-text shrink-0" />
+                      )}
+                    </div>
+                    <div className="text-[11px] text-(color:--text-muted) leading-snug mt-0.5">
+                      {item.desc}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </FixedMenu>,
+          document.body
+        )}
     </div>
   );
 }

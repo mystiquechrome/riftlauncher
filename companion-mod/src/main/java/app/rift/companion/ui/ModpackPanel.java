@@ -10,42 +10,42 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Current Modpack & Friends' Shared Packs panel with shareable pack actions and draggable scrollbars.
+ * Current Modpack & Friends' Shared Packs panel in Rift Launcher's borderless tonal style.
  */
 final class ModpackPanel {
     private ModpackPanel() {}
 
     static void render(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int accent = ctx.state.getAccentArgb();
         boolean overlayOpen = ctx.hasOpenOverlay();
         CompanionState.InstanceInfo inst = ctx.state.getSnapshot().instance();
         int pad = 8;
         int sx = ctx.sidebarX + pad;
         int cardW = ctx.sidebarW - pad * 2;
 
-        // 1. Instance card
+        // 1. Borderless Instance card
         int heroY = ctx.islandY + 8;
         int heroH = 62;
-        RiftUiTextures.drawPanel(g, sx, heroY, cardW, heroH, RiftUiTextures.BG_CARD, RiftUiTextures.BORDER_SUBTLE);
+        RiftUiTextures.drawRoundedRect(g, sx, heroY, cardW, heroH, 2, t.bgCard());
 
-        RiftUiTextures.drawPanel(g, sx + 8, heroY + 10, 23, 23, RiftUiTextures.BG_RECESSED, RiftUiTextures.BORDER_SUBTLE);
-        RiftIcons.drawCentered(g, RiftIcons.Icon.MODPACK, sx + 8, heroY + 10, 23, 23, accent);
+        RiftUiTextures.drawRoundedRect(g, sx + 8, heroY + 10, 23, 23, 1, t.bgRecessed());
+        RiftIcons.drawCentered(g, RiftIcons.Icon.MODPACK, sx + 8, heroY + 10, 23, 23, t.textSecondary());
 
         String instName = inst != null && !inst.name().isBlank()
                 ? inst.name()
                 : (!ctx.state.getInstanceName().isBlank() ? ctx.state.getInstanceName() : "Minecraft");
-        g.text(font, font.plainSubstrByWidth(instName, cardW - 44), sx + 38, heroY + 11, RiftUiTextures.TEXT_PRIMARY, false);
+        g.text(font, font.plainSubstrByWidth(instName, cardW - 44), sx + 38, heroY + 11, t.textPrimary(), false);
 
         String verLine = inst != null ? inst.mcVersion() + " · " + HubContext.capitalize(inst.loader()) : "Fabric";
         RiftUiTextures.drawTag(g, font, font.plainSubstrByWidth(verLine, cardW - 50),
-                sx + 38, heroY + 24, 14, RiftUiTextures.BG_RECESSED, RiftUiTextures.BORDER_SUBTLE, accent);
+                sx + 38, heroY + 24, 14, t.bgRecessed(), 0, t.textSecondary());
 
         g.text(font,
                 inst != null
                         ? Component.translatable("riftcompanion.pack.mods_count", inst.modCount())
                         : Component.translatable("riftcompanion.status.standalone"),
-                sx + 8, heroY + 46, RiftUiTextures.TEXT_MUTED, false);
+                sx + 8, heroY + 46, t.textMuted(), false);
 
         // 2. Stat tiles
         int statY = heroY + heroH + 6;
@@ -55,7 +55,7 @@ final class ModpackPanel {
         ctx.drawStatTile(g, sx, statY, statW, 34, modsStr, Component.translatable("riftcompanion.pack.stat_mods").getString());
         ctx.drawStatTile(g, sx + statW + 6, statY, cardW - statW - 6, 34, hrsStr, Component.translatable("riftcompanion.pack.stat_hours").getString());
 
-        // 3. Sub-tabs
+        // 3. Borderless Sub-tabs
         int tabY = statY + 42;
         ctx.drawSidebarSubTab(g, sx, tabY, cardW, 24,
                 Component.translatable("riftcompanion.pack.tab_mods").getString(),
@@ -64,7 +64,7 @@ final class ModpackPanel {
                     ctx.modpackSubTab = HubContext.ModpackSubTab.INSTALLED_MODS;
                     ctx.modListScroll = 0;
                 });
-        ctx.drawSidebarSubTab(g, sx, tabY + 28, cardW, 24,
+        ctx.drawSidebarSubTab(g, sx, tabY + 26, cardW, 24,
                 Component.translatable("riftcompanion.pack.tab_shared").getString(),
                 String.valueOf(ctx.state.getSnapshot().packs().size()),
                 ctx.modpackSubTab == HubContext.ModpackSubTab.SHARED_PACKS, mx, my, () -> {
@@ -72,13 +72,13 @@ final class ModpackPanel {
                     ctx.modListScroll = 0;
                 });
 
-        // Bottom CTAs: optional [Share Current Pack] + [Open in Rift]
+        // Bottom CTAs: optional [Share Current Pack] + [Open in Rift] (neutral primary)
         if (inst != null && inst.hasPublishedPack()) {
             int shY = ctx.islandY + ctx.islandH - 46;
             boolean shHov = !overlayOpen && ctx.isInRect(mx, my, sx, shY, cardW, 19);
-            RiftUiTextures.drawButtonBox(g, sx, shY, cardW, 19, false, true, shHov, accent);
+            RiftUiTextures.drawStyledButton(g, sx, shY, cardW, 19, RiftUiTextures.ButtonStyle.SECONDARY, true, shHov);
             RiftUiTextures.drawTextCentered(g, font, Component.translatable("riftcompanion.chats.attach_pack"),
-                    sx, shY, cardW, 19, shHov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY);
+                    sx, shY, cardW, 19, shHov ? t.textPrimary() : t.textSecondary());
             ctx.dynamicHitRects.add(new HubContext.HitRect(sx, shY, cardW, 19, () -> {
                 ctx.playClick();
                 if (ctx.requireConnected()) {
@@ -89,8 +89,9 @@ final class ModpackPanel {
 
         int obY = ctx.islandY + ctx.islandH - 23;
         boolean obHov = !overlayOpen && ctx.isInRect(mx, my, sx, obY, cardW, 19);
-        RiftUiTextures.drawButtonBox(g, sx, obY, cardW, 19, true, true, obHov, accent);
-        RiftUiTextures.drawTextCentered(g, font, Component.translatable("riftcompanion.pack.open_instance"), sx, obY, cardW, 19, RiftUiTextures.contrastText(accent));
+        RiftUiTextures.drawButtonBox(g, sx, obY, cardW, 19, true, true, obHov);
+        RiftUiTextures.drawTextCentered(g, font, Component.translatable("riftcompanion.pack.open_instance"),
+                sx, obY, cardW, 19, t.onAccent());
         ctx.dynamicHitRects.add(new HubContext.HitRect(sx, obY, cardW, 19, () -> {
             ctx.playClick();
             if (ctx.requireConnected()) {
@@ -99,13 +100,13 @@ final class ModpackPanel {
             }
         }));
 
-        // --- Main Island: Search + Mods/Packs list ---
-        RiftUiTextures.drawHorizontalLine(g, ctx.mainX + 10, ctx.islandY + HubContext.HEADER_H, ctx.mainW - 20, RiftUiTextures.BORDER_SUBTLE);
+        // Main Island: Borderless search + mods/packs list
         boolean focused = ctx.modFilterBox != null && ctx.modFilterBox.isFocused();
-        RiftUiTextures.drawInputBox(g, ctx.modBoxX, ctx.modBoxY, ctx.modBoxW, ctx.modBoxH, focused, accent);
-        RiftIcons.drawCentered(g, RiftIcons.Icon.SEARCH, ctx.modBoxX + 3, ctx.modBoxY, 15, ctx.modBoxH, focused ? accent : RiftUiTextures.TEXT_MUTED);
+        RiftUiTextures.drawInputBox(g, ctx.modBoxX, ctx.modBoxY, ctx.modBoxW, ctx.modBoxH, focused);
+        RiftIcons.drawCompactCentered(g, RiftIcons.Icon.SEARCH, ctx.modBoxX + 3, ctx.modBoxY, 15, ctx.modBoxH,
+                focused ? t.textPrimary() : t.textMuted());
 
-        int listTop = ctx.islandY + HubContext.HEADER_H + 8;
+        int listTop = ctx.islandY + HubContext.HEADER_H + 4;
         int listBottom = ctx.islandY + ctx.islandH - 8;
         int listH = Math.max(20, listBottom - listTop);
         String q = ctx.modFilterQuery == null ? "" : ctx.modFilterQuery.trim().toLowerCase(Locale.ROOT);
@@ -123,15 +124,17 @@ final class ModpackPanel {
             String countChip = Component.translatable("riftcompanion.pack.mods_count", mods.size()).getString();
             int chipW = font.width(countChip) + 10;
             RiftUiTextures.drawTag(g, font, countChip, ctx.mainX + ctx.mainW - chipW - 10, ctx.islandY + 10, 16,
-                    RiftUiTextures.BG_CONTROL, RiftUiTextures.BORDER_SUBTLE, RiftUiTextures.TEXT_SECONDARY);
+                    t.bgRecessed(), 0, t.textSecondary());
 
             if (mods.isEmpty()) {
-                RiftUiTextures.drawCenteredText(g, font, Component.translatable(inst == null ? "riftcompanion.pack.no_instance" : "riftcompanion.pack.no_mods"),
-                        ctx.mainX + ctx.mainW / 2, listTop + 36, RiftUiTextures.TEXT_MUTED);
+                RiftUiTextures.drawCenteredText(g, font,
+                        Component.translatable(inst == null ? "riftcompanion.pack.no_instance" : "riftcompanion.pack.no_mods"),
+                        ctx.mainX + ctx.mainW / 2, listTop + 36, t.textMuted());
                 return;
             }
 
-            int contentH = mods.size() * HubContext.MOD_ROW_H;
+            int rowStep = 26;
+            int contentH = mods.size() * rowStep;
             int maxScroll = Math.max(0, contentH - listH);
             ctx.modListScroll = Math.clamp(ctx.modListScroll, 0, maxScroll);
             int rowW = ctx.mainW - 20 - (maxScroll > 0 ? 7 : 0);
@@ -139,28 +142,29 @@ final class ModpackPanel {
             g.enableScissor(ctx.mainX + 4, listTop, ctx.mainX + ctx.mainW - 4, listBottom);
             for (int i = 0; i < mods.size(); i++) {
                 CompanionState.ModEntry mod = mods.get(i);
-                int ry = listTop + i * HubContext.MOD_ROW_H - ctx.modListScroll;
-                if (ry + HubContext.MOD_ROW_H < listTop || ry > listBottom) continue;
+                int ry = listTop + i * rowStep - ctx.modListScroll;
+                if (ry + rowStep < listTop || ry > listBottom) continue;
 
                 int rx = ctx.mainX + 10;
-                int rh = HubContext.MOD_ROW_H - 4;
+                int rh = 23;
                 int cTop = Math.max(ry, listTop);
                 int cH = Math.min(ry + rh, listBottom) - cTop;
                 boolean hov = !overlayOpen && cH > 0 && ctx.isInRect(mx, my, rx, cTop, rowW, cH);
-                RiftUiTextures.drawPanel(g, rx, ry, rowW, rh,
-                        hov ? RiftUiTextures.BG_CARD_HOVER : RiftUiTextures.BG_CARD, RiftUiTextures.BORDER_SUBTLE);
-                RiftUiTextures.drawDot(g, rx + 9, ry + 9, 5, mod.enabled() ? RiftUiTextures.COLOR_IN_GAME : RiftUiTextures.COLOR_OFFLINE);
+                if (hov) {
+                    RiftUiTextures.drawRoundedRect(g, rx, ry, rowW, rh, 1, t.bgRowHover());
+                }
+                RiftUiTextures.drawDot(g, rx + 8, ry + 9, 5, mod.enabled() ? t.toneSuccess() : t.toneOffline());
 
                 String ver = mod.version() != null ? mod.version() : "";
                 int verPillW = ver.isBlank() ? 0 : Math.min(82, font.width(ver) + 12);
-                g.text(font, font.plainSubstrByWidth(mod.name(), Math.max(40, rowW - 32 - verPillW)),
-                        rx + 21, ry + 8, mod.enabled() ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_MUTED, false);
+                g.text(font, font.plainSubstrByWidth(mod.name(), Math.max(40, rowW - 30 - verPillW)),
+                        rx + 19, RiftUiTextures.centerTextY(ry, rh), mod.enabled() ? t.textPrimary() : t.textMuted(), false);
 
                 if (!ver.isBlank()) {
                     String clipped = font.plainSubstrByWidth(ver, 68);
                     int pw = font.width(clipped) + 10;
-                    RiftUiTextures.drawTag(g, font, clipped, rx + rowW - pw - 6, ry + 4, 16,
-                            RiftUiTextures.BG_RECESSED, RiftUiTextures.BORDER_SUBTLE, RiftUiTextures.TEXT_SECONDARY);
+                    RiftUiTextures.drawTag(g, font, clipped, rx + rowW - pw - 6, ry + 4, 15,
+                            t.bgRecessed(), 0, t.textMuted());
                 }
             }
             g.disableScissor();
@@ -177,7 +181,7 @@ final class ModpackPanel {
             String countChip = String.valueOf(packs.size());
             int chipW = Math.max(20, font.width(countChip) + 10);
             RiftUiTextures.drawTag(g, font, countChip, ctx.mainX + ctx.mainW - chipW - 10, ctx.islandY + 10, 16,
-                    RiftUiTextures.BG_CONTROL, RiftUiTextures.BORDER_SUBTLE, RiftUiTextures.TEXT_SECONDARY);
+                    t.bgRecessed(), 0, t.textSecondary());
             ctx.renderPackListArea(g, packs, ctx.mainX + 10, listTop, ctx.mainW - 20, listBottom, mx, my);
         }
     }

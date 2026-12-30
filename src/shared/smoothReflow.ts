@@ -1,8 +1,10 @@
+import { prefersReducedMotion } from "@/shared/motion";
+
 const REFLOW_ATTR = "data-smooth-reflow";
 const REFLOW_SELECTOR = `[${REFLOW_ATTR}]`;
 const MAX_ANIMATED_CHILDREN = 28;
 const VIEWPORT_BUFFER_PX = 320;
-const REFLOW_DURATION_MS = 240;
+const REFLOW_DURATION_MS = 195;
 const REFLOW_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
 
 type ReflowMode = "grid" | "flex";
@@ -19,13 +21,6 @@ interface ContainerState {
   flexDir: string;
   scrollParent: HTMLElement | null;
   positions: Map<HTMLElement, ChildPos>;
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
-  );
 }
 
 function countGridColumns(el: HTMLElement): number {

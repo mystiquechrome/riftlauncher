@@ -645,6 +645,7 @@ pub async fn prepare_version_files(
     vanilla: VersionJson,
     java_bin: &Path,
     max_concurrent: usize,
+    verify_hashes: bool,
     cancel: &Arc<AtomicBool>,
     sink: &LaunchEventSink,
 ) -> RiftResult<PreparedVersion> {
@@ -675,12 +676,18 @@ pub async fn prepare_version_files(
 
     let needs_client_jar_eagerly = matches!(instance.loader, ModLoader::Forge | ModLoader::NeoForge);
     if needs_client_jar_eagerly {
-        if is_cached_valid(
-            &client_jar,
-            client_dl.sha1.as_deref(),
-            client_dl.size,
-            true,
-        ) {
+        let jar_check = client_jar.clone();
+        let jar_sha1 = client_dl.sha1.clone();
+        let jar_size = client_dl.size;
+        let is_valid = tokio::task::spawn_blocking(move || {
+            is_cached_valid(&jar_check, jar_sha1.as_deref(), jar_size, verify_hashes)
+        })
+        .await
+        .unwrap_or(false);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(RiftError::Cancelled);
+        }
+        if is_valid {
             integrity.verified_files += 1;
         } else {
             if client_jar.is_file() {
@@ -726,6 +733,21 @@ pub async fn prepare_version_files(
     )
     .await?;
 
+    if cancel.load(Ordering::Relaxed) {
+        return Err(RiftError::Cancelled);
+    }
+
+    emit_progress(
+        sink,
+        &instance.id,
+        "verifying game files...",
+        10.0,
+        None,
+        None,
+        None,
+        None,
+    );
+
     let empty_features = HashMap::new();
     let current_os = mojang_os_name();
     let arch_bits = if cfg!(target_pointer_width = "64") {
@@ -734,33 +756,28 @@ pub async fn prepare_version_files(
         "32"
     };
 
-    let mut download_tasks: Vec<DownloadTask> = Vec::new();
+    struct CacheCheckItem {
+        task: DownloadTask,
+        check_hash: bool,
+    }
+
+    let mut check_items: Vec<CacheCheckItem> = Vec::new();
     let mut queued_paths: HashSet<PathBuf> = HashSet::new();
     let mut classpath: Vec<PathBuf> = Vec::new();
     let mut seen_lib_keys: HashSet<String> = HashSet::new();
     let mut native_jars: Vec<(PathBuf, Vec<String>)> = Vec::new();
 
-    if !needs_client_jar_eagerly {
-        if is_cached_valid(
-            &client_jar,
-            client_dl.sha1.as_deref(),
-            client_dl.size,
-            true,
-        ) {
-            integrity.verified_files += 1;
-        } else if queued_paths.insert(client_jar.clone()) {
-            if client_jar.is_file() {
-                let _ = std::fs::remove_file(&client_jar);
-                integrity.removed_corrupted_files += 1;
-            }
-            download_tasks.push(DownloadTask {
+    if !needs_client_jar_eagerly && queued_paths.insert(client_jar.clone()) {
+        check_items.push(CacheCheckItem {
+            task: DownloadTask {
                 url: client_dl.url.clone(),
                 dest: client_jar.clone(),
                 sha1: client_dl.sha1.clone(),
                 size: client_dl.size,
                 label: format!("minecraft-{}.jar", instance.mc_version),
-            });
-        }
+            },
+            check_hash: verify_hashes,
+        });
     }
 
     // 2. Libraries + native classifiers
@@ -786,23 +803,20 @@ pub async fn prepare_version_files(
                 let dest = paths.libraries_dir.join(rel);
                 let clean_url = artifact.url.trim();
                 if !clean_url.is_empty() {
-                    if is_cached_valid(&dest, artifact.sha1.as_deref(), artifact.size, true) {
-                        integrity.verified_files += 1;
-                    } else if queued_paths.insert(dest.clone()) {
-                        if dest.is_file() {
-                            let _ = std::fs::remove_file(&dest);
-                            integrity.removed_corrupted_files += 1;
-                        }
+                    if queued_paths.insert(dest.clone()) {
                         let label = dest
                             .file_name()
                             .map(|f| f.to_string_lossy().to_string())
                             .unwrap_or_else(|| lib.name.clone());
-                        download_tasks.push(DownloadTask {
-                            url: clean_url.to_string(),
-                            dest: dest.clone(),
-                            sha1: artifact.sha1.clone(),
-                            size: artifact.size,
-                            label,
+                        check_items.push(CacheCheckItem {
+                            task: DownloadTask {
+                                url: clean_url.to_string(),
+                                dest: dest.clone(),
+                                sha1: artifact.sha1.clone(),
+                                size: artifact.size,
+                                label,
+                            },
+                            check_hash: verify_hashes,
                         });
                     }
                 } else if dest.is_file() {
@@ -827,23 +841,20 @@ pub async fn prepare_version_files(
                     format!("{base_url}/{maven_rel}")
                 };
                 let dest = paths.libraries_dir.join(&maven_rel);
-                if is_cached_valid(&dest, lib.sha1.as_deref(), lib.size, lib.sha1.is_some()) {
-                    integrity.verified_files += 1;
-                } else if queued_paths.insert(dest.clone()) {
-                    if dest.is_file() {
-                        let _ = std::fs::remove_file(&dest);
-                        integrity.removed_corrupted_files += 1;
-                    }
+                if queued_paths.insert(dest.clone()) {
                     let label = dest
                         .file_name()
                         .map(|f| f.to_string_lossy().to_string())
                         .unwrap_or_else(|| lib.name.clone());
-                    download_tasks.push(DownloadTask {
-                        url,
-                        dest: dest.clone(),
-                        sha1: lib.sha1.clone(),
-                        size: lib.size,
-                        label,
+                    check_items.push(CacheCheckItem {
+                        task: DownloadTask {
+                            url,
+                            dest: dest.clone(),
+                            sha1: lib.sha1.clone(),
+                            size: lib.size,
+                            label,
+                        },
+                        check_hash: verify_hashes && lib.sha1.is_some(),
                     });
                 }
                 classpath.push(dest);
@@ -863,23 +874,20 @@ pub async fn prepare_version_files(
                     let fallback_rel = maven_rel.replace(".jar", &format!("-{classifier}.jar"));
                     let rel = artifact.path.as_deref().unwrap_or(&fallback_rel);
                     let dest = paths.libraries_dir.join(rel);
-                    if is_cached_valid(&dest, artifact.sha1.as_deref(), artifact.size, true) {
-                        integrity.verified_files += 1;
-                    } else if queued_paths.insert(dest.clone()) {
-                        if dest.is_file() {
-                            let _ = std::fs::remove_file(&dest);
-                            integrity.removed_corrupted_files += 1;
-                        }
+                    if queued_paths.insert(dest.clone()) {
                         let label = dest
                             .file_name()
                             .map(|f| f.to_string_lossy().to_string())
                             .unwrap_or_else(|| classifier.clone());
-                        download_tasks.push(DownloadTask {
-                            url: artifact.url.clone(),
-                            dest: dest.clone(),
-                            sha1: artifact.sha1.clone(),
-                            size: artifact.size,
-                            label,
+                        check_items.push(CacheCheckItem {
+                            task: DownloadTask {
+                                url: artifact.url.clone(),
+                                dest: dest.clone(),
+                                sha1: artifact.sha1.clone(),
+                                size: artifact.size,
+                                label,
+                            },
+                            check_hash: verify_hashes,
                         });
                     }
                     let excludes = lib
@@ -909,12 +917,19 @@ pub async fn prepare_version_files(
         std::fs::create_dir_all(&indexes_dir)?;
         let index_path = indexes_dir.join(format!("{}.json", index_ref.id));
 
-        if is_cached_valid(
-            &index_path,
-            index_ref.sha1.as_deref(),
-            index_ref.size,
-            true,
-        ) {
+        let idx_check = index_path.clone();
+        let idx_sha1 = index_ref.sha1.clone();
+        let idx_size = index_ref.size;
+        let idx_valid = tokio::task::spawn_blocking(move || {
+            is_cached_valid(&idx_check, idx_sha1.as_deref(), idx_size, verify_hashes)
+        })
+        .await
+        .unwrap_or(false);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(RiftError::Cancelled);
+        }
+
+        if idx_valid {
             integrity.verified_files += 1;
         } else {
             if index_path.is_file() {
@@ -948,24 +963,21 @@ pub async fn prepare_version_files(
             }
             let prefix = &obj.hash[..2];
             let dest = objects_dir.join(prefix).join(&obj.hash);
-            if is_cached_valid(&dest, Some(&obj.hash), Some(obj.size), true) {
-                integrity.verified_files += 1;
-            } else if queued_paths.insert(dest.clone()) {
-                if dest.is_file() {
-                    let _ = std::fs::remove_file(&dest);
-                    integrity.removed_corrupted_files += 1;
-                }
+            if queued_paths.insert(dest.clone()) {
                 let short_name = asset_name
                     .rsplit('/')
                     .next()
                     .unwrap_or(asset_name)
                     .to_string();
-                download_tasks.push(DownloadTask {
-                    url: format!("{RESOURCES_BASE_URL}/{prefix}/{}", obj.hash),
-                    dest: dest.clone(),
-                    sha1: Some(obj.hash.clone()),
-                    size: Some(obj.size),
-                    label: short_name,
+                check_items.push(CacheCheckItem {
+                    task: DownloadTask {
+                        url: format!("{RESOURCES_BASE_URL}/{prefix}/{}", obj.hash),
+                        dest: dest.clone(),
+                        sha1: Some(obj.hash.clone()),
+                        size: Some(obj.size),
+                        label: short_name,
+                    },
+                    check_hash: verify_hashes,
                 });
             }
 
@@ -982,6 +994,63 @@ pub async fn prepare_version_files(
             virtual_assets = Some((rroot, virtual_copies));
         }
     }
+
+    // Run cache verification off the async runtime with per-item cancel checks and smooth progress.
+    let cancel_verify = cancel.clone();
+    let sink_verify = sink.clone();
+    let instance_id_verify = instance.id.clone();
+    let (download_tasks, verified_count, removed_count) =
+        tokio::task::spawn_blocking(move || -> RiftResult<(Vec<DownloadTask>, usize, usize)> {
+            let total = check_items.len();
+            let mut missing = Vec::new();
+            let mut verified = 0usize;
+            let mut removed = 0usize;
+            let mut last_emit = Instant::now();
+
+            for (idx, item) in check_items.into_iter().enumerate() {
+                if cancel_verify.load(Ordering::Relaxed) {
+                    return Err(RiftError::Cancelled);
+                }
+
+                if is_cached_valid(
+                    &item.task.dest,
+                    item.task.sha1.as_deref(),
+                    item.task.size,
+                    item.check_hash,
+                ) {
+                    verified += 1;
+                } else {
+                    if item.task.dest.is_file() {
+                        let _ = std::fs::remove_file(&item.task.dest);
+                        removed += 1;
+                    }
+                    missing.push(item.task);
+                }
+
+                let done = idx + 1;
+                if done == total || last_emit.elapsed().as_millis() >= 100 {
+                    last_emit = Instant::now();
+                    let pct = 10.0 + (done as f32 / total.max(1) as f32) * 14.0;
+                    emit_progress(
+                        &sink_verify,
+                        &instance_id_verify,
+                        "verifying game files...",
+                        pct,
+                        None,
+                        Some(done),
+                        Some(total),
+                        None,
+                    );
+                }
+            }
+
+            Ok((missing, verified, removed))
+        })
+        .await
+        .map_err(|e| RiftError::Launch(format!("Cache verification task failed: {e}")))??;
+
+    integrity.verified_files += verified_count;
+    integrity.removed_corrupted_files += removed_count;
 
     // 4. Execute concurrent download queue
     let total_files = download_tasks.len();
@@ -1026,8 +1095,12 @@ pub async fn prepare_version_files(
     let mut final_assets_root = paths.assets_dir.clone();
     if let Some((target_root, copies)) = virtual_assets {
         let is_virtual_root = target_root.starts_with(paths.assets_dir.join("virtual"));
+        let cancel_copy = cancel.clone();
         tokio::task::spawn_blocking(move || -> RiftResult<()> {
             for (rel, src) in copies {
+                if cancel_copy.load(Ordering::Relaxed) {
+                    return Err(RiftError::Cancelled);
+                }
                 let dst = target_root.join(&rel);
                 if dst.is_file() {
                     continue;
@@ -1070,7 +1143,8 @@ pub async fn prepare_version_files(
             None,
         );
         let ndir = natives_dir.clone();
-        tokio::task::spawn_blocking(move || extract_natives(&native_jars, &ndir))
+        let cancel_natives = cancel.clone();
+        tokio::task::spawn_blocking(move || extract_natives(&native_jars, &ndir, &cancel_natives))
             .await
             .map_err(|e| RiftError::Launch(format!("Native extraction task failed: {e}")))??;
     }
@@ -1310,8 +1384,15 @@ async fn download_single_file(
     }))
 }
 
-fn extract_natives(native_jars: &[(PathBuf, Vec<String>)], dest_dir: &Path) -> RiftResult<()> {
+fn extract_natives(
+    native_jars: &[(PathBuf, Vec<String>)],
+    dest_dir: &Path,
+    cancel: &AtomicBool,
+) -> RiftResult<()> {
     for (jar_path, excludes) in native_jars {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(RiftError::Cancelled);
+        }
         if !jar_path.is_file() {
             continue;
         }
@@ -1320,6 +1401,9 @@ fn extract_natives(native_jars: &[(PathBuf, Vec<String>)], dest_dir: &Path) -> R
             continue;
         };
         for i in 0..archive.len() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(RiftError::Cancelled);
+            }
             let Ok(mut entry) = archive.by_index(i) else {
                 continue;
             };

@@ -15,6 +15,12 @@ interface ScrollAreaProps {
   contentClassName?: string;
   /** Inset (px) from top and bottom edges so the thumb never touches rounded corners. */
   trackInset?: number;
+  /** Optional top inset (px) override (e.g. to clear a floating header). */
+  trackInsetTop?: number;
+  /** Optional bottom inset (px) override (e.g. to clear rounded panel corners). */
+  trackInsetBottom?: number;
+  /** Distance (px) from the right edge of the ScrollArea container to the 12px hit track. */
+  trackRight?: number;
   /** Subtle top/bottom fade mask when content overflows. */
   fadeEdges?: boolean;
   /** Custom top edge fade height (px) when fadeEdges is enabled. Defaults to 12. */
@@ -31,11 +37,16 @@ export function ScrollArea({
   viewportClassName = "",
   contentClassName = "",
   trackInset = 6,
+  trackInsetTop,
+  trackInsetBottom,
+  trackRight = 2,
   fadeEdges = false,
   topFadeHeight = 12,
   alwaysShowScrollbar = false,
   viewportRef: externalRef,
 }: ScrollAreaProps) {
+  const insetTop = trackInsetTop ?? trackInset;
+  const insetBottom = trackInsetBottom ?? trackInset;
   const internalRef = useRef<HTMLDivElement>(null);
   const viewportRef = externalRef ?? internalRef;
   const contentRef = useRef<HTMLDivElement>(null);
@@ -69,10 +80,10 @@ export function ScrollArea({
     const maxScroll = scrollHeight - clientHeight;
     if (maxScroll <= 1) return;
 
-    const trackHeight = Math.max(0, clientHeight - trackInset * 2);
+    const trackHeight = Math.max(0, clientHeight - insetTop - insetBottom);
     if (trackHeight <= 0) return;
 
-    const minThumb = Math.min(28, Math.max(16, trackHeight * 0.42));
+    const minThumb = Math.min(28, Math.max(18, trackHeight * 0.42));
     const thumbHeight = Math.min(
       trackHeight,
       Math.max(minThumb, Math.round((clientHeight / scrollHeight) * trackHeight))
@@ -82,7 +93,7 @@ export function ScrollArea({
 
     thumb.style.height = `${thumbHeight}px`;
     thumb.style.transform = `translate3d(0, ${thumbTop}px, 0)`;
-  }, [trackInset, viewportRef]);
+  }, [insetTop, insetBottom, viewportRef]);
 
   const syncMetrics = useCallback(() => {
     const vp = viewportRef.current;
@@ -163,7 +174,7 @@ export function ScrollArea({
     const thumb = thumbRef.current;
     if (!vp || !thumb) return;
 
-    const trackHeight = Math.max(1, vp.clientHeight - trackInset * 2);
+    const trackHeight = Math.max(1, vp.clientHeight - insetTop - insetBottom);
     const thumbHeight = thumb.getBoundingClientRect().height;
     const maxThumbTop = Math.max(1, trackHeight - thumbHeight);
     const maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
@@ -264,8 +275,8 @@ export function ScrollArea({
         onMouseEnter={() => setIsTrackHovered(true)}
         onMouseLeave={() => setIsTrackHovered(false)}
         onPointerDown={handleTrackPointerDown}
-        style={{ top: `${trackInset}px`, bottom: `${trackInset}px` }}
-        className={`absolute right-[2px] w-3 z-20 transition-opacity duration-200 ${
+        style={{ top: `${insetTop}px`, bottom: `${insetBottom}px`, right: `${trackRight}px` }}
+        className={`absolute w-3 z-20 transition-opacity duration-200 ${
           isVisible
             ? "opacity-100 pointer-events-auto"
             : "opacity-0 pointer-events-none"
@@ -279,12 +290,12 @@ export function ScrollArea({
           onPointerCancel={handleThumbPointerUp}
           className={`absolute right-[2px] top-0 rounded-full transition-[width,background-color] duration-150 will-change-transform ${
             isDragging
-              ? "w-[6px] bg-ink/[0.45]"
+              ? "w-[5px] bg-(--scrollbar-thumb-drag)"
               : isExpanded
-                ? "w-[6px] bg-ink/[0.32]"
+                ? "w-[5px] bg-(--scrollbar-thumb-hover)"
                 : isScrolling
-                  ? "w-[4px] bg-ink/[0.22]"
-                  : "w-[4px] bg-ink/[0.14]"
+                  ? "w-[3px] bg-(--scrollbar-thumb-active)"
+                  : "w-[3px] bg-(--scrollbar-thumb)"
           }`}
         />
       </div>

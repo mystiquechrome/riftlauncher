@@ -60,10 +60,6 @@ import {
   segmentTabClass,
 } from "@/shared/ui/ui";
 import {
-  CURSEFORGE_API_KEY_QUERY_KEY,
-  CurseForgeApiKeySetup,
-} from "@/features/panel/CurseForgeApiKeySetup";
-import {
   CatalogCategoryFilter,
   CatalogFilterLayout,
   CatalogFiltersButton,
@@ -275,8 +271,8 @@ function ModpackFilterSidebar({
 
             <ScrollArea
               className="h-36"
-              viewportClassName="pr-2"
-              trackInset={2}
+              viewportClassName="pr-2.5"
+              trackInset={6}
               fadeEdges
             >
               {filteredVersions.length === 0 ? (
@@ -453,14 +449,6 @@ export function ModpackCatalogView({
   const updateDraft = useLauncherStore((s) => s.updateCreateInstanceDraft);
   const queryClient = useQueryClient();
 
-  const { data: cfKeyStatus } = useQuery({
-    queryKey: CURSEFORGE_API_KEY_QUERY_KEY,
-    queryFn: riftApi.getCurseForgeApiKeyStatus,
-    enabled: isCurseForge,
-    staleTime: 60_000,
-  });
-  const cfReady = !isCurseForge || Boolean(cfKeyStatus?.configured);
-
   const searchInputRef = useRef<HTMLInputElement>(null);
   const sortMenuRef = useRef<HTMLDivElement>(null);
   const filtersButtonRef = useRef<HTMLButtonElement>(null);
@@ -548,7 +536,7 @@ export function ModpackCatalogView({
     const pastedModrinth = parseModrinthModpackUrl(rawQuery);
     const pastedCurseForge = parseCurseForgeModpackUrl(rawQuery);
     const pastedSlug = isCurseForge ? pastedCurseForge : pastedModrinth;
-    if (pastedSlug && cfReady) {
+    if (pastedSlug) {
       let cancelled = false;
       setResolvingUrl(true);
       const fetchFn = isCurseForge
@@ -600,7 +588,6 @@ export function ModpackCatalogView({
     queryClient,
     pushToast,
     isCurseForge,
-    cfReady,
   ]);
 
   // Close sort popover on outside click
@@ -706,7 +693,6 @@ export function ModpackCatalogView({
         ? riftApi.searchCurseForgeModpacks(params)
         : riftApi.searchModrinthModpacks(params);
     },
-    enabled: cfReady,
     staleTime: 1000 * 60 * 3,
     retry: 1,
   });
@@ -733,7 +719,7 @@ export function ModpackCatalogView({
   const canLoadMore = allHits.length < totalHits;
 
   const handleLoadMore = async () => {
-    if (loadingMore || !canLoadMore || !cfReady) return;
+    if (loadingMore || !canLoadMore) return;
     setLoadingMore(true);
     try {
       const params = {
@@ -766,7 +752,7 @@ export function ModpackCatalogView({
       isCurseForge
         ? riftApi.getCurseForgeProject(selectedHit!.projectId)
         : riftApi.getModrinthProject(selectedHit!.projectId),
-    enabled: Boolean(selectedHit) && cfReady,
+    enabled: Boolean(selectedHit),
     staleTime: 1000 * 60 * 10,
   });
 
@@ -799,7 +785,7 @@ export function ModpackCatalogView({
             effectiveDetailMc,
             effectiveDetailLoader
           ),
-    enabled: Boolean(selectedHit) && cfReady,
+    enabled: Boolean(selectedHit),
     staleTime: 1000 * 60 * 5,
   });
 
@@ -873,7 +859,7 @@ export function ModpackCatalogView({
   );
 
   return (
-    <div className="h-full flex flex-col gap-3 view-enter">
+    <div className="h-full flex flex-col gap-3">
       {/* Top navigation bar */}
       <PanelHeader
         onBack={() => {
@@ -926,9 +912,7 @@ export function ModpackCatalogView({
         }
       />
 
-      {isCurseForge && cfKeyStatus && !cfKeyStatus.configured ? (
-        <CurseForgeApiKeySetup />
-      ) : resolvingUrl ? (
+      {resolvingUrl ? (
         <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 text-[12.5px] text-(color:--text-muted) view-enter">
           <Loader2 className="w-5 h-5 animate-spin text-(color:--text-muted)" />
           <span>{t("modpackLoading")}</span>
@@ -1262,8 +1246,9 @@ export function ModpackCatalogView({
           >
             <ScrollArea
               className="flex-1 min-h-0"
-              viewportClassName="pr-2.5"
-              trackInset={5}
+              viewportClassName="pr-3.5"
+              trackInsetTop={6}
+              trackInsetBottom={10}
               fadeEdges
             >
               {isSearching ? (

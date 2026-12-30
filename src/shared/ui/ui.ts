@@ -4,14 +4,14 @@
  */
 
 const PRIMARY_BUTTON_BASE =
-  "h-9 px-4 rounded-xl text-[13px] leading-none font-semibold inline-flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer disabled:opacity-45 disabled:pointer-events-none";
+  "h-9 px-4 rounded-xl text-[13px] leading-none font-semibold inline-flex items-center justify-center gap-2 transition-[background-color,box-shadow,scale] duration-100 motion-safe:active:scale-[0.985] cursor-pointer disabled:opacity-45 disabled:pointer-events-none";
 
 export const BTN_PRIMARY = `${PRIMARY_BUTTON_BASE} bg-accent hover:bg-accent-hover active:bg-accent-active text-on-accent btn-bevel`;
 
 export const BTN_PLAY = `${PRIMARY_BUTTON_BASE} btn-play`;
 
 export const BTN_PRIMARY_SM =
-  "h-8 px-3 rounded-xl bg-accent hover:bg-accent-hover active:bg-accent-active text-on-accent text-[12.5px] leading-none font-semibold inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.985] cursor-pointer btn-bevel disabled:opacity-45 disabled:pointer-events-none";
+  "h-8 px-3 rounded-xl bg-accent hover:bg-accent-hover active:bg-accent-active text-on-accent text-[12.5px] leading-none font-semibold inline-flex items-center justify-center gap-1.5 transition-[background-color,box-shadow,scale] duration-100 motion-safe:active:scale-[0.985] cursor-pointer btn-bevel disabled:opacity-45 disabled:pointer-events-none";
 
 export const BTN_SECONDARY =
   "h-9 px-3 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-secondary) hover:text-(color:--text-primary) text-[12.5px] leading-none font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none";
@@ -74,7 +74,7 @@ export function segmentTabClass(
   const stateCls = active
     ? "bg-(--bg-selected) text-(color:--text-primary) shadow-[inset_0_1px_0_var(--bevel-subtle)]"
     : "text-(color:--text-muted) hover:text-(color:--text-secondary)";
-  return `${sizeCls} leading-none rounded-[9px] font-medium inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer select-none ${stateCls}`;
+  return `${sizeCls} leading-none rounded-[9px] font-medium inline-flex items-center justify-center gap-1.5 transition-[color,background-color,box-shadow] duration-100 cursor-pointer select-none ${stateCls}`;
 }
 
 export const POPOVER_SURFACE_STATIC =
@@ -105,10 +105,8 @@ export const SECTION_LABEL =
 
 /** Canonical selectable card/row surface inside sidebars. */
 export function sidebarItemClass(selected: boolean): string {
-  return `rounded-xl border transition-all cursor-pointer ${
-    selected
-      ? "bg-(--bg-selected) border-(--border-default)"
-      : "bg-ink/[0.025] border-(--border-subtle) hover:bg-ink/[0.05] hover:border-(--border-default)"
+  return `rounded-xl transition-colors duration-150 cursor-pointer ${
+    selected ? "bg-(--bg-selected)" : "hover:bg-ink/[0.05]"
   }`;
 }
 

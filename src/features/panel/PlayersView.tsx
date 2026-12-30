@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as MenuIcon from "@/shared/ui/menuIcons";
 import { FixedMenu } from "@/shared/ui/FixedMenu";
@@ -28,9 +28,11 @@ import { PlayerChatPanel } from "@/features/players/PlayerChatPanel";
 import { PlayerDirectoryPanel } from "@/features/players/PlayerDirectoryPanel";
 import { PlayerProfilePanel } from "@/features/players/PlayerProfilePanel";
 import { SharedPackDetail } from "@/features/players/SharedPackDetail";
+import { WallPostDetail } from "@/features/players/WallPostDetail";
 import { useSocialStore } from "@/features/players/socialStore";
 import { formatShortRelativeTime } from "@/features/players/time";
 import { useInstanceDragStore } from "@/app/instanceDrag";
+import { getPendingNavMotion, type ViewMotion } from "@/shared/viewTransition";
 
 interface PlayersViewProps {
   activeAccount: Account | null;
@@ -52,6 +54,7 @@ export function PlayersView({
   const selectedPlayerId = useSocialStore((s) => s.selectedPlayerId);
   const subView = useSocialStore((s) => s.subView);
   const selectedPackId = useSocialStore((s) => s.selectedPackId);
+  const selectedPostId = useSocialStore((s) => s.selectedPostId);
   const typingPeerIds = useSocialStore((s) => s.typingPeerIds);
   const connectionStatus = useSocialStore((s) => s.connectionStatus);
   const connectionError = useSocialStore((s) => s.connectionError);
@@ -60,6 +63,8 @@ export function PlayersView({
 
   const retryConnection = useSocialStore((s) => s.retryConnection);
   const openPlayerProfile = useSocialStore((s) => s.openPlayerProfile);
+  const openPackDetail = useSocialStore((s) => s.openPackDetail);
+  const closePostDetail = useSocialStore((s) => s.closePostDetail);
   const toggleFavoritePlayer = useSocialStore((s) => s.toggleFavoritePlayer);
   const toggleMutePlayer = useSocialStore((s) => s.toggleMutePlayer);
   const removeFriend = useSocialStore((s) => s.removeFriend);
@@ -207,9 +212,86 @@ export function PlayersView({
     return count;
   }, [messages, packs, selectedRemotePlayer]);
 
-  if (connectionStatus === "error" && !myUserId && activeAccount) {
+  const isErrorState = connectionStatus === "error" && !myUserId && Boolean(activeAccount);
+  const subState = (() => {
+    if (isErrorState) return { key: "error", depth: 0, kind: "error" as const };
+    if (subView === "friends") return { key: "friends", depth: 0, kind: "directory" as const };
+    if (subView === "discover") return { key: "discover", depth: 1, kind: "directory" as const };
+    if (subView === "pack_detail" && selectedPackId) {
+      return { key: `pack:${selectedPackId}`, depth: 2, kind: "pack" as const };
+    }
+    if (subView === "post_detail" && selectedPostId) {
+      return { key: `post:${selectedPostId}`, depth: 2, kind: "post" as const };
+    }
+    if (selectedPlayerId === "me") {
+      return { key: "me-profile", depth: 0, kind: "me-profile" as const };
+    }
+    if (!selectedRemotePlayer) {
+      return { key: "friends", depth: 0, kind: "directory" as const };
+    }
+    const remoteIsChat =
+      selectedRemotePlayer.relation === "friend" && subView === "chat";
+    return remoteIsChat
+      ? { key: `chat:${selectedRemotePlayer.id}`, depth: 0, kind: "chat" as const }
+      : { key: `profile:${selectedRemotePlayer.id}`, depth: 1, kind: "profile" as const };
+  })();
+
+  const pendingNav = getPendingNavMotion();
+  const prevSubNavRef = useRef<{
+    key: string;
+    depth: number;
+    kind: typeof subState.kind;
+    navSeq: number;
+  }>({
+    key: subState.key,
+    depth: subState.depth,
+    kind: subState.kind,
+    navSeq: pendingNav.seq,
+  });
+  const latchedSubMotionRef = useRef<{
+    key: string;
+    motion: ViewMotion;
+    peerChatSwap: boolean;
+  }>({
+    key: subState.key,
+    motion: "none",
+    peerChatSwap: false,
+  });
+
+  if (latchedSubMotionRef.current.key !== subState.key) {
+    const prev = prevSubNavRef.current;
+    const peerChatSwap = prev.kind === "chat" && subState.kind === "chat";
+    let motion: ViewMotion = "fade";
+    if (pendingNav.seq !== prev.navSeq) {
+      motion = pendingNav.dir;
+    } else if (subState.depth > prev.depth) {
+      motion = "drill-in";
+    } else if (subState.depth < prev.depth) {
+      motion = "drill-out";
+    }
+    latchedSubMotionRef.current = {
+      key: subState.key,
+      motion,
+      peerChatSwap,
+    };
+  }
+
+  useLayoutEffect(() => {
+    prevSubNavRef.current = {
+      key: subState.key,
+      depth: subState.depth,
+      kind: subState.kind,
+      navSeq: pendingNav.seq,
+    };
+  });
+
+  const subMotion = latchedSubMotionRef.current.motion;
+  const subMotionAttr = subMotion === "none" ? undefined : subMotion;
+  const isPeerChatSwap = latchedSubMotionRef.current.peerChatSwap;
+
+  if (isErrorState) {
     return (
-      <div className="h-full flex flex-col items-center justify-center text-center px-6">
+      <div className="h-full flex flex-col items-center justify-center text-center p-4 px-6">
         <div className="w-11 h-11 rounded-2xl bg-red-500/12 border border-red-500/25 text-tone-danger flex items-center justify-center mb-3.5">
           {isRetryingConnection ? (
             <Loader2 className="w-5 h-5 animate-spin" />
@@ -243,16 +325,49 @@ export function PlayersView({
   }
 
   if (subView === "friends" || subView === "discover") {
-    return <PlayerDirectoryPanel key={subView} adding={subView === "discover"} />;
+    return (
+      <div
+        key={subView}
+        data-view-motion={subMotionAttr}
+        className="@container h-full flex flex-col min-h-0 p-4"
+      >
+        <PlayerDirectoryPanel adding={subView === "discover"} />
+      </div>
+    );
   }
 
   if (subView === "pack_detail" && selectedPackId) {
     return (
-      <SharedPackDetail
-        packId={selectedPackId}
-        activeAccount={activeAccount}
-        localInstances={instances}
-      />
+      <div
+        key={`pack-${selectedPackId}`}
+        data-view-motion={subMotionAttr}
+        className="@container h-full flex flex-col min-h-0"
+      >
+        <SharedPackDetail
+          packId={selectedPackId}
+          activeAccount={activeAccount}
+          localInstances={instances}
+        />
+      </div>
+    );
+  }
+
+  if (subView === "post_detail" && selectedPostId) {
+    return (
+      <div
+        key={`post-${selectedPostId}`}
+        data-view-motion={subMotionAttr}
+        className="@container h-full flex flex-col min-h-0"
+      >
+        <WallPostDetail
+          postId={selectedPostId}
+          activeAccount={activeAccount}
+          onBack={closePostDetail}
+          onOpenProfile={openPlayerProfile}
+          onOpenPack={openPackDetail}
+          navigateToChatOnShare
+        />
+      </div>
     );
   }
 
@@ -261,7 +376,8 @@ export function PlayersView({
     return (
       <div
         key="me-profile"
-        className="h-full flex flex-col min-h-0 view-enter"
+        data-view-motion={subMotionAttr}
+        className="h-full flex flex-col min-h-0"
       >
         <PlayerProfilePanel
           playerId="me"
@@ -273,7 +389,15 @@ export function PlayersView({
   }
 
   if (!selectedRemotePlayer) {
-    return <PlayerDirectoryPanel />;
+    return (
+      <div
+        key="friends-fallback"
+        data-view-motion={subMotionAttr}
+        className="@container h-full flex flex-col min-h-0 p-4"
+      >
+        <PlayerDirectoryPanel />
+      </div>
+    );
   }
 
   const isTyping = Boolean(typingPeerIds[selectedRemotePlayer.id]);
@@ -299,10 +423,11 @@ export function PlayersView({
     return (
       <div
         key={`${selectedRemotePlayer.id}-profile`}
+        data-view-motion={subMotionAttr}
         data-drop-target={isFriend ? "friend-profile" : undefined}
         data-friend-id={isFriend ? selectedRemotePlayer.id : undefined}
         data-friend-username={isFriend ? selectedRemotePlayer.username : undefined}
-        className="relative h-full flex flex-col min-h-0 view-enter"
+        className="relative h-full flex flex-col min-h-0"
       >
         {isProfileDropHovered && draggingInstance && (
           <div className="pointer-events-none absolute inset-0 z-40 rounded-2xl border-2 border-dashed border-accent/70 bg-accent/[0.08] backdrop-blur-[2px] flex items-center justify-center">
@@ -321,7 +446,10 @@ export function PlayersView({
   }
 
   return (
-    <div className="relative -m-4 h-[calc(100%+2rem)] flex flex-col min-h-0">
+    <div
+      data-view-motion={!isPeerChatSwap ? subMotionAttr : undefined}
+      className="relative h-full flex flex-col min-h-0"
+    >
       {/* Floating transparent chat header: no divider or bar background */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-20 px-4 pt-4 pb-2">
         {showHeaderBlur && (
@@ -334,7 +462,9 @@ export function PlayersView({
         <div className="relative flex items-center justify-between gap-3 min-h-[40px]">
           <div className="min-w-0 flex-1 flex">
             <button
+              key={selectedRemotePlayer.id}
               type="button"
+              data-view-motion={isPeerChatSwap ? subMotionAttr : undefined}
               onClick={() => openPlayerProfile(selectedRemotePlayer.id)}
               aria-label={t("playersOpenProfile")}
               className="pointer-events-auto group flex items-center gap-3 min-w-0 max-w-full text-left transition-opacity active:opacity-75 cursor-pointer"
@@ -612,7 +742,8 @@ export function PlayersView({
       {/* Main chat area */}
       <div
         key={`${selectedRemotePlayer.id}-chat`}
-        className="flex-1 min-h-0 view-enter"
+        data-view-motion={isPeerChatSwap ? subMotionAttr : undefined}
+        className="flex-1 min-h-0"
       >
         <PlayerChatPanel
           peerId={selectedRemotePlayer.id}

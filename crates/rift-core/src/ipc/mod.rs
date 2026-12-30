@@ -146,6 +146,56 @@ pub enum CompanionClientMessage {
     RequestInstallPack {
         pack_id: String,
     },
+    SubscribeNearbyUuids {
+        #[serde(default)]
+        uuids: Vec<String>,
+    },
+    SyncAvatarLoadout {
+        #[serde(default)]
+        avatar_id: Option<String>,
+        #[serde(default)]
+        avatar_url: Option<String>,
+        #[serde(default)]
+        avatar_sha256: Option<String>,
+        #[serde(default)]
+        cosmetic_ids: Vec<String>,
+        #[serde(default)]
+        remote_assets: Vec<serde_json::Value>,
+        #[serde(default)]
+        vanilla_mask_bits: Option<i32>,
+    },
+    UploadAvatarAsset {
+        asset_id: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        kind: String,
+        #[serde(default)]
+        slot: String,
+        sha256: String,
+        model_json: String,
+        #[serde(default)]
+        manifest_json: Option<String>,
+    },
+    PlayEmote {
+        emote_id: String,
+        #[serde(default)]
+        tags: Vec<String>,
+        #[serde(default)]
+        looping: bool,
+        #[serde(default)]
+        sync_phase: bool,
+        #[serde(default)]
+        interactive: bool,
+        #[serde(default)]
+        interact_label: Option<String>,
+        #[serde(default)]
+        interact_distance: f32,
+    },
+    StopEmote {},
+    InteractEmote {
+        target_uuid: String,
+    },
 }
 
 /// Event forwarded from the IPC server up to the Tauri frontend (`rift://companion-event`).

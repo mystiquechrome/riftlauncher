@@ -360,6 +360,10 @@ pub async fn resolve_or_install_java(
         .await
         .unwrap_or_default();
 
+    if cancel.load(Ordering::Relaxed) {
+        return Err(RiftError::Cancelled);
+    }
+
     if let Some(exact) = detected.iter().find(|j| j.major == Some(target_major)) {
         emit_log(
             sink,

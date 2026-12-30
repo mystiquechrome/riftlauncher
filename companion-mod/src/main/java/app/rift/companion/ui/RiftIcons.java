@@ -13,53 +13,72 @@ public final class RiftIcons {
         SCREENSHOTS("pixelarticons/camera"),
         MODPACK("pixelarticons/package"),
         SETTINGS("pixelarticons/settings-cog-2"),
-        SEARCH("pixelarticons/search"),
-        CLOSE("pixelarticons/close"),
-        PLUS("pixelarticons/plus"),
-        MINUS("pixelarticons/minus"),
-        CHECK("pixelarticons/check"),
-        CHECK_DOUBLE("pixelarticons/check-double"),
-        SEND("pixelarticons/send"),
-        BACK("pixelarticons/arrow-left"),
-        CHEVRON_LEFT("pixelarticons/chevron-left"),
-        CHEVRON_RIGHT("pixelarticons/chevron-right"),
-        CHEVRON_UP("pixelarticons/chevron-up"),
-        CHEVRON_DOWN("pixelarticons/chevron-down"),
-        EXTERNAL("pixelarticons/external-link"),
-        PLAY("pixelarticons/play"),
-        STAR("pixelarticons/star"),
-        STAR_FILLED("pixelarticons/star-filled"),
-        TRASH("pixelarticons/trash"),
-        REFRESH("pixelarticons/refresh"),
-        PAPERCLIP("pixelarticons/attachment"),
-        PROFILE("pixelarticons/user"),
-        REPLY("pixelarticons/undo"),
-        COPY("pixelarticons/copy"),
-        BELL("pixelarticons/bell"),
-        BELL_OFF("pixelarticons/bell-off"),
-        SHARE("pixelarticons/forward"),
-        GLOBE("pixelarticons/globe"),
-        USER_MINUS("pixelarticons/user-minus"),
-        USER_PLUS("pixelarticons/user-plus"),
-        USER_CHECK("pixelarticons/user-check"),
-        PENCIL("pixelarticons/pencil"),
-        HEART("pixelarticons/heart"),
-        HEART_FILLED("pixelarticons/heart-filled"),
-        COMMENT("pixelarticons/message-text"),
-        PIN("pixelarticons/bookmark"),
-        SMILE("pixelarticons/smile"),
-        IMAGE("pixelarticons/image"),
-        VIDEO("pixelarticons/video"),
-        CLOCK("pixelarticons/clock"),
-        MORE("pixelarticons/more-horizontal");
+        SEARCH("pixelarticons/search", "compact/search", 10),
+        CLOSE("pixelarticons/close", "compact/close"),
+        PLUS("pixelarticons/plus", "compact/plus"),
+        MINUS("pixelarticons/minus", "compact/minus"),
+        CHECK("pixelarticons/check", "compact/check"),
+        CHECK_DOUBLE("pixelarticons/check-double", "compact/check-double"),
+        SEND("pixelarticons/send", "compact/send"),
+        BACK("pixelarticons/arrow-left", "compact/arrow-left"),
+        CHEVRON_LEFT("pixelarticons/chevron-left", "compact/chevron-left"),
+        CHEVRON_RIGHT("pixelarticons/chevron-right", "compact/chevron-right"),
+        CHEVRON_UP("pixelarticons/chevron-up", "compact/chevron-up"),
+        CHEVRON_DOWN("pixelarticons/chevron-down", "compact/chevron-down"),
+        EXTERNAL("pixelarticons/external-link", "compact/external-link"),
+        PLAY("pixelarticons/play", "compact/play"),
+        STAR("pixelarticons/star", "compact/star", 10),
+        STAR_FILLED("pixelarticons/star-filled", "compact/star-filled", 10),
+        TRASH("pixelarticons/trash", "compact/trash"),
+        REFRESH("pixelarticons/refresh", "compact/refresh"),
+        PAPERCLIP("pixelarticons/attachment", "compact/attachment"),
+        PROFILE("pixelarticons/user", "compact/user", 10),
+        REPLY("pixelarticons/undo", "compact/undo"),
+        COPY("pixelarticons/copy", "compact/copy"),
+        BELL("pixelarticons/bell", "compact/bell"),
+        BELL_OFF("pixelarticons/bell-off", "compact/bell-off"),
+        SHARE("pixelarticons/forward", "compact/forward"),
+        GLOBE("pixelarticons/globe", "compact/globe"),
+        USER_MINUS("pixelarticons/user-minus", "compact/user-minus", 10),
+        USER_PLUS("pixelarticons/user-plus", "compact/user-plus", 10),
+        USER_CHECK("pixelarticons/user-check", "compact/user-check", 10),
+        PENCIL("pixelarticons/pencil", "compact/pencil"),
+        HEART("pixelarticons/heart", "compact/heart"),
+        HEART_FILLED("pixelarticons/heart-filled", "compact/heart-filled"),
+        COMMENT("pixelarticons/message-text", "compact/message-text"),
+        PIN("pixelarticons/bookmark", "compact/bookmark"),
+        SMILE("pixelarticons/smile", "compact/smile"),
+        IMAGE("pixelarticons/image", "compact/image"),
+        VIDEO("pixelarticons/video", "compact/video"),
+        CLOCK("pixelarticons/clock", "compact/clock"),
+        MORE("pixelarticons/more-horizontal", "compact/more-horizontal");
 
         private final Identifier texture;
+        private final Identifier compactTexture;
+        private final int compactSize;
 
         Icon(String path) {
+            this(path, null, 0);
+        }
+
+        Icon(String path, String compactPath) {
+            this(path, compactPath, COMPACT_SIZE);
+        }
+
+        Icon(String path, String compactPath, int compactSize) {
             texture = Identifier.fromNamespaceAndPath("riftcompanion", "textures/gui/icons/" + path + ".png");
+            this.compactTexture = compactPath != null
+                    ? Identifier.fromNamespaceAndPath("riftcompanion", "textures/gui/icons/" + compactPath + ".png")
+                    : null;
+            this.compactSize = compactSize;
+        }
+
+        public int compactSize() {
+            return compactTexture != null ? compactSize : SMALL_SIZE;
         }
     }
 
+    public static final int COMPACT_SIZE = 9;
     public static final int SMALL_SIZE = 12;
     public static final int LARGE_SIZE = 16;
     private static final int TEXTURE_SIZE = 24;
@@ -68,6 +87,25 @@ public final class RiftIcons {
 
     public static void draw(GuiGraphicsExtractor g, Icon icon, int x, int y, int colorArgb) {
         drawBlit(g, icon, x, y, SMALL_SIZE, colorArgb);
+    }
+
+    public static void drawCompact(GuiGraphicsExtractor g, Icon icon, int x, int y, int colorArgb) {
+        drawCompactBlit(g, icon, x, y, colorArgb);
+    }
+
+    public static void drawCompactCentered(
+            GuiGraphicsExtractor g,
+            Icon icon,
+            int rectX,
+            int rectY,
+            int rectW,
+            int rectH,
+            int colorArgb
+    ) {
+        int sz = icon.compactSize();
+        int x = rectX + (rectW - sz) / 2;
+        int y = rectY + (rectH - sz) / 2;
+        drawCompactBlit(g, icon, x, y, colorArgb);
     }
 
     public static void drawCentered(
@@ -85,6 +123,11 @@ public final class RiftIcons {
     static void drawCentered(
             GuiGraphicsExtractor g, Icon icon, int rectX, int rectY, int rectW, int rectH, int size, int colorArgb
     ) {
+        if (size == COMPACT_SIZE && icon.compactTexture != null) {
+            int sz = icon.compactSize();
+            drawCompactBlit(g, icon, rectX + (rectW - sz) / 2, rectY + (rectH - sz) / 2, colorArgb);
+            return;
+        }
         int x = rectX + (rectW - size) / 2;
         int y = rectY + (rectH - size) / 2;
         drawBlit(g, icon, x, y, size, colorArgb);
@@ -96,6 +139,26 @@ public final class RiftIcons {
         int drawSize = Math.max(size, SMALL_SIZE);
         int offset = (size - drawSize) / 2;
         drawBlit(g, icon, x + offset, y + offset, drawSize, colorArgb);
+    }
+
+    private static void drawCompactBlit(GuiGraphicsExtractor g, Icon icon, int x, int y, int colorArgb) {
+        if ((colorArgb >>> 24) == 0) return;
+        if (icon.compactTexture == null) {
+            int offset = (COMPACT_SIZE - SMALL_SIZE) / 2;
+            drawBlit(g, icon, x + offset, y + offset, SMALL_SIZE, colorArgb);
+            return;
+        }
+        int sz = icon.compactSize;
+        g.blit(
+                RenderPipelines.GUI_TEXTURED,
+                icon.compactTexture,
+                x, y,
+                0.0F, 0.0F,
+                sz, sz,
+                sz, sz,
+                sz, sz,
+                colorArgb
+        );
     }
 
     private static void drawBlit(GuiGraphicsExtractor g, Icon icon, int x, int y, int drawSize, int colorArgb) {

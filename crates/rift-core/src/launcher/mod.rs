@@ -1,9 +1,11 @@
 pub mod events;
 pub mod forge;
+pub mod icons;
 pub mod java;
 pub mod mojang;
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +15,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 
 use crate::accounts::{self, Account, AccountKind};
 use crate::error::{RiftError, RiftResult};
@@ -57,7 +59,32 @@ pub struct RepairInstanceResult {
 
 struct ActiveSession {
     cancel: Arc<AtomicBool>,
+    cancel_notify: Arc<Notify>,
     kill_tx: Option<oneshot::Sender<()>>,
+}
+
+async fn cancellable<T>(
+    cancel: &AtomicBool,
+    cancel_notify: &Notify,
+    fut: impl Future<Output = RiftResult<T>>,
+) -> RiftResult<T> {
+    let notified = cancel_notify.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    if cancel.load(Ordering::SeqCst) {
+        return Err(RiftError::Cancelled);
+    }
+    tokio::select! {
+        biased;
+        _ = notified => Err(RiftError::Cancelled),
+        res = fut => {
+            if cancel.load(Ordering::SeqCst) {
+                Err(RiftError::Cancelled)
+            } else {
+                res
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -90,6 +117,7 @@ impl LaunchManager {
         };
         if let Some(session) = map.get_mut(instance_id) {
             session.cancel.store(true, Ordering::SeqCst);
+            session.cancel_notify.notify_waiters();
             if let Some(tx) = session.kill_tx.take() {
                 let _ = tx.send(());
             }
@@ -197,6 +225,7 @@ impl LaunchManager {
             vanilla,
             &java_bin,
             app_settings.max_concurrent_downloads as usize,
+            true,
             &cancel,
             &sink,
         )
@@ -232,6 +261,7 @@ impl LaunchManager {
         sink: LaunchEventSink,
     ) -> RiftResult<()> {
         let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_notify = Arc::new(Notify::new());
         let (instance, app_settings) = {
             let mut map = self.active.lock().map_err(|_| RiftError::LockPoisoned)?;
             if map.contains_key(&instance_id) {
@@ -251,6 +281,7 @@ impl LaunchManager {
                 instance_id.clone(),
                 ActiveSession {
                     cancel: cancel.clone(),
+                    cancel_notify: cancel_notify.clone(),
                     kill_tx: None,
                 },
             );
@@ -267,6 +298,7 @@ impl LaunchManager {
                     app_settings,
                     options,
                     cancel.clone(),
+                    cancel_notify.clone(),
                     sink.clone(),
                 )
                 .await;
@@ -338,6 +370,7 @@ impl LaunchManager {
         app_settings: settings::AppSettings,
         options: LaunchOptions,
         cancel: Arc<AtomicBool>,
+        cancel_notify: Arc<Notify>,
         sink: LaunchEventSink,
     ) -> RiftResult<(i32, i64)> {
         let instance_id = instance.id.clone();
@@ -371,9 +404,13 @@ impl LaunchManager {
             None,
         );
 
-        let creds = accounts::ensure_fresh_active_credentials_with_fallback(
-            &db,
-            options.allow_offline_fallback,
+        let creds = cancellable(
+            &cancel,
+            &cancel_notify,
+            accounts::ensure_fresh_active_credentials_with_fallback(
+                &db,
+                options.allow_offline_fallback,
+            ),
         )
         .await?;
         let account = creds.account;
@@ -422,46 +459,48 @@ impl LaunchManager {
             None,
             None,
         );
-        let vanilla = mojang::fetch_vanilla_version_json(&client, &paths, &instance.mc_version).await?;
+        let vanilla = cancellable(
+            &cancel,
+            &cancel_notify,
+            mojang::fetch_vanilla_version_json(&client, &paths, &instance.mc_version),
+        )
+        .await?;
         let required_java_major = mojang::infer_java_major(&vanilla);
 
-        if cancel.load(Ordering::Relaxed) {
-            return Err(RiftError::Cancelled);
-        }
-
         // 2. Resolve or auto-install the required Java runtime (needed before Forge/NeoForge processors)
-        let java_bin = java::resolve_or_install_java(
-            &client,
-            &paths,
-            required_java_major,
-            instance.java_path.as_deref(),
-            app_settings.custom_java_path.as_deref(),
-            &instance_id,
+        let java_bin = cancellable(
             &cancel,
-            &sink,
+            &cancel_notify,
+            java::resolve_or_install_java(
+                &client,
+                &paths,
+                required_java_major,
+                instance.java_path.as_deref(),
+                app_settings.custom_java_path.as_deref(),
+                &instance_id,
+                &cancel,
+                &sink,
+            ),
         )
         .await?;
-
-        if cancel.load(Ordering::Relaxed) {
-            return Err(RiftError::Cancelled);
-        }
 
         // 3. Resolve loader overlay (Fabric/Quilt/Forge/NeoForge), libraries, assets, and natives
-        let prepared = mojang::prepare_version_files(
-            &client,
-            &paths,
-            &instance,
-            vanilla,
-            &java_bin,
-            app_settings.max_concurrent_downloads as usize,
+        let prepared = cancellable(
             &cancel,
-            &sink,
+            &cancel_notify,
+            mojang::prepare_version_files(
+                &client,
+                &paths,
+                &instance,
+                vanilla,
+                &java_bin,
+                app_settings.max_concurrent_downloads as usize,
+                false,
+                &cancel,
+                &sink,
+            ),
         )
         .await?;
-
-        if cancel.load(Ordering::Relaxed) {
-            return Err(RiftError::Cancelled);
-        }
 
         // 2.5 Sync global Minecraft options.txt preset if configured for this instance
         match mc_options::sync_before_launch(&db, &paths, &instance) {
@@ -490,7 +529,16 @@ impl LaunchManager {
             .filter(|s| !s.is_empty())
         {
             emit_log(&sink, &instance_id, format!("running pre-launch hook: {hook}"));
-            run_shell_hook(hook, &instance_dir, &instance_id, &sink).await?;
+            cancellable(
+                &cancel,
+                &cancel_notify,
+                run_shell_hook(hook, &instance_dir, &instance_id, &sink),
+            )
+            .await?;
+        }
+
+        if cancel.load(Ordering::SeqCst) {
+            return Err(RiftError::Cancelled);
         }
 
         // 4. Build JVM + Minecraft arguments
@@ -510,6 +558,36 @@ impl LaunchManager {
             .unwrap_or(app_settings.default_memory_mb)
             .clamp(512, 131072);
 
+        let icon_paths = paths.clone();
+        let icon_instance = instance.clone();
+        let icon_assets_root = prepared.assets_root.clone();
+        let icon_index_id = prepared.asset_index_id.clone();
+        let launch_icon = cancellable(&cancel, &cancel_notify, async {
+            tokio::task::spawn_blocking(move || {
+                icons::prepare_launch_icon(
+                    &icon_paths,
+                    &icon_instance,
+                    &icon_assets_root,
+                    &icon_index_id,
+                )
+            })
+            .await
+            .map_err(|e| RiftError::Launch(format!("Launch icon task failed: {e}")))?
+        })
+        .await;
+        let launch_icon = match launch_icon {
+            Ok(icon) => Some(icon),
+            Err(RiftError::Cancelled) => return Err(RiftError::Cancelled),
+            Err(err) => {
+                emit_log(
+                    &sink,
+                    &instance_id,
+                    format!("WARN: failed to prepare launch icon: {err}"),
+                );
+                None
+            }
+        };
+
         let args = build_launch_args(
             &instance,
             &instance_dir,
@@ -520,6 +598,7 @@ impl LaunchManager {
             offline_fallback,
             memory_mb,
             &options,
+            launch_icon.as_ref(),
         );
 
         if let Some(world) = options
@@ -784,6 +863,7 @@ fn build_launch_args(
     offline_fallback: bool,
     memory_mb: u32,
     options: &LaunchOptions,
+    launch_icon: Option<&icons::PreparedLaunchIcon>,
 ) -> Vec<String> {
     let cp_sep = if cfg!(windows) { ";" } else { ":" };
     let classpath_str = prepared
@@ -835,13 +915,16 @@ fn build_launch_args(
     vars.insert("auth_player_name", account.username.clone());
     vars.insert("version_name", instance.mc_version.clone());
     vars.insert("game_directory", instance_dir.to_string_lossy().to_string());
+    let effective_assets_root = launch_icon
+        .and_then(|icon| icon.assets_root.as_deref())
+        .unwrap_or(&prepared.assets_root);
     vars.insert(
         "assets_root",
-        prepared.assets_root.to_string_lossy().to_string(),
+        effective_assets_root.to_string_lossy().to_string(),
     );
     vars.insert(
         "game_assets",
-        prepared.assets_root.to_string_lossy().to_string(),
+        effective_assets_root.to_string_lossy().to_string(),
     );
     vars.insert("assets_index_name", prepared.asset_index_id.clone());
     vars.insert("auth_uuid", uuid_compact);
@@ -918,9 +1001,29 @@ fn build_launch_args(
         if !jvm_args.iter().any(|a| a == "-XstartOnFirstThread") {
             jvm_args.insert(0, "-XstartOnFirstThread".to_string());
         }
-        // Nice dock / menu title on macOS
-        if !jvm_args.iter().any(|a| a.starts_with("-Xdock:name=")) {
-            jvm_args.push(format!("-Xdock:name=Minecraft {}", instance.mc_version));
+        // Nice dock / menu title and icon on macOS before Minecraft opens its window.
+        let mut dock_args: Vec<String> = Vec::new();
+        if !jvm_args.iter().any(|a| a.starts_with("-Xdock:name="))
+            && !custom_jvm_args.iter().any(|a| a.starts_with("-Xdock:name="))
+        {
+            dock_args.push(format!("-Xdock:name={}", instance.name));
+        }
+        if let Some(icon) = launch_icon {
+            if icon.icns_path.is_file()
+                && !jvm_args.iter().any(|a| a.starts_with("-Xdock:icon="))
+                && !custom_jvm_args.iter().any(|a| a.starts_with("-Xdock:icon="))
+            {
+                dock_args.push(format!("-Xdock:icon={}", icon.icns_path.display()));
+            }
+        }
+        if !dock_args.is_empty() {
+            if let Some(cp_idx) = jvm_args.iter().position(|a| a == "-cp" || a == "-classpath") {
+                for (offset, arg) in dock_args.into_iter().enumerate() {
+                    jvm_args.insert(cp_idx + offset, arg);
+                }
+            } else {
+                jvm_args.extend(dock_args);
+            }
         }
     }
 
@@ -1094,6 +1197,7 @@ mod tests {
             "launching".to_string(),
             ActiveSession {
                 cancel: Arc::new(AtomicBool::new(false)),
+                cancel_notify: Arc::new(Notify::new()),
                 kill_tx: None,
             },
         );
@@ -1101,6 +1205,30 @@ mod tests {
         let result = manager.delete_instance(&db, &paths, "launching");
         std::fs::remove_dir_all(root).unwrap();
         assert!(matches!(result, Err(RiftError::Validation(_))));
+    }
+
+    #[tokio::test]
+    async fn cancellable_aborts_pending_future_immediately() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let notify = Arc::new(Notify::new());
+        let cancel_bg = cancel.clone();
+        let notify_bg = notify.clone();
+
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+            cancel_bg.store(true, Ordering::SeqCst);
+            notify_bg.notify_waiters();
+        });
+
+        let started = Instant::now();
+        let res = cancellable(&cancel, &notify, async {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            Ok(())
+        })
+        .await;
+
+        assert!(matches!(res, Err(RiftError::Cancelled)));
+        assert!(started.elapsed() < std::time::Duration::from_millis(500));
     }
 
     #[test]

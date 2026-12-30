@@ -9,10 +9,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * In-game Screenshots Gallery & upgraded Lightbox:
- * - Prev/Next navigation buttons + keyboard arrow support + index counter (e.g. "3 / 14")
- * - Optional caption EditBox before sending to friend or posting to Rift wall
- * - Safe confirmation modal before deleting a screenshot from disk
+ * In-game Screenshots Gallery & Lightbox matching Rift Launcher:
+ * - Borderless sidebar filters & clean actions
+ * - Edge-to-edge 16:9 rounded screenshot cards with hover-only dark scrim + timestamp
+ * - Upgraded lightbox with keyboard navigation, caption input & confirm delete
  */
 final class ScreenshotsPanel {
     private ScreenshotsPanel() {}
@@ -43,8 +43,8 @@ final class ScreenshotsPanel {
     }
 
     static void render(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int accent = ctx.state.getAccentArgb();
         boolean overlayOpen = ctx.hasOpenOverlay();
         int pad = 8;
         int sx = ctx.sidebarX + pad;
@@ -54,22 +54,21 @@ final class ScreenshotsPanel {
         List<ScreenshotGalleryManager.ShotItem> todayShots = allShots.stream().filter(ScreenshotGalleryManager.ShotItem::isToday).toList();
         List<ScreenshotGalleryManager.ShotItem> visible = ctx.shotFilter == HubContext.ShotFilter.TODAY ? todayShots : allShots;
 
-        // Sidebar Header + Refresh
+        // Sidebar Header + ghost Refresh
         g.text(font, Component.translatable("riftcompanion.nav.screenshots").getString().toUpperCase(Locale.ROOT),
-                sx + 2, ctx.islandY + 12, RiftUiTextures.TEXT_MUTED, false);
+                sx + 2, ctx.islandY + 12, t.textMuted(), false);
 
         int refX = ctx.sidebarX + ctx.sidebarW - pad - 19;
         int refY = ctx.islandY + 8;
         boolean refHov = !overlayOpen && ctx.isInRect(mx, my, refX, refY, 19, 19);
-        RiftUiTextures.drawPanel(g, refX, refY, 19, 19,
-                refHov ? RiftUiTextures.BG_SELECTED : RiftUiTextures.BG_CONTROL, RiftUiTextures.BORDER_SUBTLE);
-        RiftIcons.drawCentered(g, RiftIcons.Icon.REFRESH, refX, refY, 19, 19, refHov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY);
+        RiftUiTextures.drawStyledButton(g, refX, refY, 19, 19, RiftUiTextures.ButtonStyle.GHOST, true, refHov);
+        RiftIcons.drawCompactCentered(g, RiftIcons.Icon.REFRESH, refX, refY, 19, 19, refHov ? t.textPrimary() : t.textMuted());
         ctx.dynamicHitRects.add(new HubContext.HitRect(refX, refY, 19, 19, () -> {
             ctx.playClick();
             if (ctx.mc() != null) ctx.gallery.refresh(ctx.mc());
         }));
 
-        // Filter buttons
+        // Borderless filter rows
         int tabY = ctx.islandY + 34;
         ctx.drawSidebarSubTab(g, sx, tabY, cardW, 24,
                 Component.translatable("riftcompanion.shots.filter_all").getString(),
@@ -80,7 +79,7 @@ final class ScreenshotsPanel {
                     ctx.shotsScroll = 0;
                     ctx.screen.updateCaptionWidgetVisibility();
                 });
-        ctx.drawSidebarSubTab(g, sx, tabY + 28, cardW, 24,
+        ctx.drawSidebarSubTab(g, sx, tabY + 26, cardW, 24,
                 Component.translatable("riftcompanion.shots.filter_today").getString(),
                 String.valueOf(todayShots.size()),
                 ctx.shotFilter == HubContext.ShotFilter.TODAY, mx, my, () -> {
@@ -90,11 +89,12 @@ final class ScreenshotsPanel {
                     ctx.screen.updateCaptionWidgetVisibility();
                 });
 
-        // Bottom actions: Open Folder + Open in Rift
+        // Bottom secondary actions
         int b1Y = ctx.islandY + ctx.islandH - 46;
         boolean b1Hov = !overlayOpen && ctx.isInRect(mx, my, sx, b1Y, cardW, 19);
-        RiftUiTextures.drawButtonBox(g, sx, b1Y, cardW, 19, false, true, b1Hov, accent);
-        RiftUiTextures.drawTextCentered(g, font, Component.translatable("riftcompanion.shots.open_folder"), sx, b1Y, cardW, 19, RiftUiTextures.TEXT_PRIMARY);
+        RiftUiTextures.drawStyledButton(g, sx, b1Y, cardW, 19, RiftUiTextures.ButtonStyle.SECONDARY, true, b1Hov);
+        RiftUiTextures.drawTextCentered(g, font, Component.translatable("riftcompanion.shots.open_folder"),
+                sx, b1Y, cardW, 19, b1Hov ? t.textPrimary() : t.textSecondary());
         ctx.dynamicHitRects.add(new HubContext.HitRect(sx, b1Y, cardW, 19, () -> {
             ctx.playClick();
             ctx.gallery.openScreenshotsFolder(ctx.mc());
@@ -102,9 +102,9 @@ final class ScreenshotsPanel {
 
         int b2Y = ctx.islandY + ctx.islandH - 23;
         boolean b2Hov = !overlayOpen && ctx.isInRect(mx, my, sx, b2Y, cardW, 19);
-        RiftUiTextures.drawButtonBox(g, sx, b2Y, cardW, 19, false, true, b2Hov, accent);
-        RiftUiTextures.drawTextCentered(g, font, Component.translatable("riftcompanion.shots.open_in_rift"), sx, b2Y, cardW, 19,
-                b2Hov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY);
+        RiftUiTextures.drawStyledButton(g, sx, b2Y, cardW, 19, RiftUiTextures.ButtonStyle.SECONDARY, true, b2Hov);
+        RiftUiTextures.drawTextCentered(g, font, Component.translatable("riftcompanion.shots.open_in_rift"),
+                sx, b2Y, cardW, 19, b2Hov ? t.textPrimary() : t.textSecondary());
         ctx.dynamicHitRects.add(new HubContext.HitRect(sx, b2Y, cardW, 19, () -> {
             ctx.playClick();
             if (ctx.requireConnected()) {
@@ -113,7 +113,7 @@ final class ScreenshotsPanel {
             }
         }));
 
-        // --- Main Island: Lightbox or 3-Column Grid ---
+        // Main Island: Lightbox or Edge-to-Edge 16:9 Grid
         ScreenshotGalleryManager.ShotItem selected = null;
         int selectedIndex = -1;
         if (ctx.selectedScreenshotPath != null) {
@@ -131,28 +131,26 @@ final class ScreenshotsPanel {
             return;
         }
 
-        g.text(font, Component.translatable("riftcompanion.shots.gallery_title"), ctx.mainX + 12, ctx.islandY + 13, RiftUiTextures.TEXT_PRIMARY, false);
-        RiftUiTextures.drawHorizontalLine(g, ctx.mainX + 10, ctx.islandY + HubContext.HEADER_H, ctx.mainW - 20, RiftUiTextures.BORDER_SUBTLE);
+        g.text(font, Component.translatable("riftcompanion.shots.gallery_title"), ctx.mainX + 12, ctx.islandY + 13, t.textPrimary(), false);
 
-        int gridTop = ctx.islandY + HubContext.HEADER_H + 10;
+        int gridTop = ctx.islandY + HubContext.HEADER_H + 2;
         int gridBottom = ctx.islandY + ctx.islandH - 10;
         int gridH = Math.max(20, gridBottom - gridTop);
 
         if (visible.isEmpty()) {
             RiftIcons.draw(g, RiftIcons.Icon.SCREENSHOTS, ctx.mainX + (ctx.mainW - RiftIcons.LARGE_SIZE) / 2,
-                    gridTop + gridH / 2 - 12 - RiftIcons.LARGE_SIZE / 2, RiftIcons.LARGE_SIZE, RiftUiTextures.TEXT_SUBTLE);
+                    gridTop + gridH / 2 - 12 - RiftIcons.LARGE_SIZE / 2, RiftIcons.LARGE_SIZE, t.textSubtle());
             RiftUiTextures.drawCenteredText(g, font, Component.translatable("riftcompanion.shots.empty"),
-                    ctx.mainX + ctx.mainW / 2, gridTop + gridH / 2 + 6, RiftUiTextures.TEXT_MUTED);
+                    ctx.mainX + ctx.mainW / 2, gridTop + gridH / 2 + 6, t.textMuted());
             return;
         }
 
         int cols = ctx.mainW >= 380 ? 3 : 2;
-        int gap = 8;
+        int gap = 7;
         int gx = ctx.mainX + 12;
         int gw = ctx.mainW - 24 - 6;
         int cellW = (gw - gap * (cols - 1)) / cols;
-        int thumbH = Math.max(46, (cellW * 9) / 16);
-        int cellH = thumbH + 22;
+        int cellH = Math.max(54, (cellW * 9) / 16);
         int rows = (visible.size() + cols - 1) / cols;
         int contentH = rows * (cellH + gap);
         int maxScroll = Math.max(0, contentH - gridH);
@@ -170,19 +168,23 @@ final class ScreenshotsPanel {
             int cTop = Math.max(cy, gridTop);
             int cH = Math.min(cy + cellH, gridBottom) - cTop;
             boolean hov = !overlayOpen && cH > 0 && ctx.isInRect(mx, my, cx, cTop, cellW, cH);
-            RiftUiTextures.drawPanel(g, cx, cy, cellW, cellH,
-                    hov ? RiftUiTextures.BG_CARD_HOVER : RiftUiTextures.BG_CARD,
-                    hov ? RiftUiTextures.withAlpha(accent, 0x80) : RiftUiTextures.BORDER_SUBTLE);
 
-            RiftUiTextures.drawRect(g, cx + 3, cy + 3, cellW - 6, thumbH, RiftUiTextures.BG_RECESSED);
+            RiftUiTextures.drawRoundedRect(g, cx, cy, cellW, cellH, 2, t.bgRecessed());
             ScreenshotGalleryManager.LoadedTex tex = ctx.gallery.getOrRequestThumbnail(ctx.mc(), item);
             if (tex != null) {
                 g.blit(RenderPipelines.GUI_TEXTURED, tex.id(),
-                        cx + 3, cy + 3, 0, 0,
-                        cellW - 6, thumbH, tex.width(), tex.height(), tex.width(), tex.height(), 0xFFFFFFFF);
+                        cx, cy, 0, 0, cellW, cellH, tex.width(), tex.height(), tex.width(), tex.height(), 0xFFFFFFFF);
+                RiftUiTextures.drawCornerNotches(g, cx, cy, cellW, cellH, 2, t.bgPanel());
             }
-            g.text(font, font.plainSubstrByWidth(item.formattedTime(), cellW - 10),
-                    cx + 5, cy + thumbH + 7, RiftUiTextures.TEXT_SECONDARY, false);
+
+            if (hov) {
+                int scrimH = Math.min(18, cellH);
+                g.fillGradient(cx, cy + cellH - scrimH, cx + cellW, cy + cellH, 0x00000000, 0xA8000000);
+                RiftUiTextures.drawCornerNotches(g, cx, cy, cellW, cellH, 2, t.bgPanel());
+                g.text(font, font.plainSubstrByWidth(item.formattedTime(), cellW - 10),
+                        cx + 5, cy + cellH - 11, 0xFFECECEC, false);
+                RiftUiTextures.drawRoundedOutline(g, cx, cy, cellW, cellH, 2, t.borderStrong());
+            }
 
             if (cH > 0) {
                 ctx.dynamicHitRects.add(new HubContext.HitRect(cx, cTop, cellW, cH, () -> {
@@ -206,21 +208,21 @@ final class ScreenshotsPanel {
             int mx,
             int my
     ) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int accent = ctx.state.getAccentArgb();
         boolean overlayOpen = ctx.hasOpenOverlay();
         int x = ctx.mainX + 12;
         int w = ctx.mainW - 24;
         int topY = ctx.islandY + 8;
         int btnH = 19;
 
-        // Back button
+        // Back button (ghost)
         String backTxt = Component.translatable("riftcompanion.shots.back").getString();
         int backW = font.width(backTxt) + 22;
         boolean backHov = !overlayOpen && ctx.isInRect(mx, my, x, topY, backW, btnH);
-        RiftUiTextures.drawButtonBox(g, x, topY, backW, btnH, false, true, backHov, accent);
-        RiftUiTextures.drawIconTextCentered(g, font, RiftIcons.Icon.BACK, backTxt, 3, x, topY, backW, btnH,
-                RiftUiTextures.TEXT_PRIMARY, RiftUiTextures.TEXT_PRIMARY);
+        RiftUiTextures.drawStyledButton(g, x, topY, backW, btnH, RiftUiTextures.ButtonStyle.GHOST, true, backHov);
+        RiftUiTextures.drawCompactIconTextCentered(g, font, RiftIcons.Icon.BACK, backTxt, 3, x, topY, backW, btnH,
+                backHov ? t.textPrimary() : t.textSecondary(), backHov ? t.textPrimary() : t.textSecondary());
         ctx.dynamicHitRects.add(new HubContext.HitRect(x, topY, backW, btnH, () -> {
             ctx.playClick();
             ctx.selectedScreenshotPath = null;
@@ -228,14 +230,14 @@ final class ScreenshotsPanel {
             ctx.screen.updateCaptionWidgetVisibility();
         }));
 
-        // Prev / Counter / Next inline navigation
-        int navX = x + backW + 6;
+        // Prev / Counter / Next
+        int navX = x + backW + 4;
         boolean hasPrev = index > 0;
         boolean hasNext = index >= 0 && index + 1 < total;
         boolean prevHov = hasPrev && !overlayOpen && ctx.isInRect(mx, my, navX, topY, 19, btnH);
-        RiftUiTextures.drawButtonBox(g, navX, topY, 19, btnH, false, hasPrev, prevHov, accent);
-        RiftIcons.drawCentered(g, RiftIcons.Icon.CHEVRON_LEFT, navX, topY, 19, btnH,
-                hasPrev ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SUBTLE);
+        RiftUiTextures.drawStyledButton(g, navX, topY, 19, btnH, RiftUiTextures.ButtonStyle.GHOST, hasPrev, prevHov);
+        RiftIcons.drawCompactCentered(g, RiftIcons.Icon.CHEVRON_LEFT, navX, topY, 19, btnH,
+                hasPrev ? (prevHov ? t.textPrimary() : t.textSecondary()) : t.textSubtle());
         if (prevHov) ctx.pendingTooltip = Component.translatable("riftcompanion.shots.prev");
         if (hasPrev) {
             ctx.dynamicHitRects.add(new HubContext.HitRect(navX, topY, 19, btnH, () -> {
@@ -246,13 +248,13 @@ final class ScreenshotsPanel {
 
         String counterStr = (index + 1) + "/" + total;
         int cntW = font.width(counterStr) + 8;
-        RiftUiTextures.drawTextCentered(g, font, counterStr, navX + 19, topY, cntW, btnH, RiftUiTextures.TEXT_MUTED);
+        RiftUiTextures.drawTextCentered(g, font, counterStr, navX + 19, topY, cntW, btnH, t.textMuted());
 
         int nextX = navX + 19 + cntW;
         boolean nextHov = hasNext && !overlayOpen && ctx.isInRect(mx, my, nextX, topY, 19, btnH);
-        RiftUiTextures.drawButtonBox(g, nextX, topY, 19, btnH, false, hasNext, nextHov, accent);
-        RiftIcons.drawCentered(g, RiftIcons.Icon.CHEVRON_RIGHT, nextX, topY, 19, btnH,
-                hasNext ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SUBTLE);
+        RiftUiTextures.drawStyledButton(g, nextX, topY, 19, btnH, RiftUiTextures.ButtonStyle.GHOST, hasNext, nextHov);
+        RiftIcons.drawCompactCentered(g, RiftIcons.Icon.CHEVRON_RIGHT, nextX, topY, 19, btnH,
+                hasNext ? (nextHov ? t.textPrimary() : t.textSecondary()) : t.textSubtle());
         if (nextHov) ctx.pendingTooltip = Component.translatable("riftcompanion.shots.next");
         if (hasNext) {
             ctx.dynamicHitRects.add(new HubContext.HitRect(nextX, topY, 19, btnH, () -> {
@@ -261,15 +263,15 @@ final class ScreenshotsPanel {
             }));
         }
 
-        // Right actions: Delete (with confirm modal) + Post to Wall + Send to Friend
+        // Right actions: Delete (ghost danger) + Post to Wall (secondary) + Send to Friend (neutral primary)
         int right = x + w;
         int delX = right - 19;
         boolean delHov = !overlayOpen && ctx.isInRect(mx, my, delX, topY, 19, btnH);
-        RiftUiTextures.drawPanel(g, delX, topY, 19, btnH,
-                delHov ? RiftUiTextures.COLOR_DANGER : RiftUiTextures.BG_CONTROL,
-                delHov ? 0 : RiftUiTextures.BORDER_SUBTLE);
-        RiftIcons.drawCentered(g, RiftIcons.Icon.TRASH, delX, topY, 19, btnH,
-                delHov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.COLOR_DND);
+        if (delHov) {
+            RiftUiTextures.drawRoundedRect(g, delX, topY, 19, btnH, 1, RiftUiTextures.withAlpha(t.toneDangerIcon(), 0x24));
+        }
+        RiftIcons.drawCompactCentered(g, RiftIcons.Icon.TRASH, delX, topY, 19, btnH,
+                delHov ? t.toneDangerIcon() : t.textMuted());
         ctx.dynamicHitRects.add(new HubContext.HitRect(delX, topY, 19, btnH, () -> {
             ctx.playClick();
             ctx.openConfirm(
@@ -286,14 +288,15 @@ final class ScreenshotsPanel {
                     }
             );
         }));
-        right = delX - 5;
+        right = delX - 4;
 
         String wallTxt = Component.translatable("riftcompanion.shots.post_wall").getString();
         int wallW = font.width(wallTxt) + 12;
         int wallX = right - wallW;
         boolean wallHov = !overlayOpen && ctx.isInRect(mx, my, wallX, topY, wallW, btnH);
-        RiftUiTextures.drawButtonBox(g, wallX, topY, wallW, btnH, false, true, wallHov, accent);
-        RiftUiTextures.drawTextCentered(g, font, wallTxt, wallX, topY, wallW, btnH, RiftUiTextures.TEXT_PRIMARY);
+        RiftUiTextures.drawStyledButton(g, wallX, topY, wallW, btnH, RiftUiTextures.ButtonStyle.SECONDARY, true, wallHov);
+        RiftUiTextures.drawTextCentered(g, font, wallTxt, wallX, topY, wallW, btnH,
+                wallHov ? t.textPrimary() : t.textSecondary());
         ctx.dynamicHitRects.add(new HubContext.HitRect(wallX, topY, wallW, btnH, () -> {
             ctx.playClick();
             if (!ctx.requireConnected()) return;
@@ -309,31 +312,26 @@ final class ScreenshotsPanel {
                 }
             });
         }));
-        right = wallX - 5;
+        right = wallX - 4;
 
         String sendTxt = Component.translatable("riftcompanion.shots.send_friend").getString();
         int sendW = font.width(sendTxt) + 12;
         int sendX = right - sendW;
         boolean sendHov = !overlayOpen && ctx.isInRect(mx, my, sendX, topY, sendW, btnH);
-        RiftUiTextures.drawButtonBox(g, sendX, topY, sendW, btnH, true, true, sendHov, accent);
-        RiftUiTextures.drawTextCentered(g, font, sendTxt, sendX, topY, sendW, btnH, RiftUiTextures.contrastText(accent));
+        RiftUiTextures.drawButtonBox(g, sendX, topY, sendW, btnH, true, true, sendHov);
+        RiftUiTextures.drawTextCentered(g, font, sendTxt, sendX, topY, sendW, btnH, t.onAccent());
         ctx.dynamicHitRects.add(new HubContext.HitRect(sendX, topY, sendW, btnH, () -> {
             ctx.playClick();
             if (!ctx.requireConnected()) return;
-            if (ctx.shareFriendPickerOpen) {
-                ctx.closePopovers();
-            } else {
-                ctx.openShareScreenshotPicker();
-            }
+            if (ctx.shareFriendPickerOpen) ctx.closePopovers();
+            else ctx.openShareScreenshotPicker();
         }));
 
-        RiftUiTextures.drawHorizontalLine(g, ctx.mainX + 10, ctx.islandY + HubContext.HEADER_H, ctx.mainW - 20, RiftUiTextures.BORDER_SUBTLE);
-
-        // Preview stage (leaves room at bottom for caption input + metadata)
-        int stageY = ctx.islandY + HubContext.HEADER_H + 8;
+        // Preview stage
+        int stageY = ctx.islandY + HubContext.HEADER_H + 2;
         int footerReserve = 42;
-        int stageH = Math.max(80, ctx.islandH - HubContext.HEADER_H - footerReserve - 12);
-        RiftUiTextures.drawPanel(g, x, stageY, w, stageH, RiftUiTextures.BG_RECESSED, RiftUiTextures.BORDER_SUBTLE);
+        int stageH = Math.max(80, ctx.islandH - HubContext.HEADER_H - footerReserve - 6);
+        RiftUiTextures.drawRoundedRect(g, x, stageY, w, stageH, 2, t.bgRecessed());
 
         ScreenshotGalleryManager.LoadedTex tex = ctx.gallery.getOrRequestFullPreview(ctx.mc(), item);
         if (tex != null && tex.width() > 0 && tex.height() > 0) {
@@ -347,16 +345,16 @@ final class ScreenshotsPanel {
             int dy = stageY + (stageH - dh) / 2;
             g.blit(RenderPipelines.GUI_TEXTURED, tex.id(),
                     dx, dy, 0, 0, dw, dh, tex.width(), tex.height(), tex.width(), tex.height(), 0xFFFFFFFF);
+            RiftUiTextures.drawCornerNotches(g, dx, dy, dw, dh, 1, t.bgRecessed());
         } else {
-            RiftUiTextures.drawTextCentered(g, font, "...", x, stageY, w, stageH, RiftUiTextures.TEXT_MUTED);
+            RiftUiTextures.drawTextCentered(g, font, "...", x, stageY, w, stageH, t.textMuted());
         }
 
-        // Caption input frame
+        // Borderless caption input
         boolean capFocused = ctx.shotCaptionBox != null && ctx.shotCaptionBox.isFocused();
-        RiftUiTextures.drawInputBox(g, ctx.captionBoxX, ctx.captionBoxY, ctx.captionBoxW, ctx.captionBoxH, capFocused, accent);
+        RiftUiTextures.drawInputBox(g, ctx.captionBoxX, ctx.captionBoxY, ctx.captionBoxW, ctx.captionBoxH, capFocused);
 
-        // Metadata line
         g.text(font, font.plainSubstrByWidth(item.fileName() + " · " + item.formattedTime(), w),
-                x + 2, ctx.captionBoxY + ctx.captionBoxH + 5, RiftUiTextures.TEXT_MUTED, false);
+                x + 2, ctx.captionBoxY + ctx.captionBoxH + 5, t.textMuted(), false);
     }
 }

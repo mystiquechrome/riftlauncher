@@ -2,34 +2,36 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useId,
   useMemo,
   useRef,
   useState,
+  type MouseEvent,
 } from "react";
+import { DIALOG_EXIT_MS, prefersReducedMotion } from "@/shared/motion";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CpuIcon } from "@solar-icons/react/linear/cpu";
 import { CupHotIcon } from "@solar-icons/react/linear/cup-hot";
+import { GamepadIcon } from "@solar-icons/react/linear/gamepad";
 import { MonitorIcon } from "@solar-icons/react/linear/monitor";
 import * as MenuIcon from "@/shared/ui/menuIcons";
 import { FixedMenu } from "@/shared/ui/FixedMenu";
 import {
   AlertTriangle,
   Archive,
-  ArrowLeft,
   ArrowUpCircle,
   Camera,
   Check,
-  ChevronDown,
+  ChevronRight,
   FolderOpen,
   Loader2,
-  MoreHorizontal,
   Pipette,
+  Plus,
   RefreshCw,
   Search,
   Server,
   ShieldCheck,
-  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
@@ -39,16 +41,11 @@ import {
 import {
   BTN_PRIMARY_SM,
   BTN_SECONDARY_SM,
-  INPUT_BASE,
   INPUT_SM,
-  MENU_ITEM,
-  MENU_ITEM_DANGER,
   MODAL_BACKDROP,
   MODAL_CARD,
-  SEGMENT_TRACK,
   SURFACE_CARD,
   checkboxClass,
-  segmentTabClass,
 } from "@/shared/ui/ui";
 import { isTauriRuntime, riftApi } from "@/shared/api/rift";
 import {
@@ -75,6 +72,7 @@ import {
 import {
   LOADER_VISUALS,
   LoaderIcon,
+  isDefaultLoaderAccent,
   resolveLoaderAccent,
 } from "@/shared/ui/LoaderIcon";
 import { RangeSlider } from "@/shared/ui/RangeSlider";
@@ -82,34 +80,56 @@ import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { InstanceMcSettingsTab } from "@/features/panel/InstanceMcSettingsTab";
 import { InstanceDescriptionComposer } from "@/features/panel/InstanceDescriptionComposer";
 import {
-  InstancePickerDialog,
-  pickerIconButton,
-} from "@/features/panel/InstancePickerDialog";
-import {
+  ConfirmMorphButton,
   ConfirmMorphIconButton,
-  ConfirmMorphMenuItem,
 } from "@/shared/ui/ConfirmMorphButton";
 import {
   formatCompanionVersionDiff,
   useCompanionMutations,
   useInstanceCompanionStatus,
 } from "@/features/panel/useCompanionStatus";
-import {
-  BANNER_PRESETS,
-  processUploadedImage,
-  resolveBannerBackground,
-  resolveBannerColor,
-} from "@/features/players/demoArt";
+import { processUploadedImage } from "@/features/players/demoArt";
 import {
   sanitizeWallPostHtml,
   type WallPostText,
 } from "@/features/players/wallPostText";
 import {
-  INSTANCE_BANNER_ART_PRESETS,
-  defaultInstanceArtPreset,
+  INSTANCE_BANNER_PRESETS,
+  findInstanceBannerPreset,
+  isAutoInstanceBannerPreset,
   isCustomInstanceBannerColor,
+  resolveAdaptiveBannerGradient,
   resolveInstanceBanner,
+  resolveInstanceBannerColor,
+  resolveInstanceBannerPresetGradient,
+  useInstanceAvatarPalette,
 } from "@/shared/ui/instanceBanner";
+
+const SETTINGS_SECTION_LABEL =
+  "px-4 text-[11.5px] font-medium text-(color:--text-muted)/75";
+
+const SETTINGS_GROUP_CARD =
+  "flex flex-col gap-1 rounded-xl bg-transparent";
+
+const SETTINGS_ROW =
+  "group flex w-full min-h-12 cursor-pointer items-center gap-3 rounded-xl px-4 py-2 text-left text-[13px] transition-colors enabled:hover:bg-ink/[0.04] focus-visible:-outline-offset-2 disabled:cursor-default disabled:opacity-55";
+
+const SETTINGS_DRAWER_BODY =
+  "mt-1.5 mb-0.5 rounded-xl bg-ink/[0.025] px-3.5 py-3";
+
+const BORDERLESS_INPUT_SM =
+  "h-8 px-2.5 rounded-xl bg-(--bg-recessed) hover:bg-ink/[0.05] focus:bg-ink/[0.06] text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors";
+
+const ACTION_ROW_BTN =
+  "h-9 px-3 rounded-xl bg-ink/[0.04] hover:bg-ink/[0.08] text-(color:--text-secondary) hover:text-(color:--text-primary) text-[12.5px] leading-none font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none";
+
+type InlineSettingSection =
+  | "mcVersion"
+  | "loader"
+  | "java"
+  | "window"
+  | "server"
+  | "advanced";
 
 interface InstanceSettingsViewProps {
   instance: Instance;
@@ -177,6 +197,7 @@ function summarizeJavaLabel(
 
 export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
   const { t, lang } = useT();
+  const resolvedTheme = useLauncherStore((s) => s.resolvedTheme);
   const setPanelMode = useLauncherStore((s) => s.setPanelMode);
   const selectInstance = useLauncherStore((s) => s.selectInstance);
   const activeTab = useLauncherStore((s) => s.instanceSettingsTab);
@@ -187,16 +208,11 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bannerInputRef = useRef<HTMLInputElement>(null);
 
-  const moreMenuBtnRef = useRef<HTMLButtonElement>(null);
-  const moreMenuPortalRef = useRef<HTMLDivElement>(null);
   const bannerBtnRef = useRef<HTMLButtonElement>(null);
   const bannerPopoverRef = useRef<HTMLDivElement>(null);
   const avatarBtnRef = useRef<HTMLButtonElement>(null);
   const avatarPopoverRef = useRef<HTMLDivElement>(null);
-  const loaderVersionBtnRef = useRef<HTMLButtonElement>(null);
-  const loaderVersionPortalRef = useRef<HTMLDivElement>(null);
-  const javaMenuBtnRef = useRef<HTMLButtonElement>(null);
-  const javaMenuPortalRef = useRef<HTMLDivElement>(null);
+  const serverInputRef = useRef<HTMLInputElement>(null);
 
   // Core editable fields
   const [name, setName] = useState(instance.name);
@@ -218,15 +234,25 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
     instance.loaderVersion ?? ""
   );
 
-  // Popovers & disclosure states
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  // Popovers & inline drawer disclosure states
   const [bannerMenuOpen, setBannerMenuOpen] = useState(false);
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
-  const [mcVersionDialogOpen, setMcVersionDialogOpen] = useState(false);
-  const [loaderVersionMenuOpen, setLoaderVersionMenuOpen] = useState(false);
-  const [javaMenuOpen, setJavaMenuOpen] = useState(false);
+  const [openSection, setOpenSection] = useState<InlineSettingSection | null>(
+    null
+  );
   const [descComposerOpen, setDescComposerOpen] = useState(false);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  const closeAllOverlays = useCallback(() => {
+    setBannerMenuOpen(false);
+    setAvatarMenuOpen(false);
+    setOpenSection(null);
+  }, []);
+
+  const toggleSection = useCallback((section: InlineSettingSection) => {
+    setBannerMenuOpen(false);
+    setAvatarMenuOpen(false);
+    setOpenSection((prev) => (prev === section ? null : section));
+  }, []);
 
   // Export .mrpack modal state
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -277,10 +303,6 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
   );
   const [postExitHook, setPostExitHook] = useState(instance.postExitHook ?? "");
   const [envVars, setEnvVars] = useState(instance.envVars ?? "");
-
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">(
-    "idle"
-  );
 
   const { data: settings } = useQuery({
     queryKey: ["settings"],
@@ -386,7 +408,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
     [maxRamMb, systemRamMb]
   );
 
-  const memoryUnit = lang === "ru" ? "ГБ" : "GB";
+  const memoryUnit = lang === "ru" ? "гб" : "gb";
   const memoryLabel = (displayedMemoryMb / 1024).toLocaleString(lang);
 
   const normalizedDescText = descValue.text.trim() || null;
@@ -482,9 +504,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
   const latestPayloadRef = useRef<UpdateInstanceInput>(currentPayload);
   const latestPayloadJsonRef = useRef<string>(JSON.stringify(currentPayload));
   const debounceTimerRef = useRef<number | null>(null);
-  const savedFadeTimerRef = useRef<number | null>(null);
   const deletedRef = useRef(false);
-  const mountedRef = useRef(true);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   latestPayloadRef.current = currentPayload;
@@ -496,22 +516,11 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
       const save = saveQueueRef.current.then(async () => {
         if (deletedRef.current || payloadJson === lastSavedJsonRef.current)
           return;
-        if (mountedRef.current) setSaveState("saving");
         try {
           await riftApi.updateInstance(payload);
           lastSavedJsonRef.current = payloadJson;
           void queryClient.invalidateQueries({ queryKey: ["instances"] });
-          if (mountedRef.current) {
-            setSaveState("saved");
-            if (savedFadeTimerRef.current !== null) {
-              window.clearTimeout(savedFadeTimerRef.current);
-            }
-            savedFadeTimerRef.current = window.setTimeout(() => {
-              setSaveState("idle");
-            }, 1600);
-          }
         } catch (err) {
-          if (mountedRef.current) setSaveState("idle");
           pushToast(err, "error");
         }
       });
@@ -520,13 +529,6 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
     },
     [queryClient, pushToast]
   );
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   // Debounced autosave whenever any setting changes
   useEffect(() => {
@@ -558,9 +560,6 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
       }
-      if (savedFadeTimerRef.current !== null) {
-        window.clearTimeout(savedFadeTimerRef.current);
-      }
       if (
         !deletedRef.current &&
         (latestPayloadJsonRef.current !== lastSavedJsonRef.current ||
@@ -571,43 +570,27 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
     };
   }, [enqueueSave]);
 
-  // Dismiss tab-local popovers when switching to Minecraft tab
+  // Dismiss inline drawers & popovers when opening Minecraft & keys overlay
   useEffect(() => {
     if (activeTab !== "general") {
-      setBannerMenuOpen(false);
-      setAvatarMenuOpen(false);
-      setLoaderVersionMenuOpen(false);
-      setJavaMenuOpen(false);
-      setMcVersionDialogOpen(false);
+      closeAllOverlays();
     }
-  }, [activeTab]);
+  }, [activeTab, closeAllOverlays]);
 
-  // Close more menu on outside pointerdown / Escape
+  // Reset Minecraft & keys overlay state when leaving instance settings
+  // (unless switching instances or drilling into global game settings).
   useEffect(() => {
-    if (!moreMenuOpen) return;
-    const onDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (
-        !moreMenuBtnRef.current?.contains(target) &&
-        !moreMenuPortalRef.current?.contains(target)
-      ) {
-        setMoreMenuOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setMoreMenuOpen(false);
-        moreMenuBtnRef.current?.focus();
-      }
-    };
-    window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey, true);
     return () => {
-      window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey, true);
+      const state = useLauncherStore.getState();
+      if (
+        state.panelMode !== "instance_settings" &&
+        state.panelMode !== "game_settings" &&
+        state.instanceSettingsTab !== "general"
+      ) {
+        state.setInstanceSettingsTab("general");
+      }
     };
-  }, [moreMenuOpen]);
+  }, []);
 
   // Close banner popover on outside pointerdown / Escape
   useEffect(() => {
@@ -667,61 +650,42 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
     };
   }, [avatarMenuOpen]);
 
-  // Close loader version menu on outside pointerdown / Escape
+  // Collapse open inline section on Escape & autofocus quick-play server input
   useEffect(() => {
-    if (!loaderVersionMenuOpen) return;
-    const onDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (
-        loaderVersionBtnRef.current?.contains(target) ||
-        loaderVersionPortalRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setLoaderVersionMenuOpen(false);
-    };
+    if (!openSection) return;
+    let raf: number | null = null;
+    if (openSection === "server") {
+      raf = window.requestAnimationFrame(() => {
+        serverInputRef.current?.focus({ preventScroll: true });
+      });
+    }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) {
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        !exportModalOpen &&
+        !repairModalOpen &&
+        !bannerMenuOpen &&
+        !avatarMenuOpen &&
+        !descComposerOpen
+      ) {
         e.preventDefault();
-        setLoaderVersionMenuOpen(false);
-        loaderVersionBtnRef.current?.focus();
+        setOpenSection(null);
       }
     };
-    window.addEventListener("pointerdown", onDown);
     window.addEventListener("keydown", onKey, true);
     return () => {
-      window.removeEventListener("pointerdown", onDown);
+      if (raf !== null) window.cancelAnimationFrame(raf);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [loaderVersionMenuOpen]);
-
-  // Close unified Java picker popover on outside pointerdown / Escape
-  useEffect(() => {
-    if (!javaMenuOpen) return;
-    const onDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (
-        javaMenuBtnRef.current?.contains(target) ||
-        javaMenuPortalRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setJavaMenuOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) {
-        e.preventDefault();
-        setJavaMenuOpen(false);
-        javaMenuBtnRef.current?.focus();
-      }
-    };
-    window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey, true);
-    };
-  }, [javaMenuOpen]);
+  }, [
+    openSection,
+    exportModalOpen,
+    repairModalOpen,
+    bannerMenuOpen,
+    avatarMenuOpen,
+    descComposerOpen,
+  ]);
 
   // Close Export / Repair modals on Escape
   useEffect(() => {
@@ -817,7 +781,7 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
       const picked = await riftApi.pickJavaBinary();
       if (picked) {
         setJavaPath(picked);
-        setJavaMenuOpen(false);
+        setOpenSection(null);
       }
     } catch (err) {
       pushToast(err, "error");
@@ -825,7 +789,6 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
   };
 
   const handleOpenExportModal = () => {
-    setMoreMenuOpen(false);
     setExportName(name.trim() || instance.name);
     setExportSummary(descValue.text.trim());
     setLastExportResult(null);
@@ -867,7 +830,6 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
   };
 
   const handleOpenRepairModal = () => {
-    setMoreMenuOpen(false);
     setRepairProgress(null);
     setRepairResult(null);
     setRepairModalOpen(true);
@@ -902,25 +864,42 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
   const fileManagerLabel = getFileManagerLabel(platform?.os);
   const accentColor = resolveLoaderAccent(loader, iconAccent);
 
+  const avatarPalette = useInstanceAvatarPalette({
+    loader,
+    iconAccent,
+    iconData,
+  });
+
   const resolvedBanner = useMemo(
     () =>
-      resolveInstanceBanner({
-        loader,
-        bannerPreset,
-        bannerData,
-      }),
-    [loader, bannerPreset, bannerData]
+      resolveInstanceBanner(
+        {
+          loader,
+          iconAccent,
+          bannerPreset,
+          bannerData,
+        },
+        {
+          theme: resolvedTheme,
+          avatarPalette,
+        }
+      ),
+    [loader, iconAccent, bannerPreset, bannerData, resolvedTheme, avatarPalette]
   );
   const hasBanner = resolvedBanner.kind !== "none";
 
-  const activeArtPresetId = useMemo<"dusk" | "sunset" | null>(() => {
-    if (bannerData) return null;
-    const raw = (bannerPreset ?? "").trim().toLowerCase();
-    if (raw === "none") return null;
-    if (raw === "" || raw === "auto") return defaultInstanceArtPreset(loader);
-    if (raw === "dusk" || raw === "sunset") return raw;
-    return null;
-  }, [bannerData, bannerPreset, loader]);
+  const adaptiveBannerGradient = useMemo(
+    () => resolveAdaptiveBannerGradient(avatarPalette, resolvedTheme),
+    [avatarPalette, resolvedTheme]
+  );
+  const activeBannerPresetId = useMemo(
+    () => (bannerData ? null : findInstanceBannerPreset(bannerPreset)?.id ?? null),
+    [bannerData, bannerPreset]
+  );
+  const isAdaptiveBannerActive = isAutoInstanceBannerPreset(
+    bannerPreset,
+    bannerData
+  );
 
   const javaSummary = useMemo(
     () =>
@@ -993,6 +972,23 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
       ? t("loaderLoading")
       : t("loaderLatest");
 
+  const mcSettingsOpen = activeTab === "minecraft";
+  const mcSettingsSummary = useMemo(() => {
+    if (instance.mcOptionsMode === "sync") return t("mcSettingsModeSyncShort");
+    if (instance.mcOptionsMode === "once") return t("mcSettingsModeOnceShort");
+    return t("mcSettingsModeOff");
+  }, [instance.mcOptionsMode, t]);
+
+  const windowOverrideLabel = useMemo(() => {
+    if (closeOnLaunch === true) return t("launchOverrideHide");
+    if (closeOnLaunch === false) return t("launchOverrideKeep");
+    return t("launchOverrideDefault");
+  }, [closeOnLaunch, t]);
+
+  const handleCloseMcSettings = useCallback(() => {
+    setActiveTab("general");
+  }, [setActiveTab]);
+
   return (
     <div className="h-full flex flex-col">
       {/* Hidden file pickers for avatar & banner */}
@@ -1011,238 +1007,94 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
         className="hidden"
       />
 
-      {/* Anchored Settings Header */}
-      <header className="relative pb-3.5 border-b border-(--border-subtle) shrink-0">
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 min-h-[36px]">
-          <div className="justify-self-start flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setPanelMode("overview")}
-              title={`${t("back")} (Esc)`}
-              aria-label={t("back")}
-              className="w-8 h-8 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <h1 className="text-[16px] font-semibold tracking-tight text-(color:--text-primary) truncate leading-tight">
-              {t("settingsTitle")}
-            </h1>
-          </div>
-
-          <div className="justify-self-center">
-            <div className={SEGMENT_TRACK}>
-              <button
-                type="button"
-                onClick={() => setActiveTab("general")}
-                className={segmentTabClass(activeTab === "general")}
-              >
-                {t("mcSettingsTabInstance")}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("minecraft")}
-                className={segmentTabClass(activeTab === "minecraft")}
-              >
-                <SlidersHorizontal
-                  className={`w-3 h-3 shrink-0 ${
-                    activeTab === "minecraft"
-                      ? "text-accent-text"
-                      : "opacity-65"
-                  }`}
-                />
-                <span>{t("mcSettingsTabGame")}</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="justify-self-end flex items-center gap-1.5">
-            {activeTab === "general" && (
-              <span
-                className={`hidden @[580px]:inline text-[11.5px] mr-1 transition-colors ${
-                  saveState === "saved"
-                    ? "text-tone-success"
-                    : "text-(color:--text-muted)/60"
+      <ScrollArea
+        className="flex-1 min-h-0 -mr-3"
+        viewportClassName="pr-3"
+        contentClassName="@container pb-6"
+        trackInsetTop={6}
+        trackInsetBottom={10}
+        fadeEdges
+      >
+        <div className="mx-auto w-full max-w-[820px] pt-0.5 space-y-6">
+            {/* Top Identity Hero — wider than the centered settings cards below */}
+            <section className="space-y-3">
+              <div
+                className={`group/banner relative h-[clamp(116px,calc(116px+(100cqw-480px)*0.16),136px)] rounded-[18px] overflow-hidden transition-colors ${
+                  hasBanner
+                    ? "ring-1 ring-inset ring-ink/[0.06]"
+                    : "border border-dashed border-(--border-default) bg-ink/[0.025] hover:border-(--border-strong) hover:bg-ink/[0.04]"
                 }`}
               >
-                {saveState === "saving"
-                  ? t("saving")
-                  : saveState === "saved"
-                    ? t("savedStatus")
-                    : t("autosaveLabel")}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => riftApi.openFolder(instance.path)}
-              title={fileManagerLabel}
-              aria-label={fileManagerLabel}
-              className="profile-action !w-8 !h-8 !rounded-xl"
-            >
-              <MenuIcon.FolderOpen
-                className="w-[17px] h-[17px]"
-                strokeWidth={1.8}
-              />
-            </button>
-            <button
-              ref={moreMenuBtnRef}
-              type="button"
-              onClick={() => {
-                setMoreMenuOpen((v) => !v);
-                setBannerMenuOpen(false);
-                setAvatarMenuOpen(false);
-                setLoaderVersionMenuOpen(false);
-                setJavaMenuOpen(false);
-              }}
-              title={t("instanceMoreActions")}
-              aria-label={t("instanceMoreActions")}
-              aria-haspopup="menu"
-              aria-expanded={moreMenuOpen}
-              className="profile-action !w-8 !h-8 !rounded-xl"
-            >
-              <MoreHorizontal className="w-[18px] h-[18px]" />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Overflow menu (Export .mrpack, Repair files, Duplicate, Delete) */}
-      {moreMenuOpen &&
-        createPortal(
-          <FixedMenu
-            ref={moreMenuPortalRef}
-            anchorRef={moreMenuBtnRef}
-            aria-label={t("instanceMoreActions")}
-          >
-            <button
-              role="menuitem"
-              type="button"
-              onClick={handleOpenExportModal}
-              className={MENU_ITEM}
-            >
-              <MenuIcon.Archive className="text-(color:--text-muted)" />
-              <span>{t("exportMrpack")}</span>
-            </button>
-            <button
-              role="menuitem"
-              type="button"
-              onClick={handleOpenRepairModal}
-              className={MENU_ITEM}
-            >
-              <MenuIcon.Wrench className="text-(color:--text-muted)" />
-              <span>{t("repairInstanceBtn")}</span>
-            </button>
-            <button
-              role="menuitem"
-              type="button"
-              disabled={duplicateMutation.isPending}
-              onClick={() => {
-                setMoreMenuOpen(false);
-                duplicateMutation.mutate();
-              }}
-              className={MENU_ITEM}
-            >
-              <MenuIcon.Copy className="text-(color:--text-muted)" />
-              <span>{t("duplicate")}</span>
-            </button>
-            <div className="my-1 border-t border-(--border-subtle)" />
-            <ConfirmMorphMenuItem
-              role="menuitem"
-              onConfirm={() => {
-                setMoreMenuOpen(false);
-                deleteMutation.mutate();
-              }}
-              disabled={deleteMutation.isPending}
-              label={t("deleteInstance")}
-              confirmLabel={
-                deleteMutation.isPending
-                  ? t("deleting")
-                  : t("confirmDeleteShort")
-              }
-              icon={<MenuIcon.Trash2 />}
-              className={MENU_ITEM_DANGER}
-            />
-          </FixedMenu>,
-          document.body
-        )}
-
-      {activeTab === "minecraft" ? (
-        <div className="flex-1 min-h-0 pt-3.5">
-          <InstanceMcSettingsTab instance={instance} />
-        </div>
-      ) : (
-        <ScrollArea
-          className="flex-1 min-h-0"
-          viewportClassName="pr-3.5"
-          contentClassName="@container pb-6"
-          trackInset={4}
-          fadeEdges
-        >
-          <div className="mx-auto w-full max-w-[760px] pt-4 space-y-4">
-            {/* Top Identity Hero — taller banner, no gray strip underneath, full-width description input */}
-            <section className="space-y-3">
-              {hasBanner && (
-                <div className="relative h-[clamp(116px,calc(116px+(100cqw-480px)*0.16),136px)] rounded-[18px] overflow-hidden">
-                  {resolvedBanner.kind === "image" ? (
+                {hasBanner &&
+                  (resolvedBanner.kind === "image" ? (
                     <img
                       src={resolvedBanner.src}
                       alt=""
                       draggable={false}
-                      className={`w-full h-full object-cover select-none ${
-                        resolvedBanner.pixelated
-                          ? "[image-rendering:pixelated]"
-                          : ""
-                      }`}
+                      className="w-full h-full object-cover select-none"
                     />
                   ) : (
                     <div
-                      className="w-full h-full"
+                      className="instance-banner-dither relative w-full h-full"
                       style={{ background: resolvedBanner.background }}
                     />
-                  )}
-                  <button
-                    ref={bannerBtnRef}
-                    type="button"
-                    onClick={() => {
-                      setBannerMenuOpen((v) => !v);
-                      setAvatarMenuOpen(false);
-                      setMoreMenuOpen(false);
-                      setLoaderVersionMenuOpen(false);
-                      setJavaMenuOpen(false);
-                    }}
-                    title={t("instanceBanner")}
-                    aria-label={t("instanceBanner")}
-                    aria-expanded={bannerMenuOpen}
-                    aria-haspopup="dialog"
-                    className="absolute right-2.5 top-2.5 z-10 grid size-7 place-items-center rounded-[10px] bg-black/45 text-white/90 hover:bg-black/70 cursor-pointer transition-colors"
-                  >
-                    <MenuIcon.Image className="size-4" />
-                  </button>
-                </div>
-              )}
+                  ))}
 
-              <div
-                className={`flex items-end justify-between gap-3 ${
-                  hasBanner ? "px-1.5" : ""
-                }`}
-              >
+                <button
+                  ref={bannerBtnRef}
+                  type="button"
+                  onClick={() => {
+                    const next = !bannerMenuOpen;
+                    closeAllOverlays();
+                    setBannerMenuOpen(next);
+                  }}
+                  title={hasBanner ? t("instanceBanner") : t("instanceBannerAdd")}
+                  aria-label={hasBanner ? t("instanceBanner") : t("instanceBannerAdd")}
+                  aria-expanded={bannerMenuOpen}
+                  aria-haspopup="dialog"
+                  className={`absolute inset-0 z-10 flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none ${
+                    hasBanner
+                      ? bannerMenuOpen
+                        ? "bg-transparent"
+                        : "bg-black/0 hover:bg-black/10 focus-visible:bg-black/10"
+                      : ""
+                  }`}
+                >
+                  <span
+                    className={`grid size-9 place-items-center rounded-xl transition-all ${
+                      hasBanner
+                        ? `bg-black/50 backdrop-blur-sm border border-white/15 text-white/95 ${
+                            bannerMenuOpen
+                              ? "opacity-100 scale-100"
+                              : "opacity-0 scale-95 group-hover/banner:opacity-100 group-hover/banner:scale-100 group-focus-within/banner:opacity-100 group-focus-within/banner:scale-100"
+                          }`
+                        : "text-(color:--text-muted) group-hover/banner:text-(color:--text-primary) group-hover/banner:bg-ink/[0.06]"
+                    }`}
+                  >
+                    {hasBanner ? (
+                      <MenuIcon.Image className="size-4" />
+                    ) : (
+                      <MenuIcon.ImagePlus className="size-4" />
+                    )}
+                  </span>
+                </button>
+              </div>
+
+              <div className="flex items-end justify-between gap-3 px-1.5">
                 <div className="flex items-end gap-3 min-w-0 flex-1">
                   <button
                     ref={avatarBtnRef}
                     type="button"
                     onClick={() => {
-                      setAvatarMenuOpen((v) => !v);
-                      setBannerMenuOpen(false);
-                      setMoreMenuOpen(false);
-                      setLoaderVersionMenuOpen(false);
-                      setJavaMenuOpen(false);
+                      const next = !avatarMenuOpen;
+                      closeAllOverlays();
+                      setAvatarMenuOpen(next);
                     }}
                     title={t("instanceIconCustomize")}
                     aria-label={t("instanceIconCustomize")}
                     aria-expanded={avatarMenuOpen}
                     aria-haspopup="dialog"
-                    className={`group relative shrink-0 rounded-xl bg-(--bg-panel) ring-[3px] ring-(--bg-panel) cursor-pointer focus-visible:outline-offset-4 ${
-                      hasBanner ? "-mt-8" : ""
-                    }`}
+                    className="group relative z-10 shrink-0 -mt-8 rounded-xl bg-(--bg-panel) ring-[3px] ring-(--bg-panel) cursor-pointer focus-visible:outline-offset-4"
                   >
                     <div className="relative rounded-xl overflow-hidden border border-(--border-subtle) group-hover:border-(--border-strong) transition-colors">
                       <InstanceAvatar
@@ -1253,12 +1105,13 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                           iconData,
                         }}
                         size="md"
+                        framed
                       />
                       <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
                         <Camera className="w-4 h-4" />
                       </span>
                     </div>
-                    {!iconData && (
+                    {!iconData && !isDefaultLoaderAccent(accentColor) && (
                       <span
                         aria-hidden="true"
                         className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-(--bg-panel)"
@@ -1288,31 +1141,10 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                     </div>
                   </div>
                 </div>
-
-                {!hasBanner && (
-                  <button
-                    ref={bannerBtnRef}
-                    type="button"
-                    onClick={() => {
-                      setBannerMenuOpen((v) => !v);
-                      setAvatarMenuOpen(false);
-                      setMoreMenuOpen(false);
-                      setLoaderVersionMenuOpen(false);
-                      setJavaMenuOpen(false);
-                    }}
-                    title={t("instanceBannerAdd")}
-                    aria-label={t("instanceBannerAdd")}
-                    aria-expanded={bannerMenuOpen}
-                    aria-haspopup="dialog"
-                    className="grid size-8 place-items-center rounded-xl text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] cursor-pointer transition-colors shrink-0"
-                  >
-                    <MenuIcon.ImagePlus className="size-4" />
-                  </button>
-                )}
               </div>
 
-              {/* Full-width Description Input + Expand Editor Button */}
-              <div className="relative">
+              {/* Description Input — borderless, tucked 10px inside hero edges */}
+              <div className="relative mx-2.5">
                 <input
                   type="text"
                   value={descValue.text}
@@ -1324,820 +1156,1020 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                   }
                   placeholder={t("instanceDescriptionHint")}
                   aria-label={t("instanceDescriptionHint")}
-                  className={`w-full ${INPUT_BASE} pr-10`}
+                  className="w-full h-8 px-3 pr-9 rounded-xl bg-(--bg-recessed) hover:bg-ink/[0.05] focus:bg-ink/[0.06] text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors"
                 />
                 <button
                   type="button"
                   onClick={() => setDescComposerOpen(true)}
                   title={t("instanceDescriptionExpand")}
                   aria-label={t("instanceDescriptionExpand")}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 grid size-7 place-items-center rounded-lg text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 grid size-6.5 place-items-center rounded-lg text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer"
                 >
                   <MenuIcon.Maximize2 className="size-3.5" />
                 </button>
               </div>
             </section>
 
-            {/* Clean Single-Column Settings List */}
-            <div className="@container min-w-0 divide-y divide-(--border-subtle)">
-              {/* 1. RAM — always open in 2 lines */}
-              <section className="pb-3.5 pt-0.5 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <CpuIcon className="size-4 shrink-0 text-(color:--text-muted)" />
-                    <span className="text-[13px] text-(color:--text-primary)">
-                      RAM
-                    </span>
-                  </div>
-                  <span
-                    className={`text-[13px] font-medium tabular-nums ${
-                      customMemoryMb !== null
-                        ? "text-accent-text"
-                        : "text-(color:--text-primary)"
-                    }`}
-                  >
-                    {memoryLabel} {memoryUnit}
-                  </span>
+            {/* Slightly narrower centered settings column (borderless, lowercase) */}
+            <div className="@container mx-auto w-[calc(100%-2rem)] max-w-[740px] min-w-0 space-y-5">
+              {/* Group 1: version & runtime */}
+              <section className="space-y-1">
+                <div className={SETTINGS_SECTION_LABEL}>
+                  {t("instanceSectionRuntime")}
                 </div>
-
-                <div className="space-y-1">
-                  <RangeSlider
-                    min={1024}
-                    max={maxRamMb}
-                    step={512}
-                    value={displayedMemoryMb}
-                    recommendedRange={[2048, recommendedMaxMb]}
-                    onChange={setCustomMemoryMb}
-                    ariaLabel={t("customMemory")}
-                  />
-                  <div className="flex flex-wrap items-center justify-between gap-x-2 text-[11.5px] text-(color:--text-muted)">
-                    <span className="tabular-nums">
-                      {t("recommendedZone")} 2–{recommendedMaxMb / 1024}{" "}
-                      {memoryUnit}
-                    </span>
-                    {customMemoryMb === null ? (
-                      <span>{t("launcherDefault")}</span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setCustomMemoryMb(null)}
-                        className="cursor-pointer hover:text-(color:--text-primary) transition-colors"
-                      >
-                        {t("resetChanges")}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </section>
-
-              {/* 2. Minecraft & Loader — single row with fused MC + loader/build pill */}
-              <section className="py-3 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                  <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-                    <MenuIcon.Layers className="size-4 shrink-0 text-(color:--text-muted)" />
-                    <span className="text-[13px] text-(color:--text-primary)">
-                      {t("changeVersionLoaderTitle")}
-                    </span>
-                  </div>
-
-                  <div className="relative inline-flex items-center h-8 p-0.5 rounded-xl bg-(--bg-recessed) border border-(--border-default) max-w-full min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLoaderVersionMenuOpen(false);
-                        setJavaMenuOpen(false);
-                        setMoreMenuOpen(false);
-                        setBannerMenuOpen(false);
-                        setAvatarMenuOpen(false);
-                        setMcVersionDialogOpen(true);
-                      }}
-                      title={t("minecraftVersion")}
-                      aria-label={`${t("minecraftVersion")}: ${mcVersion}`}
-                      className="h-6.5 px-2.5 rounded-[9px] inline-flex items-center gap-1.5 text-[12px] text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer tabular-nums shrink-0"
-                    >
-                      <span className="text-(color:--text-muted) hidden @[460px]:inline">
-                        Minecraft
-                      </span>
-                      <span className="font-mono">{mcVersion}</span>
-                      <ChevronDown className="size-3 text-(color:--text-muted)" />
-                    </button>
-
-                    <span
-                      aria-hidden="true"
-                      className="w-px h-4 shrink-0 bg-(--border-default)"
-                    />
-
-                    <button
-                      ref={loaderVersionBtnRef}
-                      type="button"
-                      onClick={() => {
-                        setLoaderVersionMenuOpen((v) => !v);
-                        setJavaMenuOpen(false);
-                        setMoreMenuOpen(false);
-                        setBannerMenuOpen(false);
-                        setAvatarMenuOpen(false);
-                      }}
-                      aria-expanded={loaderVersionMenuOpen}
-                      aria-haspopup="dialog"
-                      className={`h-6.5 px-2.5 rounded-[9px] inline-flex items-center gap-1.5 text-[12px] text-(color:--text-primary) transition-colors cursor-pointer min-w-0 ${
-                        loaderVersionMenuOpen
-                          ? "bg-(--bg-selected)"
-                          : "hover:bg-ink/[0.06]"
-                      }`}
-                    >
-                      <LoaderIcon loader={loader} className="size-4 shrink-0" />
-                      <span className="font-medium truncate">
-                        {LOADER_VISUALS[loader].label}
-                      </span>
-                      {loader !== "vanilla" && (
-                        <>
-                          <span
-                            aria-hidden="true"
-                            className="text-(color:--text-muted)"
-                          >
-                            ·
-                          </span>
-                          <span
-                            className={`truncate text-(color:--text-secondary) ${
-                              loaderVersion.trim()
-                                ? "font-mono tabular-nums"
-                                : ""
-                            }`}
-                          >
-                            {loaderVersionButtonLabel}
-                          </span>
-                        </>
-                      )}
-                      <ChevronDown
-                        className={`size-3 text-(color:--text-muted) shrink-0 transition-transform ${
-                          loaderVersionMenuOpen ? "rotate-180" : ""
+                <div className={SETTINGS_GROUP_CARD}>
+                  {/* ram slider row */}
+                  <div className="px-4 py-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <CpuIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                        <span className="text-[13px] text-(color:--text-primary)">
+                          ram
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[13px] font-medium tabular-nums ${
+                          customMemoryMb !== null
+                            ? "text-accent-text"
+                            : "text-(color:--text-primary)"
                         }`}
+                      >
+                        {memoryLabel} {memoryUnit}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <RangeSlider
+                        min={1024}
+                        max={maxRamMb}
+                        step={512}
+                        value={displayedMemoryMb}
+                        recommendedRange={[2048, recommendedMaxMb]}
+                        onChange={setCustomMemoryMb}
+                        ariaLabel={t("customMemory")}
                       />
-                    </button>
-                  </div>
-                </div>
-
-                {versionOrLoaderChanged && installedMods.length > 0 && (
-                  <div className="flex items-center gap-1.5 text-[11.5px] text-tone-warn">
-                    <AlertTriangle className="size-3.5 text-tone-warn-icon shrink-0" />
-                    <span>
-                      {t("changeVersionWarning")} ({installedMods.length}{" "}
-                      {t("changeVersionModsCount")})
-                    </span>
-                  </div>
-                )}
-              </section>
-
-              {/* Built-in Rift Companion (only when installed) */}
-              {companionStatus?.installed && (
-                <section className="py-3 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                    <Sparkles
-                      className={`w-4 h-4 shrink-0 mt-0.5 ${
-                        companionStatus.supported
-                          ? "text-accent-text"
-                          : "text-(color:--text-muted)/70"
-                      }`}
-                    />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[13px] text-(color:--text-secondary)">
-                          {t("companionName")}
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 text-[11.5px] text-(color:--text-muted)">
+                        <span className="tabular-nums">
+                          {t("recommendedZone")} 2–{recommendedMaxMb / 1024}{" "}
+                          {memoryUnit}
                         </span>
-                        <span className="text-[11.5px] font-mono tabular-nums text-(color:--text-muted)">
-                          {companionStatus.installedVersion
-                            ? `v${companionStatus.installedVersion}`
-                            : t("companionSettingsInstalled")}
-                        </span>
-                        {companionStatus.updateAvailable && (
-                          <span className="text-[11.5px] font-mono tabular-nums text-tone-info">
-                            →{" "}
-                            {formatCompanionVersionDiff(
-                              companionStatus,
-                              t("companionNewBuildTag")
-                            )}
-                          </span>
+                        {customMemoryMb === null ? (
+                          <span>{t("launcherDefault")}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setCustomMemoryMb(null)}
+                            className="cursor-pointer hover:text-(color:--text-primary) transition-colors"
+                          >
+                            {t("resetChanges")}
+                          </button>
                         )}
                       </div>
-                      {!companionStatus.supported && (
-                        <div className="text-[11.5px] text-(color:--text-muted) mt-0.5">
-                          {companionStatus.unsupportedReason ===
-                          "requires_fabric"
-                            ? t("companionSettingsRequiresFabric")
-                            : companionStatus.unsupportedReason ===
-                                "not_bundled"
-                              ? t("companionSettingsNotBundled")
-                              : `${t("companionSettingsUnsupportedMc")} ${companionStatus.supportedMcVersions.join(", ")}`}
-                        </div>
-                      )}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-                    {companionStatus.supported &&
-                      companionStatus.updateAvailable && (
-                        <button
-                          type="button"
-                          disabled={companionInstallMutation.isPending}
-                          onClick={() =>
-                            companionInstallMutation.mutate(instance.id)
-                          }
-                          className="h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                        >
-                          {companionInstallMutation.isPending ? (
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                          ) : (
-                            <ArrowUpCircle className="w-3.5 h-3.5" />
-                          )}
-                          <span>
-                            {companionInstallMutation.isPending
-                              ? t("companionUpdatingBtn")
-                              : t("companionUpdateBtn")}
-                          </span>
-                        </button>
-                      )}
-
-                    <ConfirmMorphIconButton
-                      onConfirm={() =>
-                        companionRemoveMutation.mutate(instance.id)
-                      }
-                      disabled={companionRemoveMutation.isPending}
-                      title={t("companionRemoveBtn")}
-                      confirmTitle={t("delete")}
-                      icon={<Trash2 className="w-3.5 h-3.5" />}
-                    />
-                  </div>
-                </section>
-              )}
-
-              {/* 3. Auto-join server (Quick Play) */}
-              <section className="py-3 flex flex-wrap items-center justify-between gap-3">
-                <label
-                  htmlFor="instance-quick-play-server"
-                  className="flex items-center gap-2.5 text-[13px] text-(color:--text-primary) shrink-0"
-                >
-                  <Server className="size-4 shrink-0 text-(color:--text-muted)" />
-                  <span>{t("quickPlayServerLabel")}</span>
-                </label>
-
-                <div className="relative w-full @[420px]:w-[235px]">
-                  <input
-                    id="instance-quick-play-server"
-                    type="text"
-                    value={quickPlayServer}
-                    onChange={(e) => setQuickPlayServer(e.target.value)}
-                    placeholder={t("quickPlayServerPlaceholder")}
-                    spellCheck={false}
-                    className="w-full h-8 px-3 pr-7 rounded-xl bg-(--bg-recessed) border border-(--border-default) hover:border-(--border-strong) focus:border-(--border-strong) font-mono text-[12px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors"
-                  />
-                  {quickPlayServer && (
+                  {/* version — inline expandable picker */}
+                  <div>
                     <button
                       type="button"
-                      onClick={() => setQuickPlayServer("")}
-                      aria-label={t("clear")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-(color:--text-muted) hover:text-(color:--text-primary) cursor-pointer"
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  )}
-                </div>
-              </section>
-
-              {/* 4. Launcher window on launch */}
-              <section className="py-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 text-[13px] text-(color:--text-primary) shrink-0">
-                  <MonitorIcon className="size-4 shrink-0 text-(color:--text-muted)" />
-                  <span>{t("hideOnLaunchOverrideLabel")}</span>
-                </div>
-
-                <div className="inline-flex items-center h-8 p-0.5 rounded-xl bg-(--bg-recessed) border border-(--border-default)">
-                  {(
-                    [
-                      {
-                        id: "default",
-                        value: null,
-                        label: t("launchOverrideDefault"),
-                      },
-                      {
-                        id: "hide",
-                        value: true,
-                        label: t("launchOverrideHide"),
-                      },
-                      {
-                        id: "keep",
-                        value: false,
-                        label: t("launchOverrideKeep"),
-                      },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setCloseOnLaunch(opt.value)}
-                      className={segmentTabClass(
-                        closeOnLaunch === opt.value,
-                        "sm"
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </section>
-
-              {/* 5. Java — single clean row with 1 selector button */}
-              <section className="py-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 text-[13px] text-(color:--text-primary) shrink-0">
-                  <CupHotIcon className="size-4 shrink-0 text-(color:--text-muted)" />
-                  <span>Java</span>
-                </div>
-
-                <div className="flex items-center gap-1.5 min-w-0">
-                  {javaPath.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => setJavaPath("")}
-                      title={t("resetChanges")}
-                      aria-label={t("resetChanges")}
-                      className="size-7.5 rounded-xl text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  )}
-                  <div className="inline-flex items-center h-8 p-0.5 rounded-xl bg-(--bg-recessed) border border-(--border-default) max-w-[260px] min-w-0">
-                    <button
-                      ref={javaMenuBtnRef}
-                      type="button"
-                      onClick={() => {
-                        setJavaMenuOpen((v) => !v);
-                        setLoaderVersionMenuOpen(false);
-                        setMoreMenuOpen(false);
-                        setBannerMenuOpen(false);
-                        setAvatarMenuOpen(false);
-                      }}
-                      title={javaPath.trim() || javaSummary}
-                      aria-expanded={javaMenuOpen}
-                      aria-haspopup="menu"
-                      className={`h-6.5 px-2.5 rounded-[9px] text-[12px] text-(color:--text-primary) inline-flex items-center gap-1.5 transition-colors cursor-pointer min-w-0 ${
-                        javaMenuOpen
-                          ? "bg-(--bg-selected)"
-                          : "hover:bg-ink/[0.06]"
+                      aria-expanded={openSection === "mcVersion"}
+                      onClick={() => toggleSection("mcVersion")}
+                      className={`${SETTINGS_ROW} ${
+                        openSection === "mcVersion" ? "bg-ink/[0.045]" : ""
                       }`}
                     >
+                      <MenuIcon.Package className="size-4 shrink-0 text-(color:--text-muted)" />
+                      <span className="flex-1 min-w-0 truncate text-(color:--text-primary)">
+                        {t("instanceVersionRow")}
+                      </span>
+                      <span className="min-w-0 truncate text-right font-mono text-[12.5px] tabular-nums text-(color:--text-secondary)">
+                        {mcVersion}
+                      </span>
+                      <ChevronRight
+                        aria-hidden="true"
+                        className={`size-3.5 shrink-0 text-(color:--text-muted)/75 transition-transform duration-200 ${
+                          openSection === "mcVersion" ? "rotate-90" : ""
+                        }`}
+                      />
+                    </button>
+
+                    <div
+                      className="settings-collapse"
+                      data-open={openSection === "mcVersion"}
+                    >
+                      <div className="settings-collapse-inner">
+                        <div className={SETTINGS_DRAWER_BODY}>
+                          <InstanceMcVersionInlinePicker
+                            open={openSection === "mcVersion"}
+                            versions={mcVersions}
+                            selected={selectedMcVersionMeta}
+                            selectedId={mcVersion}
+                            isLoading={loadingMcVersions}
+                            modsCount={installedMods.length}
+                            onRefresh={handleRefreshMcVersions}
+                            onSelect={(ver) => {
+                              handleSelectMcVersion(ver);
+                              setOpenSection(null);
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* loader & build version — inline expandable picker */}
+                  <div>
+                    <button
+                      type="button"
+                      aria-expanded={openSection === "loader"}
+                      onClick={() => toggleSection("loader")}
+                      className={`${SETTINGS_ROW} ${
+                        openSection === "loader" ? "bg-ink/[0.045]" : ""
+                      }`}
+                    >
+                      <MenuIcon.Layers className="size-4 shrink-0 text-(color:--text-muted)" />
+                      <span className="flex-1 min-w-0 truncate text-(color:--text-primary)">
+                        {t("loader")}
+                      </span>
+                      <span className="inline-flex min-w-0 max-w-[56%] items-center justify-end gap-1.5 text-[12.5px] text-(color:--text-secondary)">
+                        <LoaderIcon loader={loader} className="size-4 shrink-0" />
+                        <span className="font-medium text-(color:--text-primary) truncate">
+                          {LOADER_VISUALS[loader].label}
+                        </span>
+                        {loader !== "vanilla" && (
+                          <>
+                            <span
+                              aria-hidden="true"
+                              className="text-(color:--text-muted)"
+                            >
+                              ·
+                            </span>
+                            <span
+                              className={`truncate text-(color:--text-muted) ${
+                                loaderVersion.trim()
+                                  ? "font-mono tabular-nums"
+                                  : ""
+                              }`}
+                            >
+                              {loaderVersionButtonLabel}
+                            </span>
+                          </>
+                        )}
+                      </span>
+                      <ChevronRight
+                        aria-hidden="true"
+                        className={`size-3.5 shrink-0 text-(color:--text-muted)/75 transition-transform duration-200 ${
+                          openSection === "loader" ? "rotate-90" : ""
+                        }`}
+                      />
+                    </button>
+
+                    <div
+                      className="settings-collapse"
+                      data-open={openSection === "loader"}
+                    >
+                      <div className="settings-collapse-inner">
+                        <div className={`${SETTINGS_DRAWER_BODY} space-y-2.5`}>
+                          <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-(--bg-recessed)/70">
+                            {LOADER_ITEMS.map((item) => {
+                              const compat = isLoaderCompatible(
+                                item.value,
+                                mcVersion,
+                                selectedMcVersionMeta,
+                                lang
+                              );
+                              const visual = LOADER_VISUALS[item.value];
+                              const active = loader === item.value;
+                              return (
+                                <button
+                                  key={item.value}
+                                  type="button"
+                                  disabled={!compat.compatible}
+                                  aria-pressed={active}
+                                  aria-label={item.label}
+                                  title={
+                                    !compat.compatible
+                                      ? compat.reason
+                                      : undefined
+                                  }
+                                  onClick={() => handleSelectLoader(item.value)}
+                                  style={
+                                    active
+                                      ? {
+                                          backgroundColor: `color-mix(in srgb, ${visual.accent} 18%, var(--bg-panel))`,
+                                        }
+                                      : undefined
+                                  }
+                                  className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-lg text-[10.5px] leading-none transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                                    active
+                                      ? "text-(color:--text-primary) font-medium"
+                                      : "text-(color:--text-muted) enabled:hover:bg-ink/[0.06] enabled:hover:text-(color:--text-primary)"
+                                  }`}
+                                >
+                                  <LoaderIcon
+                                    loader={item.value}
+                                    className="size-5 shrink-0"
+                                  />
+                                  <span className="truncate max-w-full">
+                                    {item.label}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {loader === "vanilla" ? (
+                            <div className="px-3 py-2 rounded-xl bg-(--bg-recessed)/60 flex items-center justify-between gap-2 text-[12px]">
+                              <span className="text-(color:--text-secondary) truncate">
+                                vanilla · {mcVersionTypeLabel}
+                              </span>
+                              <span className="font-mono tabular-nums text-(color:--text-primary) shrink-0">
+                                {mcVersion}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="space-y-1">
+                              <div className="px-1 text-[11.5px] text-(color:--text-muted)">
+                                {LOADER_VISUALS[loader].label.toLowerCase()} ·{" "}
+                                {t("loaderBuildVersion")}
+                              </div>
+                              <ScrollArea
+                                className="max-h-[196px] rounded-xl bg-(--bg-recessed)/60"
+                                viewportClassName="max-h-[196px]"
+                                contentClassName="p-1.5 space-y-0.5"
+                                trackInset={6}
+                                fadeEdges
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setLoaderVersion("");
+                                    setOpenSection(null);
+                                  }}
+                                  className={`w-full px-2.5 h-8 rounded-lg flex items-center justify-between text-[12px] cursor-pointer transition-colors ${
+                                    !loaderVersion.trim()
+                                      ? "bg-ink/[0.085] text-(color:--text-primary) font-medium"
+                                      : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
+                                  }`}
+                                >
+                                  <span className="inline-flex items-center gap-2">
+                                    <span className="flex w-3.5 shrink-0 items-center">
+                                      {!loaderVersion.trim() && (
+                                        <Check className="size-3.5 text-accent-text" />
+                                      )}
+                                    </span>
+                                    <span>{t("loaderLatest")}</span>
+                                  </span>
+                                  <span className="text-[10.5px] text-(color:--text-muted)/75">
+                                    auto
+                                  </span>
+                                </button>
+
+                                {loadingLoaderVersions ? (
+                                  <div className="py-5 text-center text-[11.5px] text-(color:--text-muted)">
+                                    {t("loaderLoading")}
+                                  </div>
+                                ) : loaderVersions.length === 0 ? (
+                                  <div className="py-5 px-2 text-center text-[11.5px] text-(color:--text-muted)">
+                                    {t("loaderNoneFound")}
+                                  </div>
+                                ) : (
+                                  loaderVersions.map((lv) => {
+                                    const active =
+                                      loaderVersion.trim() === lv.version;
+                                    return (
+                                      <button
+                                        key={lv.version}
+                                        type="button"
+                                        onClick={() => {
+                                          setLoaderVersion(lv.version);
+                                          setOpenSection(null);
+                                        }}
+                                        className={`w-full px-2.5 h-8 rounded-lg flex items-center justify-between text-[12px] font-mono tabular-nums cursor-pointer transition-colors ${
+                                          active
+                                            ? "bg-ink/[0.085] text-(color:--text-primary) font-medium"
+                                            : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
+                                        }`}
+                                      >
+                                        <span className="inline-flex items-center gap-2 min-w-0">
+                                          <span className="flex w-3.5 shrink-0 items-center">
+                                            {active && (
+                                              <Check className="size-3.5 text-accent-text" />
+                                            )}
+                                          </span>
+                                          <span className="truncate">
+                                            {lv.version}
+                                          </span>
+                                        </span>
+                                        {lv.stable && (
+                                          <span className="text-[10px] font-sans text-tone-success shrink-0">
+                                            {t("loaderStable")}
+                                          </span>
+                                        )}
+                                      </button>
+                                    );
+                                  })
+                                )}
+                              </ScrollArea>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {versionOrLoaderChanged && installedMods.length > 0 && (
+                    <div className="rounded-xl px-4 py-2.5 bg-amber-500/[0.07] flex items-center gap-2 text-[11.5px] text-tone-warn">
+                      <AlertTriangle className="size-3.5 text-tone-warn-icon shrink-0" />
+                      <span>
+                        {t("changeVersionWarning")} ({installedMods.length}{" "}
+                        {t("changeVersionModsCount")})
+                      </span>
+                    </div>
+                  )}
+
+                  {/* java runtime — inline expandable picker */}
+                  <div>
+                    <button
+                      type="button"
+                      aria-expanded={openSection === "java"}
+                      title={javaPath.trim() || javaSummary}
+                      onClick={() => toggleSection("java")}
+                      className={`${SETTINGS_ROW} ${
+                        openSection === "java" ? "bg-ink/[0.045]" : ""
+                      }`}
+                    >
+                      <CupHotIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                      <span className="flex-1 min-w-0 truncate text-(color:--text-primary)">
+                        java
+                      </span>
                       <span
-                        className={`truncate ${
-                          javaPath.trim() ? "text-accent-text font-medium" : ""
+                        className={`min-w-0 max-w-[56%] truncate text-right text-[12.5px] ${
+                          javaPath.trim()
+                            ? "text-accent-text font-medium"
+                            : "text-(color:--text-muted)"
                         }`}
                       >
                         {javaSummary}
                       </span>
-                      <ChevronDown
-                        className={`size-3 shrink-0 text-(color:--text-muted) transition-transform ${
-                          javaMenuOpen ? "rotate-180" : ""
+                      <ChevronRight
+                        aria-hidden="true"
+                        className={`size-3.5 shrink-0 text-(color:--text-muted)/75 transition-transform duration-200 ${
+                          openSection === "java" ? "rotate-90" : ""
                         }`}
                       />
                     </button>
-                  </div>
-                </div>
-              </section>
 
-              {/* 6. Advanced — smoothly animated collapsible with symmetrical hover & clean top spacing */}
-              <section className="py-1">
-                <button
-                  type="button"
-                  aria-expanded={advancedOpen}
-                  onClick={() => setAdvancedOpen((v) => !v)}
-                  className="group flex w-[calc(100%+1.25rem)] -mx-2.5 h-11 items-center gap-2.5 px-2.5 rounded-xl text-left cursor-pointer hover:bg-ink/[0.04] transition-colors"
-                >
-                  <MenuIcon.SlidersHorizontal className="size-4 shrink-0 text-(color:--text-muted) group-hover:text-(color:--text-primary)" />
-                  <span className="text-[13px] text-(color:--text-primary) shrink-0">
-                    {t("instanceAdvancedRuntime")}
-                  </span>
-                  <span
-                    className="ml-auto truncate text-[12px] text-(color:--text-muted) tabular-nums"
-                    title={advancedSummary}
-                  >
-                    {advancedSummary}
-                  </span>
-                  <ChevronDown
-                    className={`size-3.5 shrink-0 text-(color:--text-muted) transition-transform duration-200 ${
-                      advancedOpen ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
+                    <div
+                      className="settings-collapse"
+                      data-open={openSection === "java"}
+                    >
+                      <div className="settings-collapse-inner">
+                        <div className={`${SETTINGS_DRAWER_BODY} space-y-2.5`}>
+                          <div className="space-y-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setJavaPath("");
+                                setOpenSection(null);
+                              }}
+                              className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                !javaPath.trim()
+                                  ? "bg-ink/[0.085] text-(color:--text-primary)"
+                                  : "hover:bg-ink/[0.055] text-(color:--text-secondary)"
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[12.5px] font-medium text-(color:--text-primary)">
+                                  {t("automatic")}
+                                </div>
+                                <div className="text-[11px] text-(color:--text-muted) truncate">
+                                  {settings?.customJavaPath ||
+                                    t("javaAutomaticHint")}
+                                </div>
+                              </div>
+                              {!javaPath.trim() && (
+                                <Check className="size-3.5 text-accent-text shrink-0" />
+                              )}
+                            </button>
 
-                <div className="settings-collapse" data-open={advancedOpen}>
-                  <div className="settings-collapse-inner">
-                    <div className="pt-3 pb-3 space-y-3.5">
-                      {/* JVM arguments */}
-                      <div className="space-y-1.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label className="text-[12px] text-(color:--text-secondary)">
-                            {t("jvmArguments")}
-                          </label>
-                          <div className="flex items-center gap-1">
-                            {JVM_PRESETS.map((preset) => (
+                            {installedManagedJavas.length > 0 && (
+                              <div className="pt-2 space-y-0.5">
+                                <div className="px-2.5 py-0.5 text-[11px] font-medium text-(color:--text-muted)">
+                                  {t("javaManagedGroup").toLowerCase()}
+                                </div>
+                                {installedManagedJavas.map((rt) => {
+                                  const active = javaPath.trim() === rt.path;
+                                  return (
+                                    <button
+                                      key={rt.major}
+                                      type="button"
+                                      onClick={() => {
+                                        if (rt.path) setJavaPath(rt.path);
+                                        setOpenSection(null);
+                                      }}
+                                      className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                        active
+                                          ? "bg-ink/[0.085]"
+                                          : "hover:bg-ink/[0.055]"
+                                      }`}
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="text-[12.5px] font-medium text-(color:--text-primary) truncate">
+                                          java {rt.major} ·{" "}
+                                          {(rt.vendor ?? "temurin").toLowerCase()}
+                                        </div>
+                                        <div className="text-[11px] font-mono text-(color:--text-muted) truncate">
+                                          {rt.version ?? rt.recommendedFor}
+                                        </div>
+                                      </div>
+                                      {active && (
+                                        <Check className="size-3.5 text-accent-text shrink-0" />
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            <div className="pt-2 space-y-0.5">
+                              <div className="px-2.5 py-0.5 flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-medium text-(color:--text-muted)">
+                                  {t("javaSystemGroup").toLowerCase()}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={detectingJava}
+                                  onClick={() => void handleScanSystemJava()}
+                                  className="text-[11.5px] text-accent-text hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                >
+                                  {detectingJava && (
+                                    <Loader2 className="size-3 animate-spin" />
+                                  )}
+                                  <span>
+                                    {detectingJava
+                                      ? t("detecting")
+                                      : t("javaScanSystem")}
+                                  </span>
+                                </button>
+                              </div>
+
+                              {detectedJavas && detectedJavas.length > 0 ? (
+                                detectedJavas.map((j) => {
+                                  const active = javaPath.trim() === j.path;
+                                  return (
+                                    <button
+                                      key={j.path}
+                                      type="button"
+                                      onClick={() => {
+                                        setJavaPath(j.path);
+                                        setOpenSection(null);
+                                      }}
+                                      className={`w-full px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
+                                        active
+                                          ? "bg-ink/[0.085]"
+                                          : "hover:bg-ink/[0.055]"
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between gap-2 text-[12px]">
+                                        <span className="text-(color:--text-primary) font-medium truncate">
+                                          java {j.major ?? j.version} ·{" "}
+                                          {j.vendor.toLowerCase()}
+                                        </span>
+                                        <span className="text-[10.5px] font-mono text-(color:--text-muted) tabular-nums shrink-0">
+                                          {j.version}
+                                        </span>
+                                      </div>
+                                      <div className="text-[10.5px] font-mono text-(color:--text-muted)/75 truncate mt-0.5">
+                                        {j.path}
+                                      </div>
+                                    </button>
+                                  );
+                                })
+                              ) : detectedJavas &&
+                                detectedJavas.length === 0 ? (
+                                <div className="px-2.5 py-1.5 text-[11.5px] text-(color:--text-muted)">
+                                  {t("noJavaFound")}
+                                </div>
+                              ) : null}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 pt-2 border-t border-(--border-subtle)">
+                            <input
+                              type="text"
+                              aria-label={t("javaPathInstance")}
+                              value={javaPath}
+                              onChange={(e) => setJavaPath(e.target.value)}
+                              placeholder="/path/to/java"
+                              spellCheck={false}
+                              className={`flex-1 min-w-0 ${BORDERLESS_INPUT_SM} font-mono text-[11.5px]`}
+                            />
+                            {isTauriRuntime() && (
                               <button
-                                key={preset.label}
                                 type="button"
-                                onClick={() => setJvmArgs(preset.args)}
-                                className={`h-6 px-2 rounded-md text-[11px] font-mono transition-colors cursor-pointer ${
-                                  jvmArgs.trim() === preset.args
-                                    ? "bg-ink/[0.12] text-(color:--text-primary)"
-                                    : "text-(color:--text-muted) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
-                                }`}
+                                onClick={() => void handleBrowseJava()}
+                                className="h-8 px-2.5 rounded-xl bg-ink/[0.05] hover:bg-ink/[0.09] text-(color:--text-secondary) hover:text-(color:--text-primary) text-[12px] leading-none font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
                               >
-                                +{preset.label}
-                              </button>
-                            ))}
-                            {jvmArgs.trim() && (
-                              <button
-                                type="button"
-                                onClick={() => setJvmArgs("")}
-                                className="h-6 px-2 rounded-md text-[11px] text-(color:--text-muted) hover:text-tone-danger transition-colors cursor-pointer"
-                              >
-                                {t("clear")}
+                                <MenuIcon.FolderOpen className="size-3.5 text-(color:--text-muted)" />
+                                <span>{t("browse")}</span>
                               </button>
                             )}
                           </div>
                         </div>
-                        <input
-                          type="text"
-                          value={jvmArgs}
-                          onChange={(e) => setJvmArgs(e.target.value)}
-                          placeholder="-XX:+UseG1GC"
-                          spellCheck={false}
-                          className={`w-full ${INPUT_SM} font-mono text-[11.5px]`}
-                        />
-                      </div>
-
-                      {/* Pre-launch & post-exit hooks */}
-                      <div data-smooth-reflow="grid" className="grid grid-cols-1 @[440px]:grid-cols-2 gap-2.5">
-                        <div className="space-y-1">
-                          <label className="block text-[11.5px] text-(color:--text-muted)">
-                            {t("preLaunchHook")}
-                          </label>
-                          <input
-                            type="text"
-                            value={preLaunchHook}
-                            onChange={(e) => setPreLaunchHook(e.target.value)}
-                            placeholder="echo starting..."
-                            spellCheck={false}
-                            className={`w-full ${INPUT_SM} font-mono text-[11.5px]`}
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block text-[11.5px] text-(color:--text-muted)">
-                            {t("postExitHook")}
-                          </label>
-                          <input
-                            type="text"
-                            value={postExitHook}
-                            onChange={(e) => setPostExitHook(e.target.value)}
-                            placeholder="echo exited"
-                            spellCheck={false}
-                            className={`w-full ${INPUT_SM} font-mono text-[11.5px]`}
-                          />
-                        </div>
-                      </div>
-
-                      {/* Environment variables */}
-                      <div className="space-y-1">
-                        <label className="block text-[11.5px] text-(color:--text-muted)">
-                          {t("envVars")}
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={envVars}
-                          onChange={(e) => setEnvVars(e.target.value)}
-                          placeholder="KEY=VALUE"
-                          spellCheck={false}
-                          className="w-full px-2.5 py-2 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) hover:border-(--border-default) focus:border-(--border-strong) text-[11.5px] font-mono text-(color:--text-primary) placeholder:text-(color:--text-muted)/50 outline-none resize-none transition-colors"
-                        />
                       </div>
                     </div>
                   </div>
                 </div>
               </section>
-            </div>
-          </div>
-        </ScrollArea>
-      )}
 
-      {/* Unified Loader & Build Picker Popover (portaled cleanly) */}
-      {loaderVersionMenuOpen &&
-        createPortal(
-          <FixedMenu
-            ref={loaderVersionPortalRef}
-            anchorRef={loaderVersionBtnRef}
-            align="right"
-            role="dialog"
-            aria-label={t("changeVersionLoaderTitle")}
-            className="z-50 !w-[364px] !p-2 !rounded-2xl space-y-2"
-          >
-            <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-ink/[0.04] border border-(--border-subtle)">
-              {LOADER_ITEMS.map((item) => {
-                const compat = isLoaderCompatible(
-                  item.value,
-                  mcVersion,
-                  selectedMcVersionMeta,
-                  lang
-                );
-                const visual = LOADER_VISUALS[item.value];
-                const active = loader === item.value;
-                return (
-                  <button
-                    key={item.value}
-                    type="button"
-                    disabled={!compat.compatible}
-                    aria-pressed={active}
-                    aria-label={item.label}
-                    title={!compat.compatible ? compat.reason : undefined}
-                    onClick={() => handleSelectLoader(item.value)}
-                    style={
-                      active
-                        ? {
-                            backgroundColor: `color-mix(in srgb, ${visual.accent} 18%, var(--bg-control))`,
-                            boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${visual.accent} 42%, transparent)`,
-                          }
-                        : undefined
-                    }
-                    className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-lg text-[10.5px] leading-none transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
-                      active
-                        ? "text-(color:--text-primary) font-medium"
-                        : "text-(color:--text-muted) enabled:hover:bg-ink/[0.06] enabled:hover:text-(color:--text-primary)"
-                    }`}
-                  >
-                    <LoaderIcon
-                      loader={item.value}
-                      className="size-5 shrink-0"
-                    />
-                    <span className="truncate max-w-full">{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {loader === "vanilla" ? (
-              <div className="px-2.5 py-2 rounded-xl bg-ink/[0.03] border border-(--border-subtle) flex items-center justify-between gap-2 text-[12px]">
-                <span className="text-(color:--text-secondary) truncate">
-                  Vanilla · {mcVersionTypeLabel}
-                </span>
-                <span className="font-mono tabular-nums text-(color:--text-primary) shrink-0">
-                  {mcVersion}
-                </span>
-              </div>
-            ) : (
-              <div className="space-y-1">
-                <div className="px-2 text-[11.5px] text-(color:--text-muted)">
-                  {LOADER_VISUALS[loader].label} · {t("loaderBuildVersion")}
+              {/* Group 2: launch & game */}
+              <section className="space-y-1">
+                <div className={SETTINGS_SECTION_LABEL}>
+                  {t("instanceSectionLaunch")}
                 </div>
-                <ScrollArea
-                  className="max-h-[196px]"
-                  viewportClassName="max-h-[196px]"
-                  contentClassName="space-y-0.5"
-                  trackInset={2}
-                  fadeEdges
-                >
+                <div className={SETTINGS_GROUP_CARD}>
+                  {/* launcher window override — inline expandable picker */}
+                  <div>
+                    <button
+                      type="button"
+                      aria-expanded={openSection === "window"}
+                      onClick={() => toggleSection("window")}
+                      className={`${SETTINGS_ROW} ${
+                        openSection === "window" ? "bg-ink/[0.045]" : ""
+                      }`}
+                    >
+                      <MonitorIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                      <span className="flex-1 min-w-0 truncate text-(color:--text-primary)">
+                        {t("hideOnLaunchOverrideLabel")}
+                      </span>
+                      <span
+                        className={`min-w-0 max-w-[52%] truncate text-right text-[12.5px] ${
+                          closeOnLaunch !== null
+                            ? "text-(color:--text-primary) font-medium"
+                            : "text-(color:--text-muted)"
+                        }`}
+                      >
+                        {windowOverrideLabel}
+                      </span>
+                      <ChevronRight
+                        aria-hidden="true"
+                        className={`size-3.5 shrink-0 text-(color:--text-muted)/75 transition-transform duration-200 ${
+                          openSection === "window" ? "rotate-90" : ""
+                        }`}
+                      />
+                    </button>
+
+                    <div
+                      className="settings-collapse"
+                      data-open={openSection === "window"}
+                    >
+                      <div className="settings-collapse-inner">
+                        <div className={`${SETTINGS_DRAWER_BODY} space-y-0.5`}>
+                          {(
+                            [
+                              {
+                                id: "default",
+                                value: null,
+                                label: t("launchOverrideDefault"),
+                              },
+                              {
+                                id: "hide",
+                                value: true,
+                                label: t("launchOverrideHide"),
+                              },
+                              {
+                                id: "keep",
+                                value: false,
+                                label: t("launchOverrideKeep"),
+                              },
+                            ] as const
+                          ).map((opt) => {
+                            const active = closeOnLaunch === opt.value;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => {
+                                  setCloseOnLaunch(opt.value);
+                                  setOpenSection(null);
+                                }}
+                                className={`w-full px-2.5 h-8 rounded-lg text-left flex items-center justify-between gap-2 text-[12.5px] transition-colors cursor-pointer ${
+                                  active
+                                    ? "bg-ink/[0.085] text-(color:--text-primary) font-medium"
+                                    : "text-(color:--text-secondary) hover:bg-ink/[0.055] hover:text-(color:--text-primary)"
+                                }`}
+                              >
+                                <span className="truncate">{opt.label}</span>
+                                {active && (
+                                  <Check className="size-3.5 text-accent-text shrink-0" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* auto-join server (quick play) — inline expandable editor */}
+                  <div>
+                    <button
+                      type="button"
+                      aria-expanded={openSection === "server"}
+                      onClick={() => toggleSection("server")}
+                      className={`${SETTINGS_ROW} ${
+                        openSection === "server" ? "bg-ink/[0.045]" : ""
+                      }`}
+                    >
+                      <Server className="size-4 shrink-0 text-(color:--text-muted)" />
+                      <span className="flex-1 min-w-0 truncate text-(color:--text-primary)">
+                        {t("quickPlayServerLabel")}
+                      </span>
+                      <span
+                        className={`min-w-0 max-w-[52%] truncate text-right text-[12.5px] ${
+                          quickPlayServer.trim()
+                            ? "font-mono text-(color:--text-primary)"
+                            : "text-(color:--text-muted)"
+                        }`}
+                      >
+                        {quickPlayServer.trim() || t("quickPlayServerNotSet")}
+                      </span>
+                      <ChevronRight
+                        aria-hidden="true"
+                        className={`size-3.5 shrink-0 text-(color:--text-muted)/75 transition-transform duration-200 ${
+                          openSection === "server" ? "rotate-90" : ""
+                        }`}
+                      />
+                    </button>
+
+                    <div
+                      className="settings-collapse"
+                      data-open={openSection === "server"}
+                    >
+                      <div className="settings-collapse-inner">
+                        <div className={`${SETTINGS_DRAWER_BODY} space-y-2`}>
+                          <p className="text-[11.5px] text-(color:--text-muted)">
+                            {t("quickPlayServerHint")}
+                          </p>
+                          <div className="relative">
+                            <input
+                              ref={serverInputRef}
+                              id="instance-quick-play-server"
+                              type="text"
+                              value={quickPlayServer}
+                              onChange={(e) =>
+                                setQuickPlayServer(e.target.value)
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  setOpenSection(null);
+                                }
+                              }}
+                              placeholder={t("quickPlayServerPlaceholder")}
+                              spellCheck={false}
+                              className={`w-full ${BORDERLESS_INPUT_SM} pr-7 font-mono text-[12px]`}
+                            />
+                            {quickPlayServer && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setQuickPlayServer("");
+                                  serverInputRef.current?.focus();
+                                }}
+                                aria-label={t("clear")}
+                                className="absolute right-2 top-1/2 -translate-y-1/2 text-(color:--text-muted) hover:text-(color:--text-primary) cursor-pointer"
+                              >
+                                <X className="size-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* game settings — opens floating window-in-window overlay */}
                   <button
                     type="button"
                     onClick={() => {
-                      setLoaderVersion("");
-                      setLoaderVersionMenuOpen(false);
+                      closeAllOverlays();
+                      setActiveTab("minecraft");
                     }}
-                    className={`w-full px-2.5 h-7 rounded-[7px] flex items-center justify-between text-[12px] cursor-pointer transition-colors ${
-                      !loaderVersion.trim()
-                        ? "bg-ink/[0.085] text-(color:--text-primary)"
-                        : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
-                    }`}
+                    aria-haspopup="dialog"
+                    aria-expanded={mcSettingsOpen}
+                    className={SETTINGS_ROW}
                   >
-                    <span>{t("loaderLatest")}</span>
-                    <span className="text-[10.5px] text-(color:--text-muted)/75">
-                      auto
+                    <GamepadIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                    <span className="flex-1 min-w-0 truncate text-(color:--text-primary)">
+                      {t("instanceGameSettingsRow")}
                     </span>
+                    <span className="min-w-0 max-w-[52%] truncate text-right text-[12.5px] text-(color:--text-muted) tabular-nums">
+                      {mcSettingsSummary}
+                    </span>
+                    <ChevronRight
+                      aria-hidden="true"
+                      className="size-3.5 shrink-0 text-(color:--text-muted)/75"
+                    />
                   </button>
 
-                  {loadingLoaderVersions ? (
-                    <div className="py-6 text-center text-[11.5px] text-(color:--text-muted)">
-                      {t("loaderLoading")}
-                    </div>
-                  ) : loaderVersions.length === 0 ? (
-                    <div className="py-6 px-2 text-center text-[11.5px] text-(color:--text-muted)">
-                      {t("loaderNoneFound")}
-                    </div>
-                  ) : (
-                    loaderVersions.map((lv) => (
-                      <button
-                        key={lv.version}
-                        type="button"
-                        onClick={() => {
-                          setLoaderVersion(lv.version);
-                          setLoaderVersionMenuOpen(false);
-                        }}
-                        className={`w-full px-2.5 h-7 rounded-[7px] flex items-center justify-between text-[12px] font-mono tabular-nums cursor-pointer transition-colors ${
-                          loaderVersion.trim() === lv.version
-                            ? "bg-ink/[0.085] text-(color:--text-primary)"
-                            : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
-                        }`}
-                      >
-                        <span className="truncate">{lv.version}</span>
-                        {lv.stable && (
-                          <span className="text-[10px] font-sans text-tone-success shrink-0">
-                            {t("loaderStable")}
-                          </span>
-                        )}
-                      </button>
-                    ))
-                  )}
-                </ScrollArea>
-              </div>
-            )}
-          </FixedMenu>,
-          document.body
-        )}
-
-      {/* Unified Java Selector Popover (Automatic + Rift Managed + System Scan + Browse) */}
-      {javaMenuOpen &&
-        createPortal(
-          <FixedMenu
-            ref={javaMenuPortalRef}
-            anchorRef={javaMenuBtnRef}
-            align="right"
-            aria-label={t("javaDetectedTitle")}
-            className="z-50 !w-[320px] !p-1.5"
-          >
-            <ScrollArea
-              className="max-h-[280px]"
-              viewportClassName="max-h-[280px]"
-              contentClassName="space-y-1"
-              trackInset={2}
-              fadeEdges
-            >
-              <button
-                role="menuitem"
-                type="button"
-                onClick={() => {
-                  setJavaPath("");
-                  setJavaMenuOpen(false);
-                }}
-                className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                  !javaPath.trim()
-                    ? "bg-ink/[0.085] text-(color:--text-primary)"
-                    : "hover:bg-ink/[0.065] text-(color:--text-secondary)"
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="text-[12px] font-medium text-(color:--text-primary)">
-                    {t("automatic")}
-                  </div>
-                  <div className="text-[10.5px] text-(color:--text-muted) truncate">
-                    {settings?.customJavaPath || t("javaAutomaticHint")}
-                  </div>
-                </div>
-                {!javaPath.trim() && (
-                  <Check className="size-3.5 text-accent-text shrink-0" />
-                )}
-              </button>
-
-              {installedManagedJavas.length > 0 && (
-                <div className="pt-1 border-t border-(--border-subtle) space-y-0.5">
-                  <div className="px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)">
-                    {t("javaManagedGroup")}
-                  </div>
-                  {installedManagedJavas.map((rt) => {
-                    const active = javaPath.trim() === rt.path;
-                    return (
-                      <button
-                        key={rt.major}
-                        role="menuitem"
-                        type="button"
-                        onClick={() => {
-                          if (rt.path) setJavaPath(rt.path);
-                          setJavaMenuOpen(false);
-                        }}
-                        className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                          active ? "bg-ink/[0.085]" : "hover:bg-ink/[0.065]"
-                        }`}
-                      >
+                  {/* built-in companion (installed or supported) */}
+                  {companionStatus &&
+                    (companionStatus.installed || companionStatus.supported) && (
+                    <div className="min-h-12 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0 flex-1">
+                        <Sparkles
+                          className={`size-4 shrink-0 mt-0.5 ${
+                            companionStatus.supported
+                              ? "text-accent-text"
+                              : "text-(color:--text-muted)/70"
+                          }`}
+                        />
                         <div className="min-w-0">
-                          <div className="text-[12px] font-medium text-(color:--text-primary) truncate">
-                            Java {rt.major} · {rt.vendor ?? "Temurin"}
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[13px] text-(color:--text-primary)">
+                              {t("companionName").toLowerCase()}
+                            </span>
+                            <span className="text-[11.5px] font-mono tabular-nums text-(color:--text-muted)">
+                              {companionStatus.installed
+                                ? companionStatus.installedVersion
+                                  ? `v${companionStatus.installedVersion}`
+                                  : t("companionSettingsInstalled")
+                                : companionStatus.bundledVersion
+                                  ? `v${companionStatus.bundledVersion} · ${t("companionSettingsNotInstalled")}`
+                                  : t("companionSettingsNotInstalled")}
+                            </span>
+                            {companionStatus.installed &&
+                              companionStatus.updateAvailable && (
+                              <span className="text-[11.5px] font-mono tabular-nums text-tone-info">
+                                →{" "}
+                                {formatCompanionVersionDiff(
+                                  companionStatus,
+                                  t("companionNewBuildTag")
+                                )}
+                              </span>
+                            )}
                           </div>
-                          <div className="text-[10.5px] font-mono text-(color:--text-muted) truncate">
-                            {rt.version ?? rt.recommendedFor}
-                          </div>
+                          {!companionStatus.installed && (
+                            <div className="text-[11.5px] text-(color:--text-muted) mt-0.5">
+                              {t("companionSettingsDesc")}
+                            </div>
+                          )}
+                          {companionStatus.installed && !companionStatus.supported && (
+                            <div className="text-[11.5px] text-(color:--text-muted) mt-0.5">
+                              {companionStatus.unsupportedReason ===
+                              "requires_fabric"
+                                ? t("companionSettingsRequiresFabric")
+                                : companionStatus.unsupportedReason ===
+                                    "not_bundled"
+                                  ? t("companionSettingsNotBundled")
+                                  : `${t("companionSettingsUnsupportedMc")} ${companionStatus.supportedMcVersions.join(", ")}`}
+                            </div>
+                          )}
                         </div>
-                        {active && (
-                          <Check className="size-3.5 text-accent-text shrink-0" />
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                        {companionStatus.supported &&
+                          (!companionStatus.installed ||
+                            companionStatus.updateAvailable) && (
+                            <button
+                              type="button"
+                              disabled={companionInstallMutation.isPending}
+                              onClick={() =>
+                                companionInstallMutation.mutate(instance.id)
+                              }
+                              className="h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              {companionInstallMutation.isPending ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : companionStatus.installed ? (
+                                <ArrowUpCircle className="w-3.5 h-3.5" />
+                              ) : (
+                                <Plus className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {companionStatus.installed
+                                  ? companionInstallMutation.isPending
+                                    ? t("companionUpdatingBtn")
+                                    : t("companionUpdateBtn")
+                                  : companionInstallMutation.isPending
+                                    ? t("companionAddingBtn")
+                                    : t("companionAddBtn")}
+                              </span>
+                            </button>
+                          )}
+
+                        {companionStatus.installed && (
+                          <ConfirmMorphIconButton
+                            onConfirm={() =>
+                              companionRemoveMutation.mutate(instance.id)
+                            }
+                            disabled={companionRemoveMutation.isPending}
+                            title={t("companionRemoveBtn")}
+                            confirmTitle={t("delete")}
+                            icon={<Trash2 className="w-3.5 h-3.5" />}
+                          />
                         )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                      </div>
+                    </div>
+                  )}
 
-              <div className="pt-1 border-t border-(--border-subtle) space-y-0.5">
-                <div className="px-2 py-0.5 flex items-center justify-between gap-2">
-                  <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)">
-                    {t("javaSystemGroup")}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={detectingJava}
-                    onClick={() => void handleScanSystemJava()}
-                    className="text-[11px] text-accent-text hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                  >
-                    {detectingJava && (
-                      <Loader2 className="size-3 animate-spin" />
-                    )}
-                    <span>
-                      {detectingJava ? t("detecting") : t("javaScanSystem")}
-                    </span>
-                  </button>
-                </div>
-
-                {detectedJavas && detectedJavas.length > 0 ? (
-                  detectedJavas.map((j) => {
-                    const active = javaPath.trim() === j.path;
-                    return (
-                      <button
-                        key={j.path}
-                        role="menuitem"
-                        type="button"
-                        onClick={() => {
-                          setJavaPath(j.path);
-                          setJavaMenuOpen(false);
-                        }}
-                        className={`w-full px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
-                          active ? "bg-ink/[0.085]" : "hover:bg-ink/[0.065]"
-                        }`}
+                  {/* advanced — inline expandable row */}
+                  <div>
+                    <button
+                      type="button"
+                      aria-expanded={openSection === "advanced"}
+                      onClick={() => toggleSection("advanced")}
+                      className={`${SETTINGS_ROW} ${
+                        openSection === "advanced" ? "bg-ink/[0.045]" : ""
+                      }`}
+                    >
+                      <MenuIcon.SlidersHorizontal className="size-4 shrink-0 text-(color:--text-muted)" />
+                      <span className="flex-1 min-w-0 truncate text-(color:--text-primary)">
+                        {t("instanceAdvancedRuntime")}
+                      </span>
+                      <span
+                        className="min-w-0 max-w-[52%] truncate text-right text-[12.5px] text-(color:--text-muted) tabular-nums"
+                        title={advancedSummary}
                       >
-                        <div className="flex items-center justify-between gap-2 text-[12px]">
-                          <span className="text-(color:--text-primary) font-medium truncate">
-                            Java {j.major ?? j.version} · {j.vendor}
-                          </span>
-                          <span className="text-[10.5px] font-mono text-(color:--text-muted) tabular-nums shrink-0">
-                            {j.version}
-                          </span>
+                        {advancedSummary}
+                      </span>
+                      <ChevronRight
+                        aria-hidden="true"
+                        className={`size-3.5 shrink-0 text-(color:--text-muted)/75 transition-transform duration-200 ${
+                          openSection === "advanced" ? "rotate-90" : ""
+                        }`}
+                      />
+                    </button>
+
+                    <div
+                      className="settings-collapse"
+                      data-open={openSection === "advanced"}
+                    >
+                      <div className="settings-collapse-inner">
+                        <div className={`${SETTINGS_DRAWER_BODY} space-y-3.5`}>
+                          {/* jvm arguments */}
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label className="text-[12px] text-(color:--text-secondary)">
+                                {t("jvmArguments").toLowerCase()}
+                              </label>
+                              <div className="flex items-center gap-1">
+                                {JVM_PRESETS.map((preset) => (
+                                  <button
+                                    key={preset.label}
+                                    type="button"
+                                    onClick={() => setJvmArgs(preset.args)}
+                                    className={`h-6 px-2 rounded-md text-[11px] font-mono transition-colors cursor-pointer ${
+                                      jvmArgs.trim() === preset.args
+                                        ? "bg-ink/[0.12] text-(color:--text-primary)"
+                                        : "text-(color:--text-muted) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
+                                    }`}
+                                  >
+                                    +{preset.label.toLowerCase()}
+                                  </button>
+                                ))}
+                                {jvmArgs.trim() && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setJvmArgs("")}
+                                    className="h-6 px-2 rounded-md text-[11px] text-(color:--text-muted) hover:text-tone-danger transition-colors cursor-pointer"
+                                  >
+                                    {t("clear")}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <input
+                              type="text"
+                              value={jvmArgs}
+                              onChange={(e) => setJvmArgs(e.target.value)}
+                              placeholder="-XX:+UseG1GC"
+                              spellCheck={false}
+                              className={`w-full ${BORDERLESS_INPUT_SM} font-mono text-[11.5px]`}
+                            />
+                          </div>
+
+                          {/* pre-launch & post-exit hooks */}
+                          <div
+                            data-smooth-reflow="grid"
+                            className="grid grid-cols-1 @[440px]:grid-cols-2 gap-2.5"
+                          >
+                            <div className="space-y-1">
+                              <label className="block text-[11.5px] text-(color:--text-muted)">
+                                {t("preLaunchHook")}
+                              </label>
+                              <input
+                                type="text"
+                                value={preLaunchHook}
+                                onChange={(e) =>
+                                  setPreLaunchHook(e.target.value)
+                                }
+                                placeholder="echo starting..."
+                                spellCheck={false}
+                                className={`w-full ${BORDERLESS_INPUT_SM} font-mono text-[11.5px]`}
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="block text-[11.5px] text-(color:--text-muted)">
+                                {t("postExitHook")}
+                              </label>
+                              <input
+                                type="text"
+                                value={postExitHook}
+                                onChange={(e) =>
+                                  setPostExitHook(e.target.value)
+                                }
+                                placeholder="echo exited"
+                                spellCheck={false}
+                                className={`w-full ${BORDERLESS_INPUT_SM} font-mono text-[11.5px]`}
+                              />
+                            </div>
+                          </div>
+
+                          {/* environment variables */}
+                          <div className="space-y-1">
+                            <label className="block text-[11.5px] text-(color:--text-muted)">
+                              {t("envVars").toLowerCase()}
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={envVars}
+                              onChange={(e) => setEnvVars(e.target.value)}
+                              placeholder="KEY=VALUE"
+                              spellCheck={false}
+                              className="w-full px-2.5 py-2 rounded-xl bg-(--bg-recessed) hover:bg-ink/[0.05] focus:bg-ink/[0.06] text-[11.5px] font-mono text-(color:--text-primary) placeholder:text-(color:--text-muted)/50 outline-none resize-none transition-colors"
+                            />
+                          </div>
                         </div>
-                        <div className="text-[10.5px] font-mono text-(color:--text-muted)/75 truncate mt-0.5">
-                          {j.path}
-                        </div>
-                      </button>
-                    );
-                  })
-                ) : detectedJavas && detectedJavas.length === 0 ? (
-                  <div className="px-2.5 py-1.5 text-[11.5px] text-(color:--text-muted)">
-                    {t("noJavaFound")}
+                      </div>
+                    </div>
                   </div>
-                ) : null}
-              </div>
-
-              <div className="pt-1 border-t border-(--border-subtle) space-y-1">
-                {isTauriRuntime() && (
-                  <button
-                    role="menuitem"
-                    type="button"
-                    onClick={() => void handleBrowseJava()}
-                    className={MENU_ITEM}
-                  >
-                    <MenuIcon.FolderOpen className="text-(color:--text-muted)" />
-                    <span>{t("browse")}</span>
-                  </button>
-                )}
-                <div className="px-1 pb-0.5">
-                  <input
-                    type="text"
-                    aria-label={t("javaPathInstance")}
-                    value={javaPath}
-                    onChange={(e) => setJavaPath(e.target.value)}
-                    placeholder="/path/to/java"
-                    spellCheck={false}
-                    className={`w-full ${INPUT_SM} font-mono text-[11px]`}
-                  />
                 </div>
-              </div>
-            </ScrollArea>
-          </FixedMenu>,
-          document.body
-        )}
+              </section>
 
-      {/* Minecraft Version Picker Dialog */}
-      {mcVersionDialogOpen && (
-        <InstanceMcVersionDialog
-          versions={mcVersions}
-          selected={selectedMcVersionMeta}
-          selectedId={mcVersion}
-          isLoading={loadingMcVersions}
-          modsCount={installedMods.length}
-          onRefresh={handleRefreshMcVersions}
-          onSelect={(ver) => {
-            handleSelectMcVersion(ver);
-            setMcVersionDialogOpen(false);
-          }}
-          onDismiss={() => setMcVersionDialogOpen(false)}
-        />
-      )}
+              {/* 4 balanced borderless actions in one row */}
+              <section className="grid grid-cols-2 @[460px]:grid-cols-4 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAllOverlays();
+                    handleOpenExportModal();
+                  }}
+                  className={ACTION_ROW_BTN}
+                >
+                  <MenuIcon.Archive className="size-3.5 shrink-0 text-(color:--text-muted)" />
+                  <span className="truncate">{t("exportShort")}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAllOverlays();
+                    handleOpenRepairModal();
+                  }}
+                  className={ACTION_ROW_BTN}
+                >
+                  <MenuIcon.Wrench className="size-3.5 shrink-0 text-(color:--text-muted)" />
+                  <span className="truncate">{t("repairShort")}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={duplicateMutation.isPending}
+                  onClick={() => {
+                    closeAllOverlays();
+                    duplicateMutation.mutate();
+                  }}
+                  className={ACTION_ROW_BTN}
+                >
+                  {duplicateMutation.isPending ? (
+                    <Loader2 className="size-3.5 shrink-0 animate-spin text-(color:--text-muted)" />
+                  ) : (
+                    <MenuIcon.Copy className="size-3.5 shrink-0 text-(color:--text-muted)" />
+                  )}
+                  <span className="truncate">{t("duplicate")}</span>
+                </button>
+
+                <ConfirmMorphButton
+                  onConfirm={() => deleteMutation.mutate()}
+                  disabled={deleteMutation.isPending}
+                  label={t("delete")}
+                  confirmLabel={
+                    deleteMutation.isPending
+                      ? t("deleting")
+                      : t("confirmDeleteShort")
+                  }
+                  icon={<MenuIcon.Trash2 className="size-3.5 shrink-0" />}
+                  className="w-full h-9 px-3 rounded-xl bg-tone-danger-icon/[0.08] hover:bg-tone-danger-icon/[0.15] text-[12.5px] leading-none font-medium text-tone-danger-icon"
+                  confirmClassName="w-full h-9 px-3 rounded-xl bg-tone-danger-icon/[0.22] hover:bg-tone-danger-icon/[0.28] text-[12.5px] leading-none font-medium text-tone-danger-strong"
+                />
+              </section>
+            </div>
+          </div>
+        </ScrollArea>
 
       {/* Avatar & Icon Color Popover */}
       {avatarMenuOpen &&
@@ -2196,96 +2228,37 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
       {bannerMenuOpen &&
         createPortal(
           <FixedMenu
-            key={hasBanner ? "banner-on" : "banner-off"}
             ref={bannerPopoverRef}
             anchorRef={bannerBtnRef}
-            align="right"
+            align="center"
             role="dialog"
             aria-label={t("instanceBanner")}
-            className="z-50 !w-[276px] !p-3 space-y-2.5"
+            className="z-50 !rounded-[14px] !p-1.5"
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)">
-                {t("instanceBanner")}
-              </span>
-              <div className="flex items-center gap-2">
-                {bannerData && (
-                  <button
-                    type="button"
-                    onClick={() => setBannerData(null)}
-                    className="text-[11px] text-(color:--text-muted) hover:text-tone-danger transition-colors cursor-pointer"
-                  >
-                    {t("removeImage")}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => bannerInputRef.current?.click()}
-                  className="text-[11.5px] text-accent-text hover:underline inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Upload className="w-3 h-3" />
-                  <span>{t("instanceBannerUpload")}</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1.5">
-              {INSTANCE_BANNER_ART_PRESETS.map((art) => {
-                const active = activeArtPresetId === art.id;
-                const label = lang === "ru" ? art.labelRu : art.labelEn;
-                return (
-                  <button
-                    key={art.id}
-                    type="button"
-                    onClick={() => {
-                      setBannerData(null);
-                      setBannerPreset(art.id);
-                    }}
-                    className={`relative h-11 rounded-lg overflow-hidden border transition-all cursor-pointer ${
-                      active
-                        ? "border-accent ring-1 ring-accent"
-                        : "border-(--border-default) opacity-85 hover:opacity-100 hover:border-(--border-strong)"
-                    }`}
-                  >
-                    <img
-                      src={art.src}
-                      alt={label}
-                      draggable={false}
-                      className="w-full h-full object-cover [image-rendering:pixelated]"
-                    />
-                    <span className="absolute inset-x-0 bottom-0 px-1.5 py-0.5 bg-gradient-to-t from-black/70 to-transparent text-[10px] font-medium text-white truncate text-left">
-                      {label}
-                    </span>
-                  </button>
-                );
-              })}
-
+            <div className="flex items-center gap-1">
+              {/* Adaptive gradient matching the instance avatar */}
               <button
                 type="button"
+                title={t("instanceBannerAuto")}
+                aria-label={t("instanceBannerAuto")}
+                aria-pressed={isAdaptiveBannerActive}
                 onClick={() => {
                   setBannerData(null);
-                  setBannerPreset("none");
-                  setBannerMenuOpen(false);
+                  setBannerPreset(null);
                 }}
-                className={`h-11 rounded-lg border transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 bg-(--bg-recessed) ${
-                  !hasBanner
-                    ? "border-accent ring-1 ring-accent text-(color:--text-primary)"
-                    : "border-(--border-default) text-(color:--text-muted) hover:text-(color:--text-primary) hover:border-(--border-strong)"
+                style={{ background: adaptiveBannerGradient }}
+                className={`relative size-8 shrink-0 rounded-[9px] flex items-center justify-center transition-all cursor-pointer ${
+                  isAdaptiveBannerActive
+                    ? "ring-[1.5px] ring-ink/35 dark:ring-white/55 ring-offset-[1px] ring-offset-(--bg-menu)"
+                    : "ring-1 ring-inset ring-ink/[0.08] opacity-90 hover:opacity-100 hover:scale-[1.04] active:scale-[0.97]"
                 }`}
               >
-                <MenuIcon.EyeOff className="w-3.5 h-3.5" strokeWidth={1.85} />
-                <span className="text-[10px] leading-none">
-                  {t("instanceBannerNone")}
-                </span>
+                <Sparkles className="w-3.5 h-3.5 text-white/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)] light:text-black/70 light:drop-shadow-none" />
               </button>
-            </div>
 
-            <div className="grid grid-cols-7 gap-1.5">
-              {BANNER_PRESETS.map((preset) => {
-                const active =
-                  !bannerData &&
-                  (bannerPreset === preset.id ||
-                    bannerPreset?.toLowerCase() === preset.color.toLowerCase());
+              {/* Four curated light/dark gradients */}
+              {INSTANCE_BANNER_PRESETS.map((preset) => {
+                const active = activeBannerPresetId === preset.id;
                 const label = lang === "ru" ? preset.labelRu : preset.labelEn;
                 return (
                   <button
@@ -2293,70 +2266,141 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
                     type="button"
                     title={label}
                     aria-label={label}
+                    aria-pressed={active}
                     onClick={() => {
                       setBannerData(null);
                       setBannerPreset(preset.id);
                     }}
-                    style={{ background: resolveBannerBackground(preset.id) }}
-                    className={`h-7 rounded-lg border transition-all cursor-pointer ${
+                    style={{
+                      background: resolveInstanceBannerPresetGradient(
+                        preset,
+                        resolvedTheme
+                      ),
+                    }}
+                    className={`size-8 shrink-0 rounded-[9px] transition-all cursor-pointer ${
                       active
-                        ? "border-accent ring-1 ring-accent"
-                        : "border-(--border-default) opacity-80 hover:opacity-100 hover:border-(--border-strong)"
+                        ? "ring-[1.5px] ring-ink/35 dark:ring-white/55 ring-offset-[1px] ring-offset-(--bg-menu)"
+                        : "ring-1 ring-inset ring-ink/[0.08] opacity-90 hover:opacity-100 hover:scale-[1.04] active:scale-[0.97]"
                     }`}
                   />
                 );
               })}
 
-              <AccentColorPicker
-                value={resolveBannerColor(bannerPreset ?? undefined)}
-                onChange={(hex) => {
-                  setBannerData(null);
-                  setBannerPreset(hex);
-                }}
-                placement="bottom-end"
-                customColorLabel={t("instanceBannerCustomColor")}
-                selectColorLabel={t("instanceBannerCustomColor")}
-                renderCustomTrigger={({ triggerRef, open, toggle }) => {
-                  const customActive = isCustomInstanceBannerColor(
-                    bannerPreset,
-                    bannerData
-                  );
-                  return (
-                    <button
-                      ref={triggerRef}
-                      type="button"
-                      title={t("instanceBannerCustomColor")}
-                      aria-label={t("instanceBannerCustomColor")}
-                      aria-expanded={open}
-                      onClick={toggle}
-                      style={
-                        customActive
-                          ? {
-                              background: resolveBannerBackground(
-                                bannerPreset ?? undefined
-                              ),
-                            }
-                          : undefined
-                      }
-                      className={`relative w-full h-7 rounded-lg overflow-hidden border transition-all cursor-pointer flex items-center justify-center ${
-                        customActive
-                          ? "border-accent ring-1 ring-accent text-white"
-                          : open
-                            ? "border-(--border-strong) bg-ink/[0.1] text-(color:--text-primary)"
-                            : "border-dashed border-(--border-strong) hover:border-ink/40 bg-ink/[0.03] hover:bg-ink/[0.08] text-(color:--text-muted) hover:text-(color:--text-primary)"
-                      }`}
-                    >
-                      <Pipette
-                        className={`w-3 h-3 ${
-                          customActive
-                            ? "drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]"
-                            : ""
-                        }`}
-                      />
-                    </button>
-                  );
-                }}
+              <div
+                aria-hidden="true"
+                className="w-px h-4.5 bg-(--border-subtle) mx-[1px] shrink-0"
               />
+
+              {/* Custom gradient color */}
+              <div className="size-8 shrink-0">
+                <AccentColorPicker
+                  value={resolveInstanceBannerColor(bannerPreset, avatarPalette)}
+                  onChange={(hex) => {
+                    setBannerData(null);
+                    setBannerPreset(hex);
+                  }}
+                  placement="bottom-end"
+                  customColorLabel={t("instanceBannerCustomColor")}
+                  selectColorLabel={t("instanceBannerCustomColor")}
+                  renderCustomTrigger={({ triggerRef, open, toggle }) => {
+                    const customActive = isCustomInstanceBannerColor(
+                      bannerPreset,
+                      bannerData
+                    );
+                    const customBg = customActive
+                      ? resolveInstanceBanner(
+                          {
+                            loader,
+                            iconAccent,
+                            bannerPreset,
+                            bannerData: null,
+                          },
+                          { theme: resolvedTheme, avatarPalette }
+                        )
+                      : null;
+                    return (
+                      <button
+                        ref={triggerRef}
+                        type="button"
+                        title={t("instanceBannerCustomColor")}
+                        aria-label={t("instanceBannerCustomColor")}
+                        aria-expanded={open}
+                        aria-pressed={customActive}
+                        onClick={toggle}
+                        style={
+                          customBg?.kind === "gradient"
+                            ? { background: customBg.background }
+                            : undefined
+                        }
+                        className={`relative size-8 rounded-[9px] overflow-hidden transition-all cursor-pointer flex items-center justify-center ${
+                          customActive
+                            ? "ring-[1.5px] ring-ink/35 dark:ring-white/55 ring-offset-[1px] ring-offset-(--bg-menu) text-white/90 light:text-black/70"
+                            : open
+                              ? "border border-(--border-strong) bg-ink/[0.1] text-(color:--text-primary)"
+                              : "border border-(--border-default) bg-(--bg-recessed)/75 hover:bg-ink/[0.08] hover:border-(--border-strong) text-(color:--text-muted) hover:text-(color:--text-primary)"
+                        }`}
+                      >
+                        <Pipette
+                          className={`w-3.5 h-3.5 ${
+                            customActive
+                              ? "drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)] light:drop-shadow-none"
+                              : ""
+                          }`}
+                        />
+                      </button>
+                    );
+                  }}
+                />
+              </div>
+
+              {/* Custom image banner (same tile size as gradients) */}
+              <button
+                type="button"
+                title={t("instanceBannerUpload")}
+                aria-label={t("instanceBannerUpload")}
+                aria-pressed={Boolean(bannerData)}
+                onClick={() => bannerInputRef.current?.click()}
+                className={`group/upload relative size-8 shrink-0 rounded-[9px] overflow-hidden transition-all cursor-pointer flex items-center justify-center ${
+                  bannerData
+                    ? "ring-[1.5px] ring-ink/35 dark:ring-white/55 ring-offset-[1px] ring-offset-(--bg-menu)"
+                    : "border border-(--border-default) bg-(--bg-recessed)/75 hover:bg-ink/[0.08] hover:border-(--border-strong) text-(color:--text-muted) hover:text-(color:--text-primary)"
+                }`}
+              >
+                {bannerData ? (
+                  <>
+                    <img
+                      src={bannerData}
+                      alt=""
+                      draggable={false}
+                      className="w-full h-full object-cover select-none"
+                    />
+                    <span className="absolute inset-0 bg-black/45 opacity-0 group-hover/upload:opacity-100 flex items-center justify-center text-white transition-opacity">
+                      <MenuIcon.ImagePlus className="w-3.5 h-3.5" strokeWidth={1.85} />
+                    </span>
+                  </>
+                ) : (
+                  <MenuIcon.ImagePlus className="w-3.5 h-3.5" strokeWidth={1.85} />
+                )}
+              </button>
+
+              {/* No banner */}
+              <button
+                type="button"
+                title={t("instanceBannerNone")}
+                aria-label={t("instanceBannerNone")}
+                aria-pressed={!hasBanner}
+                onClick={() => {
+                  setBannerData(null);
+                  setBannerPreset("none");
+                }}
+                className={`size-8 shrink-0 rounded-[9px] transition-all cursor-pointer flex items-center justify-center ${
+                  !hasBanner
+                    ? "ring-[1.5px] ring-ink/35 dark:ring-white/55 ring-offset-[1px] ring-offset-(--bg-menu) bg-(--bg-recessed) text-(color:--text-primary)"
+                    : "border border-(--border-default) bg-(--bg-recessed)/75 hover:bg-ink/[0.08] hover:border-(--border-strong) text-(color:--text-muted) hover:text-(color:--text-primary)"
+                }`}
+              >
+                <MenuIcon.EyeOff className="w-3.5 h-3.5" strokeWidth={1.85} />
+              </button>
             </div>
           </FixedMenu>,
           document.body
@@ -2369,6 +2413,14 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
         instanceName={displayName}
         onClose={() => setDescComposerOpen(false)}
         onSave={setDescValue}
+      />
+
+      {/* Floating Window-in-Window Overlay for Minecraft & keys */}
+      <InstanceMcSettingsWindow
+        open={mcSettingsOpen}
+        instance={instance}
+        displayName={displayName}
+        onClose={handleCloseMcSettings}
       />
 
       {/* Export .mrpack Modal */}
@@ -2707,10 +2759,135 @@ export function InstanceSettingsView({ instance }: InstanceSettingsViewProps) {
 }
 
 // ============================================================================
-// Sub-dialog: Minecraft version picker (native Rift InstancePickerDialog)
+// Sub-dialog: Floating Window-in-Window for Minecraft & keys
 // ============================================================================
 
-function InstanceMcVersionDialog({
+type OverlayPhase = "closed" | "open" | "closing";
+
+function InstanceMcSettingsWindow({
+  open,
+  instance,
+  displayName,
+  onClose,
+}: {
+  open: boolean;
+  instance: Instance;
+  displayName: string;
+  onClose: () => void;
+}) {
+  const titleId = useId();
+  const [phase, setPhase] = useState<OverlayPhase>("closed");
+  const cardRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const backdropMouseDownRef = useRef(false);
+  const exitTimerRef = useRef<number | null>(null);
+
+  const cancelTimers = useCallback(() => {
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => cancelTimers(), [cancelTimers]);
+
+  useLayoutEffect(() => {
+    if (open) {
+      cancelTimers();
+      previousFocusRef.current ??= document.activeElement as HTMLElement | null;
+
+      setPhase("open");
+      return;
+    }
+
+    setPhase((current) => (current === "closed" ? "closed" : "closing"));
+  }, [open, cancelTimers]);
+
+  useLayoutEffect(() => {
+    if (phase === "open") cardRef.current?.focus({ preventScroll: true });
+  }, [phase]);
+
+  useEffect(() => {
+    if (phase !== "closing") return;
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+    }
+    const delay = prefersReducedMotion() ? 0 : DIALOG_EXIT_MS;
+    exitTimerRef.current = window.setTimeout(() => {
+      exitTimerRef.current = null;
+      setPhase("closed");
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && prev.isConnected) {
+        prev.focus({ preventScroll: true });
+      }
+    }, delay);
+  }, [phase]);
+
+  // Capture on `document` so `window`-level capture handlers
+  // (e.g. keybind recorder, titlebar search) handle Escape first,
+  // while still beating App's `window` bubble handler.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [open, onClose]);
+
+  const handleBackdropMouseDown = (e: MouseEvent<HTMLDivElement>) => {
+    backdropMouseDownRef.current = e.target === e.currentTarget;
+  };
+
+  const handleBackdropClick = (e: MouseEvent<HTMLDivElement>) => {
+    if (backdropMouseDownRef.current && e.target === e.currentTarget) {
+      onClose();
+    }
+    backdropMouseDownRef.current = false;
+  };
+
+  if (phase === "closed") return null;
+
+  return createPortal(
+    <div
+      data-state={phase}
+      onMouseDown={handleBackdropMouseDown}
+      onClick={handleBackdropClick}
+      className="rift-titlebar-offset wall-composer-backdrop fixed inset-0 z-50 pt-[calc(var(--titlebar-height)+1rem)] pb-4 px-4 sm:px-6 flex items-center justify-center"
+    >
+      <div
+        ref={cardRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        data-state={phase}
+        onClick={(e) => e.stopPropagation()}
+        style={{ background: "var(--bg-canvas)" }}
+        className="wall-composer-card relative w-full max-w-[880px] h-full max-h-[640px] rounded-[22px] p-2.5 overflow-hidden flex flex-col focus:outline-none"
+      >
+        <InstanceMcSettingsTab
+          instance={instance}
+          displayName={displayName}
+          titleId={titleId}
+          onClose={onClose}
+        />
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+// ============================================================================
+// Sub-component: Inline Minecraft version picker inside row drawer
+// ============================================================================
+
+function InstanceMcVersionInlinePicker({
+  open,
   versions,
   selected,
   selectedId,
@@ -2718,8 +2895,8 @@ function InstanceMcVersionDialog({
   modsCount,
   onRefresh,
   onSelect,
-  onDismiss,
 }: {
+  open: boolean;
   versions: MinecraftVersionSummary[];
   selected?: MinecraftVersionSummary;
   selectedId: string;
@@ -2727,18 +2904,23 @@ function InstanceMcVersionDialog({
   modsCount: number;
   onRefresh: () => Promise<void>;
   onSelect: (version: string) => void;
-  onDismiss: () => void;
 }) {
   const { t, lang } = useT();
   const searchRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState("");
   const [enabledTypes, setEnabledTypes] = useState<string[]>([
     selected?.releaseType ?? "release",
   ]);
-  const [focusedId, setFocusedId] = useState<string | undefined>(selectedId);
   const refresh = useMutation({ mutationFn: onRefresh });
   const busy = isLoading || refresh.isPending;
+
+  useEffect(() => {
+    if (!open) return;
+    const raf = window.requestAnimationFrame(() => {
+      searchRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open]);
 
   const dateFormat = useMemo(
     () =>
@@ -2759,14 +2941,6 @@ function InstanceMcVersionDialog({
     );
   }, [versions, enabledTypes, search]);
 
-  const tabId = results.find((v) => v.id === focusedId)?.id ?? results[0]?.id;
-
-  useLayoutEffect(() => {
-    listRef.current
-      ?.querySelector('[tabindex="0"]')
-      ?.scrollIntoView({ block: "nearest" });
-  }, [results, tabId]);
-
   const toggleType = (id: string) => {
     setEnabledTypes((prev) => {
       if (prev.includes(id)) {
@@ -2777,149 +2951,133 @@ function InstanceMcVersionDialog({
   };
 
   return (
-    <InstancePickerDialog
-      title={t("minecraftVersion")}
-      onDismiss={onDismiss}
-      className="h-[min(440px,calc(76dvh/var(--app-preview-ratio,1)))]"
-      actions={
+    <div className="space-y-2.5">
+      {modsCount > 0 && (
+        <div className="rounded-xl bg-amber-500/[0.08] border border-amber-400/20 px-2.5 py-2 flex items-start gap-2 text-[11.5px] text-tone-warn leading-snug">
+          <AlertTriangle className="size-3.5 text-tone-warn-icon shrink-0 mt-0.5" />
+          <span>
+            {t("changeVersionWarning")} ({modsCount}{" "}
+            {t("changeVersionModsCount")})
+          </span>
+        </div>
+      )}
+
+      <div className="flex items-center gap-1.5">
+        <div className="flex h-8 flex-1 items-center gap-2 rounded-xl bg-(--bg-recessed) px-2.5">
+          <Search className="size-3.5 shrink-0 text-(color:--text-muted)" />
+          <input
+            ref={searchRef}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && results.length > 0) {
+                e.preventDefault();
+                const q = search.trim().toLowerCase();
+                const exact = results.find((v) => v.id.toLowerCase() === q);
+                onSelect(exact?.id ?? results[0].id);
+              }
+            }}
+            aria-label={t("searchVersion")}
+            placeholder={t("searchVersion")}
+            className="min-w-0 flex-1 bg-transparent text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus-visible:outline-none"
+          />
+          {search && (
+            <button
+              type="button"
+              aria-label={t("clear")}
+              onClick={() => {
+                setSearch("");
+                searchRef.current?.focus();
+              }}
+              className="cursor-pointer rounded text-(color:--text-muted) hover:text-(color:--text-primary)"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
+
         <button
           type="button"
           disabled={busy}
           onClick={() => refresh.mutate()}
           aria-label={t("refresh")}
           title={t("refresh")}
-          className={pickerIconButton}
+          className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-(--bg-recessed) text-(color:--text-muted) hover:bg-ink/[0.06] hover:text-(color:--text-primary) transition-colors disabled:cursor-default disabled:opacity-50"
         >
           <RefreshCw className={`size-3.5 ${busy ? "animate-spin" : ""}`} />
         </button>
-      }
-      controls={
-        <div className="space-y-2.5">
-          {modsCount > 0 && (
-            <div className="rounded-xl bg-amber-500/[0.08] border border-amber-400/20 px-2.5 py-2 flex items-start gap-2 text-[11.5px] text-tone-warn leading-snug">
-              <AlertTriangle className="size-3.5 text-tone-warn-icon shrink-0 mt-0.5" />
-              <span>
-                {t("changeVersionWarning")} ({modsCount}{" "}
-                {t("changeVersionModsCount")})
-              </span>
-            </div>
-          )}
+      </div>
 
-          <div className="flex h-9 items-center gap-2 rounded-xl border border-(--border-subtle) bg-(--bg-recessed) px-2.5">
-            <Search className="size-3.5 shrink-0 text-(color:--text-muted)" />
-            <input
-              ref={searchRef}
-              data-picker-focus
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setFocusedId(undefined);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  listRef.current
-                    ?.querySelector<HTMLButtonElement>('[tabindex="0"]')
-                    ?.focus();
-                } else if (e.key === "Enter" && tabId) {
-                  e.preventDefault();
-                  const q = search.trim().toLowerCase();
-                  const exact = results.find((v) => v.id.toLowerCase() === q);
-                  onSelect(exact?.id ?? tabId);
-                }
-              }}
-              aria-label={t("searchVersion")}
-              placeholder={t("searchVersion")}
-              className="min-w-0 flex-1 bg-transparent text-[13px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus-visible:outline-none"
-            />
-            {search && (
-              <button
-                type="button"
-                aria-label={t("clear")}
-                onClick={() => {
-                  setSearch("");
-                  searchRef.current?.focus();
-                }}
-                className="cursor-pointer rounded text-(color:--text-muted) hover:text-(color:--text-primary)"
-              >
-                <X className="size-3.5" />
-              </button>
-            )}
-          </div>
+      <div className="flex flex-wrap items-center gap-1">
+        {VERSION_TYPES.map((vt) => {
+          const active = enabledTypes.includes(vt.id);
+          return (
+            <button
+              key={vt.id}
+              type="button"
+              onClick={() => toggleType(vt.id)}
+              className={`h-6.5 px-2.5 rounded-lg text-[11.5px] transition-colors cursor-pointer ${
+                active
+                  ? "bg-(--bg-selected) text-(color:--text-primary) font-medium"
+                  : "text-(color:--text-muted) hover:bg-ink/[0.06] hover:text-(color:--text-secondary)"
+              }`}
+            >
+              {t(vt.label)}
+            </button>
+          );
+        })}
+      </div>
 
-          <div className="flex flex-wrap items-center gap-1">
-            {VERSION_TYPES.map((vt) => {
-              const active = enabledTypes.includes(vt.id);
-              return (
-                <button
-                  key={vt.id}
-                  type="button"
-                  onClick={() => toggleType(vt.id)}
-                  className={`h-6.5 px-2.5 rounded-lg text-[11.5px] transition-colors cursor-pointer ${
-                    active
-                      ? "bg-(--bg-selected) text-(color:--text-primary) font-medium"
-                      : "text-(color:--text-muted) hover:bg-ink/[0.06] hover:text-(color:--text-secondary)"
-                  }`}
-                >
-                  {t(vt.label)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      }
-    >
-      <ScrollArea className="min-h-0 flex-1 border-t border-(--border-subtle) bg-(--bg-recessed)">
+      <ScrollArea
+        className="max-h-[220px] rounded-xl bg-(--bg-recessed)/60"
+        viewportClassName="max-h-[220px]"
+        contentClassName="p-1.5 space-y-0.5"
+        trackInset={6}
+        fadeEdges
+      >
         {results.length > 0 ? (
-          <div ref={listRef} role="listbox" className="space-y-0.5 p-2">
-            {results.map((ver) => {
-              const active = ver.id === selectedId;
-              const tabbable = ver.id === tabId;
-              const parsedDate = Date.parse(ver.releaseTime);
-              return (
-                <button
-                  key={ver.id}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  tabIndex={tabbable ? 0 : -1}
-                  onFocus={() => setFocusedId(ver.id)}
-                  onClick={() => onSelect(ver.id)}
-                  className={`flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[13px] ${
-                    active
-                      ? "bg-(--bg-selected) text-(color:--text-primary)"
-                      : "text-(color:--text-secondary) hover:bg-ink/[0.055]"
-                  }`}
+          results.map((ver) => {
+            const active = ver.id === selectedId;
+            const parsedDate = Date.parse(ver.releaseTime);
+            return (
+              <button
+                key={ver.id}
+                type="button"
+                onClick={() => onSelect(ver.id)}
+                className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[12.5px] transition-colors ${
+                  active
+                    ? "bg-ink/[0.085] text-(color:--text-primary) font-medium"
+                    : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex w-3.5 shrink-0 items-center"
                 >
-                  <span
-                    aria-hidden="true"
-                    className="flex w-3.5 shrink-0 items-center"
-                  >
-                    {active && <Check className="size-3.5 text-accent-text" />}
+                  {active && <Check className="size-3.5 text-accent-text" />}
+                </span>
+                <span className="font-mono tabular-nums truncate">
+                  {ver.id}
+                </span>
+                {ver.isLatestRelease && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-accent/[0.14] text-accent-text text-[10px] font-medium">
+                    {t("loaderLatest")}
                   </span>
-                  <span className="font-mono tabular-nums font-medium truncate">
-                    {ver.id}
-                  </span>
-                  {ver.isLatestRelease && (
-                    <span className="px-1.5 py-0.5 rounded-md bg-accent/[0.14] text-accent-text text-[10px] font-medium">
-                      {t("loaderLatest")}
-                    </span>
-                  )}
-                  <span className="ml-auto text-[11px] text-(color:--text-muted) tabular-nums shrink-0">
-                    {Number.isFinite(parsedDate)
-                      ? dateFormat.format(parsedDate)
-                      : ""}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                )}
+                <span className="ml-auto text-[11px] text-(color:--text-muted) tabular-nums shrink-0">
+                  {Number.isFinite(parsedDate)
+                    ? dateFormat.format(parsedDate)
+                    : ""}
+                </span>
+              </button>
+            );
+          })
         ) : (
-          <p className="p-4 text-center text-[13px] text-(color:--text-muted)">
+          <p className="py-5 text-center text-[12px] text-(color:--text-muted)">
             {busy ? t("loaderLoading") : t("nothingFound")}
           </p>
         )}
       </ScrollArea>
-    </InstancePickerDialog>
+    </div>
   );
 }

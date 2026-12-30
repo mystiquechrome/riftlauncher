@@ -5,7 +5,8 @@ import java.util.List;
 
 /**
  * Pure-Java skeletal evaluator that walks a {@link BbModel} hierarchy, evaluates
- * {@link BbAnimationPlayer} transforms, and emits platform-independent draw calls
+ * {@link AvatarAnimator} (State Machine + Molang + Springs + Triggers + Emotes + WASM)
+ * or stateless {@link BbAnimationPlayer} transforms, and emits platform-independent draw calls
  * anchored to each {@link VanillaBone} in Blockbench Y-up pixel space.
  */
 public final class SkeletonEvaluator {
@@ -27,14 +28,133 @@ public final class SkeletonEvaluator {
     private SkeletonEvaluator() {}
 
     /**
-     * Evaluates an entire {@link WardrobeAsset} for the given {@link PlayerSnapshot}.
-     *
-     * @param asset               compiled avatar or cosmetic asset
-     * @param snapshot            current player animation/gameplay snapshot
-     * @param manualAnimationName optional forced animation name (or null/blank for auto-state)
-     * @param animStartTimeSec    optional start time for manual/once animations (or 0 to use lifeTime)
-     * @param filterBone          optional single bone filter (e.g. {@link VanillaBone#RIGHT_ARM} for first-person hand!)
-     * @param out                 destination list of draw calls
+     * Stateful evaluation path powered by {@link AvatarAnimator} (smooth crossfades, bone masks,
+     * spring variables, reactive triggers, emotes, procedural bone expressions, and optional WASM hook).
+     */
+    public static void evaluate(
+            WardrobeAsset asset,
+            PlayerSnapshot snapshot,
+            AvatarAnimator animator,
+            String manualAnimationName,
+            VanillaBone filterBone,
+            List<EvaluatedDrawCall> out
+    ) {
+        if (asset == null || asset.model() == null) return;
+        if (animator == null) {
+            evaluate(asset, snapshot, manualAnimationName, 0.0, filterBone, out);
+            return;
+        }
+
+        BbModel model = asset.model();
+        boolean slim = snapshot != null && snapshot.slimArms();
+        VanillaBone fallbackBone = asset.manifest().resolveDefaultBone(asset.kind());
+        boolean localOrigin = asset.manifest().localOrigin();
+        float assetScale = asset.manifest().scale();
+        float offX = asset.manifest().offsetX();
+        float offY = asset.manifest().offsetY();
+        float offZ = asset.manifest().offsetZ();
+        int tintArgb = asset.manifest().tintArgb();
+
+        BbAnimationPlayer.BoneTransform delta = new BbAnimationPlayer.BoneTransform();
+
+        for (BbModel.BbNode root : model.roots()) {
+            evaluateNodeStateful(
+                    asset,
+                    root,
+                    null,
+                    null,
+                    fallbackBone,
+                    localOrigin,
+                    slim,
+                    assetScale,
+                    offX, offY, offZ,
+                    tintArgb,
+                    animator,
+                    manualAnimationName,
+                    filterBone,
+                    delta,
+                    out
+            );
+        }
+    }
+
+    private static void evaluateNodeStateful(
+            WardrobeAsset asset,
+            BbModel.BbNode node,
+            VanillaBone inheritedBone,
+            Mat4f parentMatrix,
+            VanillaBone fallbackBone,
+            boolean localOrigin,
+            boolean slim,
+            float assetScale,
+            float offX, float offY, float offZ,
+            int tintArgb,
+            AvatarAnimator animator,
+            String manualAnimationName,
+            VanillaBone filterBone,
+            BbAnimationPlayer.BoneTransform delta,
+            List<EvaluatedDrawCall> out
+    ) {
+        if (!node.visible()) return;
+
+        VanillaBone activeBone;
+        Mat4f current;
+
+        if (node.vanillaBone() != null) {
+            activeBone = node.vanillaBone();
+            current = createBoneBaseMatrix(activeBone, localOrigin, slim, assetScale, offX, offY, offZ);
+        } else if (inheritedBone != null && parentMatrix != null) {
+            activeBone = inheritedBone;
+            current = parentMatrix.copy();
+        } else {
+            activeBone = fallbackBone;
+            current = createBoneBaseMatrix(activeBone, localOrigin, slim, assetScale, offX, offY, offZ);
+        }
+
+        boolean visible = animator.evaluateBone(asset, node, activeBone, manualAnimationName, delta);
+        if (!visible) return;
+
+        float rx = node.rotX() + delta.rotX;
+        float ry = node.rotY() + delta.rotY;
+        float rz = node.rotZ() + delta.rotZ;
+        boolean hasTransform = rx != 0.0F || ry != 0.0F || rz != 0.0F
+                || delta.posX != 0.0F || delta.posY != 0.0F || delta.posZ != 0.0F
+                || delta.scaleX != 1.0F || delta.scaleY != 1.0F || delta.scaleZ != 1.0F;
+
+        if (hasTransform) {
+            current.translate(node.pivotX() + delta.posX, node.pivotY() + delta.posY, node.pivotZ() + delta.posZ);
+            current.rotateZYXDeg(rx, ry, rz);
+            current.scale(delta.scaleX, delta.scaleY, delta.scaleZ);
+            current.translate(-node.pivotX(), -node.pivotY(), -node.pivotZ());
+        }
+
+        if (!node.quads().isEmpty() && (filterBone == null || filterBone == activeBone)) {
+            out.add(new EvaluatedDrawCall(activeBone, current, node.quads(), tintArgb));
+        }
+
+        for (BbModel.BbNode child : node.children()) {
+            evaluateNodeStateful(
+                    asset,
+                    child,
+                    activeBone,
+                    current,
+                    fallbackBone,
+                    localOrigin,
+                    slim,
+                    assetScale,
+                    offX, offY, offZ,
+                    tintArgb,
+                    animator,
+                    manualAnimationName,
+                    filterBone,
+                    delta,
+                    out
+            );
+        }
+    }
+
+    /**
+     * Stateless evaluation path (used for static 3D gallery thumbnails and direct clip testing).
      */
     public static void evaluate(
             WardrobeAsset asset,
@@ -114,8 +234,6 @@ public final class SkeletonEvaluator {
         VanillaBone activeBone;
         Mat4f current;
 
-        // If this node explicitly declares a Figura vanilla bone binding, re-anchor its matrix
-        // to that vanilla bone's rest pivot (so nested Head inside Body still tracks Head!)
         if (node.vanillaBone() != null) {
             activeBone = node.vanillaBone();
             current = createBoneBaseMatrix(activeBone, localOrigin, slim, assetScale, offX, offY, offZ);
@@ -127,7 +245,6 @@ public final class SkeletonEvaluator {
             current = createBoneBaseMatrix(activeBone, localOrigin, slim, assetScale, offX, offY, offZ);
         }
 
-        // Sample animations for this bone
         delta.reset();
         if (primary != null) {
             BbAnimationPlayer.sampleBone(primary, node.uuid(), node.name(), primaryElapsed, snapshot, 1.0F, delta);
@@ -136,7 +253,6 @@ public final class SkeletonEvaluator {
             BbAnimationPlayer.sampleBone(additive, node.uuid(), node.name(), additiveElapsed, snapshot, 1.0F, delta);
         }
 
-        // Apply group pivot, rest rotation, animation position/rotation/scale in Blockbench Y-up space
         float rx = node.rotX() + delta.rotX;
         float ry = node.rotY() + delta.rotY;
         float rz = node.rotZ() + delta.rotZ;
@@ -196,7 +312,7 @@ public final class SkeletonEvaluator {
         return mat;
     }
 
-    /** Convenience overload returning a fresh list. */
+    /** Convenience overload returning a fresh list (stateless). */
     public static List<EvaluatedDrawCall> evaluate(
             WardrobeAsset asset,
             PlayerSnapshot snapshot,
@@ -205,6 +321,18 @@ public final class SkeletonEvaluator {
     ) {
         List<EvaluatedDrawCall> out = new ArrayList<>();
         evaluate(asset, snapshot, manualAnimationName, animStartTimeSec, null, out);
+        return out;
+    }
+
+    /** Convenience overload returning a fresh list (stateful). */
+    public static List<EvaluatedDrawCall> evaluate(
+            WardrobeAsset asset,
+            PlayerSnapshot snapshot,
+            AvatarAnimator animator,
+            String manualAnimationName
+    ) {
+        List<EvaluatedDrawCall> out = new ArrayList<>();
+        evaluate(asset, snapshot, animator, manualAnimationName, null, out);
         return out;
     }
 }

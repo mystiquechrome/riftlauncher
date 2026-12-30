@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { GamepadIcon } from "@solar-icons/react/linear/gamepad";
 import {
   AlertTriangle,
+  ChevronRight,
   Copy,
   FileCode2,
   Globe,
@@ -11,6 +13,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Sparkles,
   Trash2,
   Volume2,
   VolumeX,
@@ -43,7 +46,7 @@ import { useLauncherStore, useT } from "@/app/store";
 import { RangeSlider } from "@/shared/ui/RangeSlider";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
-import { INPUT_SM, SEARCH_INPUT_BASE, SEGMENT_TRACK_SURFACE, segmentTabClass } from "@/shared/ui/ui";
+import { INPUT_SM, SEGMENT_TRACK_SURFACE } from "@/shared/ui/ui";
 
 export interface MinecraftSettingsEditorProps {
   scope: "global" | "instance";
@@ -52,22 +55,37 @@ export interface MinecraftSettingsEditorProps {
    * In "instance" scope: raw options currently present in the instance's options.txt.
    */
   options: Record<string, string>;
-  /** Only provided in "instance" scope so we can show preset vs custom badges and effective sync values. */
+  /** Only provided in "instance" scope so we can show preset vs custom indicators and effective sync values. */
   globalPresetOptions?: Record<string, string>;
   /** Only provided in "instance" scope. */
   instanceMode?: McOptionsMode;
   /** Whether the instance has an options.txt file on disk yet. */
   fileExists?: boolean;
-  /** Optional card rendered at the top of the scrollable editor body so short screens never lose scroll height. */
-  topSlot?: ReactNode;
+  /** Optional title rendered at the top of the left sidebar (used in window-in-window modal). */
+  sidebarTitle?: string;
+  /** Optional heading id for dialog aria-labelledby accessibility. */
+  titleId?: string;
+  /** Optional muted context label shown next to the active section title (e.g. instance name). */
+  contextLabel?: string;
+  /** Optional compact control pinned to the bottom of the left sidebar (e.g. preset mode popover trigger). */
+  sidebarFooter?: ReactNode;
+  /** Optional extra control placed in the right-pane header before the close button. */
+  headerExtra?: ReactNode;
+  /** Optional close handler (renders the close X button inside the inspector chrome). */
+  onClose?: () => void;
+  /** Optional outer container classes (e.g. border/radius when used on a full-page view). */
+  className?: string;
   onSetOption: (key: string, value: string) => void;
   onRemoveOption: (key: string) => void;
 }
 
-const CATEGORIES: Array<{
-  id: McOptionCategory;
+type EditorCategory = "quick" | McOptionCategory;
+
+const NAV_CATEGORIES: Array<{
+  id: EditorCategory;
   icon: typeof Monitor;
 }> = [
+  { id: "quick", icon: Sparkles },
   { id: "video", icon: Monitor },
   { id: "audio", icon: Volume2 },
   { id: "controls", icon: Mouse },
@@ -75,6 +93,39 @@ const CATEGORIES: Array<{
   { id: "interface", icon: MessageSquare },
   { id: "raw", icon: FileCode2 },
 ];
+
+const QUICK_OPTION_KEYS = [
+  "fov",
+  "renderDistance",
+  "maxFps",
+  "gamma",
+  "soundCategory_master",
+  "mouseSensitivity",
+  "toggleSprint",
+  "enableVsync",
+  "autoJump",
+] as const;
+
+const QUICK_KEYBIND_KEYS = [
+  "key_key.sprint",
+  "key_key.sneak",
+  "key_key.swapOffhand",
+  "key_key.drop",
+  "key_key.inventory",
+  "key_key.togglePerspective",
+] as const;
+
+const HOTBAR_KEYS = new Set<string>([
+  "key_key.hotbar.1",
+  "key_key.hotbar.2",
+  "key_key.hotbar.3",
+  "key_key.hotbar.4",
+  "key_key.hotbar.5",
+  "key_key.hotbar.6",
+  "key_key.hotbar.7",
+  "key_key.hotbar.8",
+  "key_key.hotbar.9",
+]);
 
 const FOV_QUICK_PRESETS = [70, 80, 90, 100, 110];
 
@@ -86,6 +137,14 @@ const KEYBIND_GROUP_ORDER: McKeybindGroup[] = [
   "misc",
 ];
 
+const OPTION_BY_KEY = new Map<string, McOptionDef>(
+  MC_OPTIONS_CATALOG.map((def) => [def.key, def])
+);
+
+const KEYBIND_BY_KEY = new Map<string, McKeybindDef>(
+  MC_KEYBINDS_CATALOG.map((kb) => [kb.key, kb])
+);
+
 function getToggleValue(def: McOptionToggleDef, raw: string): boolean {
   if (def.fromRaw) return def.fromRaw(raw);
   return raw.trim().toLowerCase() === "true";
@@ -96,22 +155,56 @@ function formatToggleRaw(def: McOptionToggleDef, val: boolean): string {
   return val ? "true" : "false";
 }
 
+function isValueDifferentFromDefault(key: string, raw: string): boolean {
+  const opt = OPTION_BY_KEY.get(key);
+  if (opt) {
+    switch (opt.kind) {
+      case "slider":
+        return opt.fromRaw(raw) !== opt.fromRaw(opt.defaultRaw);
+      case "select": {
+        const cur = opt.normalizeRaw ? opt.normalizeRaw(raw) : raw.trim();
+        const def = opt.normalizeRaw
+          ? opt.normalizeRaw(opt.defaultRaw)
+          : opt.defaultRaw.trim();
+        return cur !== def;
+      }
+      case "toggle":
+        return getToggleValue(opt, raw) !== getToggleValue(opt, opt.defaultRaw);
+      case "language":
+        return raw.trim().toLowerCase() !== opt.defaultRaw.trim().toLowerCase();
+    }
+  }
+  const kb = KEYBIND_BY_KEY.get(key);
+  if (kb) {
+    return raw.trim() !== kb.defaultRaw.trim();
+  }
+  return true;
+}
+
 export function MinecraftSettingsEditor({
   scope,
   options,
   globalPresetOptions = {},
   instanceMode,
   fileExists = true,
-  topSlot,
+  sidebarTitle,
+  titleId,
+  contextLabel,
+  sidebarFooter,
+  headerExtra,
+  onClose,
+  className = "",
   onSetOption,
   onRemoveOption,
 }: MinecraftSettingsEditorProps) {
   const { t, lang } = useT();
   const pushToast = useLauncherStore((s) => s.pushToast);
 
-  const [activeCategory, setActiveCategory] = useState<McOptionCategory>("video");
+  const [activeCategory, setActiveCategory] = useState<EditorCategory>("quick");
   const [search, setSearch] = useState("");
   const [onlyConfigured, setOnlyConfigured] = useState(false);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const searchTarget = useLauncherStore((s) => s.searchTarget);
   useEffect(() => {
@@ -138,6 +231,24 @@ export function MinecraftSettingsEditor({
     }
     return options;
   }, [scope, instanceMode, options, globalPresetOptions]);
+
+  // Clear focused search input on Escape before modal Escape closes the window
+  useEffect(() => {
+    if (!search) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        document.activeElement === searchInputRef.current
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSearch("");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [search]);
 
   // Capture keyboard & mouse events when recording a keybind
   useEffect(() => {
@@ -186,9 +297,26 @@ export function MinecraftSettingsEditor({
     };
   }, [recordingKey, onSetOption]);
 
-  // Count active/configured entries per category
+  // Determine whether a key is meaningfully configured (in global: present in preset;
+  // in instance: synced from preset or customized away from vanilla default).
+  const isKeyHighlighted = (key: string): boolean => {
+    if (!Object.prototype.hasOwnProperty.call(effectiveOptions, key)) {
+      return false;
+    }
+    if (scope === "global") return true;
+    if (
+      instanceMode === "sync" &&
+      Object.prototype.hasOwnProperty.call(globalPresetOptions, key)
+    ) {
+      return true;
+    }
+    return isValueDifferentFromDefault(key, effectiveOptions[key] ?? "");
+  };
+
+  // Count highlighted/customized entries per category (raw shows total options.txt lines)
   const categoryCounts = useMemo(() => {
-    const counts: Record<McOptionCategory, number> = {
+    const counts: Record<EditorCategory, number> = {
+      quick: 0,
       video: 0,
       audio: 0,
       controls: 0,
@@ -199,15 +327,28 @@ export function MinecraftSettingsEditor({
     const keys = Object.keys(effectiveOptions);
     counts.raw = keys.length;
     for (const key of keys) {
+      if (!isKeyHighlighted(key)) continue;
       const cat = getOptionCategoryForKey(key);
       if (cat !== "raw") {
         counts[cat] += 1;
       }
     }
     return counts;
-  }, [effectiveOptions]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveOptions, scope, instanceMode, globalPresetOptions]);
 
-  const totalConfigured = Object.keys(effectiveOptions).length;
+  const totalConfigured = useMemo(() => {
+    if (scope === "global") return Object.keys(effectiveOptions).length;
+    return (
+      categoryCounts.video +
+      categoryCounts.audio +
+      categoryCounts.controls +
+      categoryCounts.keybinds +
+      categoryCounts.interface
+    );
+  }, [scope, effectiveOptions, categoryCounts]);
+
+  const rawTotalKeys = Object.keys(effectiveOptions).length;
 
   // Modded / custom keybinds present in effectiveOptions beyond vanilla
   const moddedKeybinds = useMemo(() => {
@@ -216,7 +357,7 @@ export function MinecraftSettingsEditor({
       .sort((a, b) => a.localeCompare(b));
   }, [effectiveOptions]);
 
-  // Keybind conflict detector (maps mcKey -> array of action labels)
+  // Keybind conflict detector (maps mcKey -> array of conflicting action labels)
   const keybindConflicts = useMemo(() => {
     const byBinding = new Map<string, Array<{ key: string; label: string }>>();
 
@@ -250,14 +391,12 @@ export function MinecraftSettingsEditor({
     return conflicts;
   }, [effectiveOptions, moddedKeybinds, lang]);
 
-  const isKeyConfigured = (key: string) =>
-    Object.prototype.hasOwnProperty.call(effectiveOptions, key);
+  const conflictCount = keybindConflicts.size;
 
-  const getKeyStatusBadge = (
-    key: string
-  ): "preset" | "custom" | null => {
-    const inEffective = isKeyConfigured(key);
-    if (!inEffective) return null;
+  const isKeyConfigured = (key: string) => isKeyHighlighted(key);
+
+  const getKeyStatus = (key: string): "preset" | "custom" | null => {
+    if (!isKeyHighlighted(key)) return null;
     if (scope === "global") return "preset";
 
     const inGlobal = Object.prototype.hasOwnProperty.call(
@@ -271,6 +410,19 @@ export function MinecraftSettingsEditor({
       return "preset";
     }
     return "custom";
+  };
+
+  const canResetKey = (key: string, defaultRaw?: string, isModKey = false) => {
+    if (!Object.prototype.hasOwnProperty.call(effectiveOptions, key)) {
+      return false;
+    }
+    if (scope === "global") return true;
+    const lockedBySync =
+      instanceMode === "sync" &&
+      Object.prototype.hasOwnProperty.call(globalPresetOptions, key);
+    if (lockedBySync) return false;
+    if (isModKey || defaultRaw === undefined) return true;
+    return isValueDifferentFromDefault(key, effectiveOptions[key] ?? "");
   };
 
   const query = search.trim().toLowerCase();
@@ -302,8 +454,10 @@ export function MinecraftSettingsEditor({
     );
   };
 
-  const categoryLabel = (id: McOptionCategory) => {
+  const categoryLabel = (id: EditorCategory) => {
     switch (id) {
+      case "quick":
+        return t("mcSettingsCatQuick");
       case "video":
         return t("mcSettingsCatVideo");
       case "audio":
@@ -319,92 +473,99 @@ export function MinecraftSettingsEditor({
     }
   };
 
-  const renderBadgeAndReset = (key: string, defaultRaw?: string) => {
-    const badge = getKeyStatusBadge(key);
-    const hasOverride = isKeyConfigured(key);
-    const canReset =
-      scope === "global"
-        ? hasOverride
-        : hasOverride &&
-          !(instanceMode === "sync" && Object.prototype.hasOwnProperty.call(globalPresetOptions, key)) &&
-          (defaultRaw === undefined || effectiveOptions[key] !== defaultRaw);
-
+  const renderStatusDot = (key: string) => {
+    const status = getKeyStatus(key);
+    if (!status) {
+      return (
+        <span
+          aria-hidden="true"
+          className="w-1.5 h-1.5 rounded-full shrink-0 opacity-0"
+        />
+      );
+    }
+    const isSyncedPreset = scope === "instance" && status === "preset";
     return (
-      <div className="flex items-center gap-1.5 shrink-0">
-        {badge === "preset" && (
-          <span className="h-4 px-1.5 rounded bg-accent/15 text-accent-text text-[9.5px] font-medium uppercase tracking-wide inline-flex items-center">
-            {t("mcSettingsPresetBadge")}
-          </span>
-        )}
-        {badge === "custom" && (
-          <span className="h-4 px-1.5 rounded bg-ink/[0.08] text-(color:--text-secondary) text-[9.5px] font-medium uppercase tracking-wide inline-flex items-center">
-            {t("mcSettingsCustomBadge")}
-          </span>
-        )}
-        {canReset && (
-          <button
-            type="button"
-            onClick={() => {
-              if (scope === "global") {
-                onRemoveOption(key);
-              } else if (defaultRaw !== undefined) {
-                onSetOption(key, defaultRaw);
-              } else {
-                onRemoveOption(key);
-              }
-            }}
-            title={
-              scope === "global"
-                ? t("mcSettingsRemoveFromPreset")
-                : t("mcSettingsResetDefault")
-            }
-            aria-label={
-              scope === "global"
-                ? t("mcSettingsRemoveFromPreset")
-                : t("mcSettingsResetDefault")
-            }
-            className="w-5 h-5 rounded-md flex items-center justify-center text-(color:--text-muted)/75 hover:text-(color:--text-primary) hover:bg-ink/[0.08] transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3 h-3" />
-          </button>
-        )}
-      </div>
+      <span
+        title={
+          status === "preset"
+            ? t("mcSettingsPresetBadge")
+            : t("mcSettingsCustomBadge")
+        }
+        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+          isSyncedPreset ? "bg-tone-success" : "bg-accent-text"
+        }`}
+      />
     );
   };
 
-  const renderSliderControl = (def: McOptionSliderDef, isAudioMixer = false) => {
+  const renderResetButton = (key: string, defaultRaw?: string) => {
+    if (!canResetKey(key, defaultRaw)) return null;
+    const title =
+      scope === "global"
+        ? t("mcSettingsRemoveFromPreset")
+        : t("mcSettingsResetDefault");
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          if (scope === "global") {
+            onRemoveOption(key);
+          } else if (defaultRaw !== undefined) {
+            onSetOption(key, defaultRaw);
+          } else {
+            onRemoveOption(key);
+          }
+        }}
+        title={title}
+        aria-label={title}
+        className="w-5 h-5 rounded-md flex items-center justify-center shrink-0 text-(color:--text-muted)/75 hover:text-(color:--text-primary) hover:bg-ink/[0.08] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
+      >
+        <RotateCcw className="w-3 h-3" />
+      </button>
+    );
+  };
+
+  const renderSliderRow = (def: McOptionSliderDef, isAudioMixer = false) => {
     const active = isKeyConfigured(def.key);
     const raw = effectiveOptions[def.key] ?? def.defaultRaw;
     const numericVal = def.fromRaw(raw);
     const isMuted = isAudioMixer && numericVal <= 0;
 
     return (
-      <div
-        key={def.key}
-        className={`rounded-xl border p-3 space-y-2 transition-colors ${
-          active
-            ? "bg-ink/[0.032] border-(--border-default)"
-            : "bg-ink/[0.018] border-(--border-subtle)"
-        } ${def.featured ? "@[640px]:col-span-2" : ""}`}
-      >
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            {isAudioMixer && (
+      <div key={def.key} className="group py-2.5 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            {isAudioMixer ? (
               <button
                 type="button"
                 onClick={() =>
                   onSetOption(
                     def.key,
-                    def.toRaw(isMuted ? (def.key === "soundCategory_master" ? 100 : 50) : 0)
+                    def.toRaw(
+                      isMuted
+                        ? def.key === "soundCategory_master"
+                          ? 100
+                          : 50
+                        : 0
+                    )
                   )
                 }
-                title={isMuted ? "Unmute" : "Mute"}
+                title={
+                  isMuted
+                    ? t("mcSettingsUnmuteAudio")
+                    : t("mcSettingsMuteAudio")
+                }
+                aria-label={
+                  isMuted
+                    ? t("mcSettingsUnmuteAudio")
+                    : t("mcSettingsMuteAudio")
+                }
                 className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                   isMuted
-                    ? "bg-ink/[0.04] text-(color:--text-muted)/75 hover:text-(color:--text-secondary)"
+                    ? "bg-ink/[0.04] text-(color:--text-muted)/70 hover:text-(color:--text-secondary)"
                     : active
-                      ? "bg-accent/15 text-accent-text hover:bg-accent/22"
-                      : "bg-ink/[0.05] text-(color:--text-secondary) hover:text-(color:--text-primary)"
+                      ? "bg-ink/[0.08] text-(color:--text-primary) hover:bg-ink/[0.13]"
+                      : "bg-ink/[0.04] text-(color:--text-muted) hover:text-(color:--text-primary)"
                 }`}
               >
                 {isMuted ? (
@@ -413,35 +574,48 @@ export function MinecraftSettingsEditor({
                   <Volume2 className="w-3.5 h-3.5" />
                 )}
               </button>
+            ) : (
+              renderStatusDot(def.key)
             )}
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                {active && !isAudioMixer && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-accent-text shrink-0" />
-                )}
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <span
-                  className={`text-[12.5px] font-medium truncate ${
-                    active ? "text-(color:--text-primary)" : "text-(color:--text-secondary)"
+                  className={`text-[12.5px] truncate ${
+                    active
+                      ? "text-(color:--text-primary) font-medium"
+                      : "text-(color:--text-secondary)"
                   }`}
                 >
                   {def.label[lang]}
                 </span>
+                {isAudioMixer && active && renderStatusDot(def.key)}
+                {renderResetButton(def.key, def.defaultRaw)}
               </div>
               {def.hint && (
-                <div className="text-[10.5px] text-(color:--text-muted)/75 truncate mt-0.5">
+                <div className="text-[11px] text-(color:--text-muted)/75 truncate mt-0.5">
                   {def.hint[lang]}
                 </div>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {renderBadgeAndReset(def.key, def.defaultRaw)}
+          <div className="flex items-center gap-3 shrink-0 ml-auto">
+            <div className="w-[126px] @[520px]:w-[164px] shrink-0">
+              <RangeSlider
+                min={def.min}
+                max={def.max}
+                step={def.step}
+                value={numericVal}
+                onChange={(val) => onSetOption(def.key, def.toRaw(val))}
+                ariaLabel={def.label[lang]}
+              />
+            </div>
             <span
-              className={`px-2 py-0.5 rounded-md text-[11.5px] font-semibold tabular-nums ${
+              className={`min-w-[74px] text-right text-[12px] font-mono tabular-nums shrink-0 ${
                 active
-                  ? "bg-ink/[0.08] text-(color:--text-primary)"
-                  : "bg-ink/[0.04] text-(color:--text-muted)"
+                  ? "text-(color:--text-primary) font-medium"
+                  : "text-(color:--text-muted)"
               }`}
             >
               {def.formatDisplay(numericVal, lang)}
@@ -449,45 +623,32 @@ export function MinecraftSettingsEditor({
           </div>
         </div>
 
-        <RangeSlider
-          min={def.min}
-          max={def.max}
-          step={def.step}
-          value={numericVal}
-          onChange={(val) => onSetOption(def.key, def.toRaw(val))}
-          ariaLabel={def.label[lang]}
-        />
-
         {def.key === "fov" && (
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <span className="text-[10.5px] text-(color:--text-muted)/70 tabular-nums">30°</span>
-            <div className="flex flex-wrap items-center justify-center gap-1">
-              {FOV_QUICK_PRESETS.map((deg) => {
-                const selected = numericVal === deg && active;
-                return (
-                  <button
-                    key={deg}
-                    type="button"
-                    onClick={() => onSetOption(def.key, def.toRaw(deg))}
-                    className={`h-5 px-2 rounded-md text-[10.5px] tabular-nums transition-colors cursor-pointer ${
-                      selected
-                        ? "bg-accent text-on-accent font-medium"
-                        : "bg-ink/[0.045] hover:bg-ink/[0.1] text-(color:--text-muted) hover:text-(color:--text-primary)"
-                    }`}
-                  >
-                    {deg}°
-                  </button>
-                );
-              })}
-            </div>
-            <span className="text-[10.5px] text-(color:--text-muted)/70 tabular-nums">110°</span>
+          <div className="flex items-center justify-end gap-1 -mt-0.5">
+            {FOV_QUICK_PRESETS.map((deg) => {
+              const selected = numericVal === deg;
+              return (
+                <button
+                  key={deg}
+                  type="button"
+                  onClick={() => onSetOption(def.key, def.toRaw(deg))}
+                  className={`h-5 px-2 rounded-md text-[10.5px] font-mono tabular-nums transition-colors cursor-pointer ${
+                    selected
+                      ? "bg-(--bg-selected) text-(color:--text-primary) font-medium shadow-[inset_0_1px_0_var(--bevel-subtle)]"
+                      : "text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06]"
+                  }`}
+                >
+                  {deg}°
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
     );
   };
 
-  const renderSelectControl = (def: McOptionSelectDef) => {
+  const renderSelectRow = (def: McOptionSelectDef) => {
     const active = isKeyConfigured(def.key);
     const raw = effectiveOptions[def.key] ?? def.defaultRaw;
     const normalized = def.normalizeRaw ? def.normalizeRaw(raw) : raw.trim();
@@ -495,36 +656,34 @@ export function MinecraftSettingsEditor({
     return (
       <div
         key={def.key}
-        className={`rounded-xl border p-3 flex flex-col justify-between gap-2.5 transition-colors ${
-          active
-            ? "bg-ink/[0.032] border-(--border-default)"
-            : "bg-ink/[0.018] border-(--border-subtle)"
-        }`}
+        className="group py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
       >
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              {active && (
-                <span className="w-1.5 h-1.5 rounded-full bg-accent-text shrink-0" />
-              )}
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          {renderStatusDot(def.key)}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
               <span
-                className={`text-[12.5px] font-medium truncate ${
-                  active ? "text-(color:--text-primary)" : "text-(color:--text-secondary)"
+                className={`text-[12.5px] truncate ${
+                  active
+                    ? "text-(color:--text-primary) font-medium"
+                    : "text-(color:--text-secondary)"
                 }`}
               >
                 {def.label[lang]}
               </span>
+              {renderResetButton(def.key, def.defaultRaw)}
             </div>
             {def.hint && (
-              <div className="text-[10.5px] text-(color:--text-muted)/75 truncate mt-0.5">
+              <div className="text-[11px] text-(color:--text-muted)/75 truncate mt-0.5">
                 {def.hint[lang]}
               </div>
             )}
           </div>
-          {renderBadgeAndReset(def.key, def.defaultRaw)}
         </div>
 
-        <div className={`flex items-center gap-0.5 ${SEGMENT_TRACK_SURFACE}`}>
+        <div
+          className={`inline-flex flex-wrap items-center gap-0.5 shrink-0 ml-auto ${SEGMENT_TRACK_SURFACE}`}
+        >
           {def.choices.map((choice) => {
             const isSelected = normalized === choice.value;
             return (
@@ -533,10 +692,10 @@ export function MinecraftSettingsEditor({
                 type="button"
                 onClick={() => onSetOption(def.key, choice.value)}
                 title={choice.label[lang]}
-                className={`flex-1 min-w-0 h-7 px-2 rounded-[9px] text-[11.5px] transition-colors cursor-pointer truncate ${
+                className={`h-6.5 px-2.5 rounded-[8px] text-[11.5px] leading-none transition-colors cursor-pointer whitespace-nowrap ${
                   isSelected
                     ? active
-                      ? "bg-(--bg-selected) text-(color:--text-primary) font-medium"
+                      ? "bg-(--bg-selected) text-(color:--text-primary) font-medium shadow-[inset_0_1px_0_var(--bevel-subtle)]"
                       : "bg-ink/[0.08] text-(color:--text-primary) font-medium"
                     : "text-(color:--text-muted) hover:text-(color:--text-primary)"
                 }`}
@@ -550,7 +709,7 @@ export function MinecraftSettingsEditor({
     );
   };
 
-  const renderToggleControl = (def: McOptionToggleDef) => {
+  const renderToggleRow = (def: McOptionToggleDef) => {
     const active = isKeyConfigured(def.key);
     const raw = effectiveOptions[def.key] ?? def.defaultRaw;
     const checked = getToggleValue(def, raw);
@@ -558,87 +717,69 @@ export function MinecraftSettingsEditor({
     return (
       <div
         key={def.key}
-        className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-3 transition-colors ${
-          active
-            ? "bg-ink/[0.032] border-(--border-default)"
-            : "bg-ink/[0.018] border-(--border-subtle)"
-        }`}
+        className="group py-2.5 flex items-center justify-between gap-4"
       >
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            {active && (
-              <span className="w-1.5 h-1.5 rounded-full bg-accent-text shrink-0" />
-            )}
-            <span
-              className={`text-[12.5px] font-medium truncate ${
-                active ? "text-(color:--text-primary)" : "text-(color:--text-secondary)"
-              }`}
-            >
-              {def.label[lang]}
-            </span>
-          </div>
-          {def.hint && (
-            <div className="text-[10.5px] text-(color:--text-muted)/75 truncate mt-0.5">
-              {def.hint[lang]}
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          {renderStatusDot(def.key)}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className={`text-[12.5px] truncate ${
+                  active
+                    ? "text-(color:--text-primary) font-medium"
+                    : "text-(color:--text-secondary)"
+                }`}
+              >
+                {def.label[lang]}
+              </span>
+              {renderResetButton(def.key, def.defaultRaw)}
             </div>
-          )}
+            {def.hint && (
+              <div className="text-[11px] text-(color:--text-muted)/75 truncate mt-0.5">
+                {def.hint[lang]}
+              </div>
+            )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {renderBadgeAndReset(def.key, def.defaultRaw)}
-          <Switch
-            checked={checked}
-            onChange={(val) => onSetOption(def.key, formatToggleRaw(def, val))}
-            ariaLabel={def.label[lang]}
-            tone={active ? "solid" : "subtle"}
-          />
-        </div>
+        <Switch
+          checked={checked}
+          onChange={(val) => onSetOption(def.key, formatToggleRaw(def, val))}
+          ariaLabel={def.label[lang]}
+          tone={active ? "solid" : "subtle"}
+        />
       </div>
     );
   };
 
-  const renderLanguageControl = (def: McOptionLanguageDef) => {
+  const renderLanguageRow = (def: McOptionLanguageDef) => {
     const active = isKeyConfigured(def.key);
     const currentVal = (effectiveOptions[def.key] ?? def.defaultRaw).trim();
 
     return (
-      <div
-        key={def.key}
-        className={`rounded-xl border p-3 space-y-2.5 @[640px]:col-span-2 transition-colors ${
-          active
-            ? "bg-ink/[0.032] border-(--border-default)"
-            : "bg-ink/[0.018] border-(--border-subtle)"
-        }`}
-      >
+      <div key={def.key} className="group py-3 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
+            {renderStatusDot(def.key)}
             <Globe className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                {active && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-accent-text shrink-0" />
-                )}
-                <span className="text-[12.5px] font-medium text-(color:--text-primary)">
-                  {def.label[lang]}
-                </span>
-              </div>
-              {def.hint && (
-                <div className="text-[10.5px] text-(color:--text-muted)/75 mt-0.5">
-                  {def.hint[lang]}
-                </div>
-              )}
-            </div>
+            <span
+              className={`text-[12.5px] truncate ${
+                active
+                  ? "text-(color:--text-primary) font-medium"
+                  : "text-(color:--text-secondary)"
+              }`}
+            >
+              {def.label[lang]}
+            </span>
+            {renderResetButton(def.key, def.defaultRaw)}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {renderBadgeAndReset(def.key, def.defaultRaw)}
-            <span className="px-2 py-0.5 rounded-md bg-ink/[0.06] text-[11px] font-mono text-(color:--text-primary)">
-              {currentVal}
-            </span>
-          </div>
+          <span className="px-2 py-0.5 rounded-md bg-ink/[0.06] text-[11px] font-mono text-(color:--text-primary) shrink-0">
+            {currentVal}
+          </span>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        <div className="pl-3.5 flex flex-wrap gap-1.5">
           {MC_LANGUAGE_PRESETS.map((lp) => {
             const selected = currentVal.toLowerCase() === lp.code;
             return (
@@ -646,12 +787,10 @@ export function MinecraftSettingsEditor({
                 key={lp.code}
                 type="button"
                 onClick={() => onSetOption(def.key, lp.code)}
-                className={`h-7 px-2.5 rounded-lg border text-[11.5px] transition-colors cursor-pointer ${
+                className={`h-6.5 px-2.5 rounded-lg border text-[11.5px] transition-colors cursor-pointer ${
                   selected
-                    ? active
-                      ? "bg-accent/18 border-accent/45 text-(color:--text-primary) font-medium"
-                      : "bg-ink/[0.09] border-(--border-default) text-(color:--text-primary) font-medium"
-                    : "bg-ink/[0.025] border-(--border-subtle) text-(color:--text-secondary) hover:bg-ink/[0.07] hover:text-(color:--text-primary)"
+                    ? "bg-(--bg-selected) border-(--border-default) text-(color:--text-primary) font-medium"
+                    : "bg-ink/[0.02] border-(--border-subtle) text-(color:--text-secondary) hover:bg-ink/[0.065] hover:text-(color:--text-primary)"
                 }`}
               >
                 {lp.label}
@@ -668,7 +807,7 @@ export function MinecraftSettingsEditor({
             onSetOption(def.key, clean);
             setCustomLangInput("");
           }}
-          className="flex items-center gap-1.5 pt-0.5"
+          className="pl-3.5 flex items-center gap-1.5"
         >
           <input
             type="text"
@@ -676,7 +815,7 @@ export function MinecraftSettingsEditor({
             onChange={(e) => setCustomLangInput(e.target.value)}
             placeholder={t("mcSettingsCustomLangPlaceholder")}
             spellCheck={false}
-            className="flex-1 max-w-[240px] h-7 px-2.5 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[11.5px] font-mono text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus:outline-none focus:border-(--border-strong)"
+            className="flex-1 max-w-[220px] h-7 px-2.5 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[11.5px] font-mono text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus:outline-none focus:border-(--border-strong)"
           />
           {customLangInput.trim() && (
             <button
@@ -694,13 +833,13 @@ export function MinecraftSettingsEditor({
   const renderOption = (def: McOptionDef, isAudioMixer = false) => {
     switch (def.kind) {
       case "slider":
-        return renderSliderControl(def, isAudioMixer);
+        return renderSliderRow(def, isAudioMixer);
       case "select":
-        return renderSelectControl(def);
+        return renderSelectRow(def);
       case "toggle":
-        return renderToggleControl(def);
+        return renderToggleRow(def);
       case "language":
-        return renderLanguageControl(def);
+        return renderLanguageRow(def);
     }
   };
 
@@ -716,103 +855,68 @@ export function MinecraftSettingsEditor({
     const isUnbound = !rawVal || rawVal === "key.keyboard.unknown";
     const conflicts = keybindConflicts.get(key);
     const hasConflict = Boolean(conflicts && conflicts.length > 0);
-    const badge = getKeyStatusBadge(key);
-    const canRemove =
-      scope === "global"
-        ? active
-        : isModKey
-          ? active && !(instanceMode === "sync" && Object.prototype.hasOwnProperty.call(globalPresetOptions, key))
-          : active &&
-            !(instanceMode === "sync" && Object.prototype.hasOwnProperty.call(globalPresetOptions, key)) &&
-            defaultRaw !== undefined &&
-            rawVal !== defaultRaw;
+    const canRemove = canResetKey(key, defaultRaw, isModKey);
 
     return (
       <div
         key={key}
-        className={`group rounded-xl border px-3 py-2 flex items-center justify-between gap-2.5 transition-colors ${
+        className={`group rounded-lg px-2 py-1.5 -mx-2 flex items-center justify-between gap-2 transition-colors ${
           isRecording
-            ? "bg-accent/[0.09] border-accent/45"
-            : active
-              ? "bg-ink/[0.032] border-(--border-default)"
-              : "bg-ink/[0.018] border-(--border-subtle)"
+            ? "bg-ink/[0.07]"
+            : "hover:bg-ink/[0.045]"
         }`}
       >
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 min-w-0">
-            {active && (
-              <span className="w-1.5 h-1.5 rounded-full bg-accent-text shrink-0" />
-            )}
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          {hasConflict ? (
             <span
-              className={`text-[12.5px] font-medium truncate ${
-                active ? "text-(color:--text-primary)" : "text-(color:--text-secondary)"
-              }`}
-              title={key}
-            >
-              {label}
-            </span>
-            {hasConflict && (
+              title={`${t("mcSettingsKeyConflict")}: ${conflicts!.join(", ")}`}
+              className="w-1.5 h-1.5 rounded-full bg-tone-warn shrink-0"
+            />
+          ) : (
+            renderStatusDot(key)
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
               <span
-                title={`${t("mcSettingsKeyConflict")}: ${conflicts!.join(", ")}`}
-                className="inline-flex items-center gap-1 px-1.5 h-4 rounded bg-amber-500/12 border border-amber-500/30 text-[9.5px] text-tone-warn shrink-0"
+                className={`text-[12.5px] truncate ${
+                  active || isModKey
+                    ? "text-(color:--text-primary)"
+                    : "text-(color:--text-secondary)"
+                }`}
+                title={key}
               >
-                <AlertTriangle className="w-2.5 h-2.5" />
+                {label}
               </span>
+              {hasConflict && (
+                <span
+                  title={`${t("mcSettingsKeyConflict")}: ${conflicts!.join(", ")}`}
+                  className="inline-flex items-center text-tone-warn shrink-0"
+                >
+                  <AlertTriangle className="w-3 h-3" />
+                </span>
+              )}
+            </div>
+            {isModKey && (
+              <div className="text-[10px] font-mono text-(color:--text-muted)/65 truncate">
+                {key}
+              </div>
             )}
           </div>
-          {isModKey && (
-            <div className="text-[10px] font-mono text-(color:--text-muted)/65 truncate mt-0.5">
-              {key}
-            </div>
-          )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {badge === "preset" && (
-            <span className="hidden @[500px]:inline-flex h-4 px-1.5 rounded bg-accent/15 text-accent-text text-[9.5px] font-medium uppercase tracking-wide items-center">
-              {t("mcSettingsPresetBadge")}
-            </span>
-          )}
-          {badge === "custom" && (
-            <span className="hidden @[500px]:inline-flex h-4 px-1.5 rounded bg-ink/[0.08] text-(color:--text-secondary) text-[9.5px] font-medium uppercase tracking-wide items-center">
-              {t("mcSettingsCustomBadge")}
-            </span>
-          )}
-
-          {/* Keycap recorder button */}
-          <button
-            type="button"
-            onClick={() => setRecordingKey(isRecording ? null : key)}
-            title={isRecording ? t("mcSettingsPressKeyHint") : rawVal}
-            className={`min-w-[82px] max-w-[164px] h-7 px-2.5 rounded-lg border text-[11.5px] font-mono truncate transition-all cursor-pointer btn-bevel-subtle ${
-              isRecording
-                ? "bg-accent text-on-accent border-transparent font-semibold animate-pulse"
-                : hasConflict
-                  ? "bg-amber-500/12 border-amber-500/30 text-tone-warn-strong hover:bg-amber-500/18"
-                  : isUnbound
-                    ? "bg-(--bg-recessed) border-(--border-subtle) text-(color:--text-muted)/75 hover:text-(color:--text-secondary) hover:border-(--border-default)"
-                    : active
-                      ? "bg-(--bg-selected) border-(--border-default) text-(color:--text-primary) hover:border-(--border-strong)"
-                      : "bg-(--bg-control) border-(--border-subtle) text-(color:--text-secondary) hover:bg-ink/[0.08] hover:text-(color:--text-primary)"
-            }`}
-          >
-            {isRecording ? t("mcSettingsPressKey") : formatMcKeyLabel(rawVal, lang)}
-          </button>
-
-          {/* Unbind button */}
+        <div className="flex items-center gap-1 shrink-0">
           {!isUnbound && !isRecording && (
             <button
               type="button"
               onClick={() => onSetOption(key, "key.keyboard.unknown")}
               title={t("mcSettingsUnbindKey")}
               aria-label={t("mcSettingsUnbindKey")}
-              className="w-6 h-6 rounded-md flex items-center justify-center text-(color:--text-muted)/70 hover:text-(color:--text-primary) hover:bg-ink/[0.08] opacity-60 group-hover:opacity-100 transition-all cursor-pointer"
+              className="w-6 h-6 rounded-md flex items-center justify-center text-(color:--text-muted)/70 hover:text-(color:--text-primary) hover:bg-ink/[0.08] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
             >
               <X className="w-3 h-3" />
             </button>
           )}
 
-          {/* Reset / remove button */}
           {canRemove && !isRecording && (
             <button
               type="button"
@@ -833,7 +937,7 @@ export function MinecraftSettingsEditor({
                   ? t("mcSettingsRemoveFromPreset")
                   : t("mcSettingsResetDefault")
               }
-              className="w-6 h-6 rounded-md flex items-center justify-center text-(color:--text-muted)/75 hover:text-(color:--text-primary) hover:bg-ink/[0.08] transition-colors cursor-pointer"
+              className="w-6 h-6 rounded-md flex items-center justify-center text-(color:--text-muted)/75 hover:text-(color:--text-primary) hover:bg-ink/[0.08] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
             >
               {isModKey ? (
                 <Trash2 className="w-3 h-3" />
@@ -842,6 +946,119 @@ export function MinecraftSettingsEditor({
               )}
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setRecordingKey(isRecording ? null : key)}
+            title={isRecording ? t("mcSettingsPressKeyHint") : rawVal}
+            className={`min-w-[70px] max-w-[144px] h-7 px-2.5 rounded-lg border text-[11.5px] font-mono truncate transition-all cursor-pointer btn-bevel-subtle ${
+              isRecording
+                ? "bg-accent text-on-accent border-transparent font-semibold animate-pulse"
+                : hasConflict
+                  ? "bg-amber-500/12 border-amber-500/35 text-tone-warn-strong hover:bg-amber-500/18"
+                  : isUnbound
+                    ? "bg-(--bg-recessed) border-(--border-subtle) text-(color:--text-muted)/70 hover:text-(color:--text-secondary) hover:border-(--border-default)"
+                    : active
+                      ? "bg-(--bg-selected) border-(--border-default) text-(color:--text-primary) hover:border-(--border-strong)"
+                      : "bg-(--bg-control) border-(--border-subtle) text-(color:--text-secondary) hover:bg-ink/[0.08] hover:text-(color:--text-primary)"
+            }`}
+          >
+            {isRecording
+              ? t("mcSettingsPressKey")
+              : formatMcKeyLabel(rawVal, lang)}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const hotbarKeybinds = useMemo(
+    () => MC_KEYBINDS_CATALOG.filter((kb) => HOTBAR_KEYS.has(kb.key)),
+    []
+  );
+
+  const anyHotbarResettable = useMemo(
+    () => hotbarKeybinds.some((kb) => canResetKey(kb.key, kb.defaultRaw)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [hotbarKeybinds, effectiveOptions, scope, instanceMode, globalPresetOptions]
+  );
+
+  const handleResetHotbar = () => {
+    for (const kb of hotbarKeybinds) {
+      if (!canResetKey(kb.key, kb.defaultRaw)) continue;
+      if (scope === "global") {
+        onRemoveOption(kb.key);
+      } else {
+        onSetOption(kb.key, kb.defaultRaw);
+      }
+    }
+  };
+
+  const renderHotbarStrip = () => {
+    const visibleSlots = onlyConfigured
+      ? hotbarKeybinds.filter((kb) => isKeyConfigured(kb.key))
+      : hotbarKeybinds;
+    if (visibleSlots.length === 0) return null;
+
+    return (
+      <div className="space-y-2 pb-3 border-b border-(--border-subtle)">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)/80">
+            {t("mcSettingsHotbarSlots")}
+          </span>
+          {anyHotbarResettable && (
+            <button
+              type="button"
+              onClick={handleResetHotbar}
+              className="text-[11px] text-(color:--text-muted) hover:text-(color:--text-primary) transition-colors cursor-pointer"
+            >
+              {t("mcSettingsResetHotbar")}
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-3 @[420px]:grid-cols-9 gap-1.5">
+          {hotbarKeybinds.map((kb, idx) => {
+            const active = isKeyConfigured(kb.key);
+            const rawVal = effectiveOptions[kb.key] ?? kb.defaultRaw;
+            const isRecording = recordingKey === kb.key;
+            const conflicts = keybindConflicts.get(kb.key);
+            const hasConflict = Boolean(conflicts && conflicts.length > 0);
+            const dimmed = onlyConfigured && !active;
+
+            return (
+              <button
+                key={kb.key}
+                type="button"
+                onClick={() => setRecordingKey(isRecording ? null : kb.key)}
+                title={
+                  isRecording
+                    ? t("mcSettingsPressKeyHint")
+                    : hasConflict
+                      ? `${kb.label[lang]}: ${formatMcKeyLabel(rawVal, lang)} (${t("mcSettingsKeyConflict")}: ${conflicts!.join(", ")})`
+                      : `${kb.label[lang]}: ${formatMcKeyLabel(rawVal, lang)}`
+                }
+                className={`rounded-[10px] border py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer min-w-0 ${
+                  dimmed ? "opacity-35" : ""
+                } ${
+                  isRecording
+                    ? "bg-accent text-on-accent border-transparent animate-pulse"
+                    : hasConflict
+                      ? "bg-amber-500/12 border-amber-500/35 text-tone-warn-strong hover:bg-amber-500/18"
+                      : active
+                        ? "bg-(--bg-selected) border-(--border-default) text-(color:--text-primary) hover:border-(--border-strong)"
+                        : "bg-(--bg-recessed) border-(--border-subtle) text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
+                }`}
+              >
+                <span className="text-[10px] font-mono opacity-55 leading-none">
+                  {idx + 1}
+                </span>
+                <span className="text-[11.5px] font-mono font-semibold truncate max-w-full leading-tight">
+                  {isRecording ? "…" : formatMcKeyLabel(rawVal, lang)}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
     );
@@ -878,7 +1095,7 @@ export function MinecraftSettingsEditor({
     }
   };
 
-  // Search results across all categories when user types in the search bar
+  // Search results across all categories
   const searchResults = useMemo(() => {
     if (!isSearching) return null;
     const matchedOptions = MC_OPTIONS_CATALOG.filter(matchesOptionSearch);
@@ -917,388 +1134,572 @@ export function MinecraftSettingsEditor({
         matchedModKeys.length +
         matchedExtraRaw.length,
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSearching, query, onlyConfigured, effectiveOptions, moddedKeybinds, lang]);
 
-  // Filtered options for current non-search category
+  // Quick essentials view data
+  const quickOptions = useMemo(() => {
+    const byKey = new Map(MC_OPTIONS_CATALOG.map((def) => [def.key, def]));
+    const list: McOptionDef[] = [];
+    for (const k of QUICK_OPTION_KEYS) {
+      const def = byKey.get(k);
+      if (def && (!onlyConfigured || isKeyConfigured(def.key))) {
+        list.push(def);
+      }
+    }
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onlyConfigured, effectiveOptions]);
+
+  const quickKeybinds = useMemo(() => {
+    const byKey = new Map(MC_KEYBINDS_CATALOG.map((kb) => [kb.key, kb]));
+    const list: McKeybindDef[] = [];
+    for (const k of QUICK_KEYBIND_KEYS) {
+      const kb = byKey.get(k);
+      if (kb && (!onlyConfigured || isKeyConfigured(kb.key))) {
+        list.push(kb);
+      }
+    }
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onlyConfigured, effectiveOptions]);
+
+  // Filtered options for current standard category
   const currentCategoryOptions = useMemo(() => {
-    if (activeCategory === "keybinds" || activeCategory === "raw") return [];
+    if (
+      activeCategory === "quick" ||
+      activeCategory === "keybinds" ||
+      activeCategory === "raw"
+    ) {
+      return [];
+    }
     return MC_OPTIONS_CATALOG.filter(
       (def) => def.category === activeCategory && matchesOptionSearch(def)
     );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCategory, onlyConfigured, effectiveOptions]);
 
   const rawSortedKeys = useMemo(() => {
     return Object.keys(effectiveOptions).sort((a, b) => a.localeCompare(b));
   }, [effectiveOptions]);
 
-  return (
-    <div className="flex-1 min-h-0 flex flex-col gap-3 mx-auto w-full max-w-[1160px]">
-      {/* Toolbar: Categories + Search + Configured filter */}
-      <div className="flex flex-col gap-2 shrink-0">
-        <div
-          data-smooth-reflow="flex"
-          className="flex flex-col items-center gap-2 @[1080px]:flex-row @[1080px]:items-center @[1080px]:justify-between @[1080px]:gap-2.5"
+  const renderEmptyFilteredState = () => (
+    <div className="py-12 text-center space-y-2">
+      <div className="text-[12.5px] text-(color:--text-muted)">
+        {t("mcSettingsNoMatches")}
+      </div>
+      {(onlyConfigured || isSearching) && (
+        <button
+          type="button"
+          onClick={() => {
+            setSearch("");
+            setOnlyConfigured(false);
+          }}
+          className="text-[11.5px] text-accent-text hover:underline cursor-pointer"
         >
-          {/* Category pill tabs */}
-          <div className={`w-full @[720px]:w-auto max-w-full min-w-0 grid grid-cols-3 @[720px]:inline-flex items-center ${SEGMENT_TRACK_SURFACE}`}>
-            {CATEGORIES.map((cat) => {
-              const Icon = cat.icon;
-              const isActive = !isSearching && activeCategory === cat.id;
-              const count = categoryCounts[cat.id];
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  title={categoryLabel(cat.id)}
-                  onClick={() => {
-                    setActiveCategory(cat.id);
-                    if (isSearching) setSearch("");
-                  }}
-                  className={`${segmentTabClass(isActive, "custom")} px-2 @[720px]:px-2.5 @[1080px]:px-2 @[1140px]:px-2.5 text-[11px] @[720px]:text-[11.5px] whitespace-nowrap min-w-0`}
-                >
-                  <Icon
-                    className={`hidden @[360px]:block w-3 h-3 @[720px]:w-3.5 @[720px]:h-3.5 shrink-0 ${
-                      isActive ? "text-accent-text" : "opacity-65"
-                    }`}
-                  />
-                  <span className="truncate">{categoryLabel(cat.id)}</span>
-                  {count > 0 && (
-                    <span
-                      className={`text-[10px] font-mono tabular-nums px-1 rounded shrink-0 ${
-                        isActive
-                          ? "bg-accent/20 text-accent-text"
-                          : "bg-ink/[0.06] text-(color:--text-muted)"
-                      }`}
-                    >
-                      {count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          {isSearching ? t("resetFilter") : t("mcSettingsFilterAll")}
+        </button>
+      )}
+    </div>
+  );
 
-          {/* Search & Configured filter */}
-          <div className="w-full max-w-[440px] @[1080px]:w-auto @[1080px]:max-w-none flex items-center justify-center @[1080px]:justify-end gap-1.5 shrink-0">
-            <div className="relative flex-1 min-w-0 @[1080px]:w-[208px] @[1140px]:w-[236px] @[1080px]:flex-initial">
-              <Search className="w-3.5 h-3.5 text-(color:--text-muted)/75 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t("mcSettingsSearchPlaceholder")}
-                className={`w-full ${SEARCH_INPUT_BASE} pl-8 pr-7 text-[12px]`}
-              />
-              {search && (
+  return (
+    <div className={`@container/editor flex-1 min-h-0 flex flex-col ${className}`}>
+      <div className="flex-1 min-h-0 flex flex-col @[640px]/editor:flex-row gap-2.5">
+        {/* Left floating sidebar island — mirrors VersionSidebar / SidebarShell */}
+        <aside className="w-full @[640px]/editor:w-[212px] @[640px]/editor:h-full shrink-0 rounded-2xl bg-(--bg-panel) panel-surface flex flex-col p-2.5 select-none overflow-hidden">
+          {sidebarTitle && (
+            <div className="h-8 px-1 mb-2 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <GamepadIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                <h2
+                  id={titleId}
+                  className="text-[13.5px] font-semibold tracking-tight text-(color:--text-primary) truncate"
+                >
+                  {sidebarTitle}
+                </h2>
+              </div>
+
+              {onClose && (
                 <button
                   type="button"
-                  onClick={() => setSearch("")}
-                  aria-label={t("clear")}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-(color:--text-muted)/75 hover:text-(color:--text-primary) cursor-pointer"
+                  onClick={onClose}
+                  title={`${t("close")} (Esc)`}
+                  aria-label={t("close")}
+                  className="@[640px]/editor:hidden w-7 h-7 rounded-lg text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.08] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-4 h-4" />
                 </button>
               )}
             </div>
+          )}
 
-            <button
-              type="button"
-              onClick={() => setOnlyConfigured((v) => !v)}
-              className={`h-9 px-2.5 rounded-xl border text-[11.5px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-                onlyConfigured
-                  ? "bg-accent/15 border-accent/35 text-accent-text"
-                  : "bg-(--bg-recessed) border-(--border-subtle) text-(color:--text-muted) hover:text-(color:--text-primary)"
-              }`}
-            >
-              <span>{t("mcSettingsFilterModified")}</span>
-              <span className="font-mono tabular-nums text-[10.5px] opacity-80">
-                {totalConfigured}
-              </span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Scrollable content body */}
-      <ScrollArea
-        className="flex-1 min-h-0"
-        viewportClassName="pr-2.5"
-        contentClassName="gap-3.5 pb-2"
-        trackInset={4}
-        fadeEdges
-      >
-        {topSlot}
-        {/* Helpful empty-state hint for instances without options.txt yet */}
-        {scope === "instance" && !fileExists && totalConfigured === 0 && (
-          <div className="rounded-xl bg-ink/[0.025] border border-(--border-subtle) px-3 py-2 text-[11.5px] text-(color:--text-muted)">
-            {t("mcSettingsEmptyFileHint")}
-          </div>
-        )}
-        {isSearching && searchResults ? (
-          searchResults.total === 0 ? (
-            <div className="py-12 text-center space-y-2">
-              <div className="text-[12.5px] text-(color:--text-muted)">
-                {t("mcSettingsNoMatches")}
-              </div>
+          {/* Recessed borderless search — mirrors SidebarSearchInput */}
+          <div className="h-8 rounded-xl bg-(--bg-recessed) px-2.5 flex items-center gap-1.5 mb-2 shrink-0">
+            <Search className="w-3.5 h-3.5 text-(color:--text-muted)/65 shrink-0 pointer-events-none" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t("mcSettingsSearchShort")}
+              className="flex-1 min-w-0 bg-transparent text-[12px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none"
+            />
+            {search && (
               <button
                 type="button"
                 onClick={() => {
                   setSearch("");
-                  setOnlyConfigured(false);
+                  searchInputRef.current?.focus();
                 }}
-                className="text-[11.5px] text-accent-text hover:underline cursor-pointer"
+                aria-label={t("clear")}
+                className="text-(color:--text-muted)/65 hover:text-(color:--text-primary) transition-colors cursor-pointer shrink-0"
               >
-                {t("resetFilter")}
+                <X className="w-3 h-3" />
               </button>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {searchResults.matchedOptions.length > 0 && (
-                <div data-smooth-reflow="grid" className="grid grid-cols-1 @[640px]:grid-cols-2 gap-2">
-                  {searchResults.matchedOptions.map((def) =>
-                    renderOption(def, def.category === "audio" && def.kind === "slider")
-                  )}
-                </div>
-              )}
+            )}
+          </div>
 
-              {(searchResults.matchedKeybinds.length > 0 ||
-                searchResults.matchedModKeys.length > 0) && (
-                <div className="space-y-2">
-                  <div className="text-[10.5px] font-medium uppercase tracking-wider text-(color:--text-muted)/80 px-0.5">
-                    {t("mcSettingsCatKeybinds")}
-                  </div>
-                  <div data-smooth-reflow="grid" className="grid grid-cols-1 @[720px]:grid-cols-2 gap-1.5">
-                    {searchResults.matchedKeybinds.map((kb) =>
-                      renderKeybindRow(kb.key, kb.label[lang], kb.defaultRaw, false)
-                    )}
-                    {searchResults.matchedModKeys.map((mk) =>
-                      renderKeybindRow(mk, formatModKeybindName(mk), undefined, true)
-                    )}
-                  </div>
-                </div>
-              )}
+          {/* Category nav — mirrors VersionSidebar rows */}
+          <nav className="flex @[640px]/editor:flex-col gap-1 overflow-x-auto @[640px]/editor:overflow-y-auto @[640px]/editor:flex-1 min-h-0">
+            {NAV_CATEGORIES.map((cat) => {
+              const Icon = cat.icon;
+              const isActive = !isSearching && activeCategory === cat.id;
+              const count = categoryCounts[cat.id];
+              const showConflictDot = cat.id === "keybinds" && conflictCount > 0;
 
-              {searchResults.matchedExtraRaw.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="text-[10.5px] font-medium uppercase tracking-wider text-(color:--text-muted)/80 px-0.5">
-                    options.txt
-                  </div>
-                  {searchResults.matchedExtraRaw.map((k) => (
-                    <div
-                      key={k}
-                      className="rounded-xl bg-ink/[0.025] border border-(--border-subtle) px-3 py-2 flex items-center gap-2"
-                    >
-                      <span className="text-[12px] font-mono text-(color:--text-secondary) truncate flex-1">
-                        {k}
-                      </span>
-                      <input
-                        type="text"
-                        value={effectiveOptions[k] ?? ""}
-                        onChange={(e) => onSetOption(k, e.target.value)}
-                        className="w-28 @[440px]:w-40 @[560px]:w-56 h-7 px-2 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[12px] font-mono text-(color:--text-primary) focus:outline-none focus:border-(--border-strong)"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => onRemoveOption(k)}
-                        aria-label={t("delete")}
-                        className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted)/75 hover:text-tone-danger-icon hover:bg-red-500/12 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )
-        ) : activeCategory === "video" ||
-          activeCategory === "controls" ||
-          activeCategory === "interface" ? (
-          currentCategoryOptions.length === 0 ? (
-            <div className="py-12 text-center space-y-2">
-              <div className="text-[12.5px] text-(color:--text-muted)">
-                {t("mcSettingsNoMatches")}
-              </div>
-              {onlyConfigured && (
-                <button
-                  type="button"
-                  onClick={() => setOnlyConfigured(false)}
-                  className="text-[11.5px] text-accent-text hover:underline cursor-pointer"
-                >
-                  {t("mcSettingsFilterAll")}
-                </button>
-              )}
-            </div>
-          ) : (
-            <div data-smooth-reflow="grid" className="grid grid-cols-1 @[640px]:grid-cols-2 gap-2">
-              {currentCategoryOptions.map((def) => renderOption(def, false))}
-            </div>
-          )
-        ) : activeCategory === "audio" ? (
-          currentCategoryOptions.length === 0 ? (
-            <div className="py-12 text-center space-y-2">
-              <div className="text-[12.5px] text-(color:--text-muted)">
-                {t("mcSettingsNoMatches")}
-              </div>
-              {onlyConfigured && (
-                <button
-                  type="button"
-                  onClick={() => setOnlyConfigured(false)}
-                  className="text-[11.5px] text-accent-text hover:underline cursor-pointer"
-                >
-                  {t("mcSettingsFilterAll")}
-                </button>
-              )}
-            </div>
-          ) : (
-            <div data-smooth-reflow="grid" className="grid grid-cols-1 @[640px]:grid-cols-2 gap-2">
-              {currentCategoryOptions.map((def) =>
-                renderOption(def, def.kind === "slider")
-              )}
-            </div>
-          )
-        ) : activeCategory === "keybinds" ? (
-          <div className="space-y-4">
-            {KEYBIND_GROUP_ORDER.map((group) => {
-              const items = MC_KEYBINDS_CATALOG.filter(
-                (kb) => kb.group === group && matchesKeybindSearch(kb)
-              );
-              if (items.length === 0) return null;
               return (
-                <div key={group} className="space-y-2">
-                  <div className="text-[10.5px] font-medium uppercase tracking-wider text-(color:--text-muted)/80 px-0.5">
-                    {MC_KEYBIND_GROUP_LABELS[group][lang]}
-                  </div>
-                  <div data-smooth-reflow="grid" className="grid grid-cols-1 @[720px]:grid-cols-2 gap-1.5">
-                    {items.map((kb) =>
-                      renderKeybindRow(kb.key, kb.label[lang], kb.defaultRaw, false)
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveCategory(cat.id);
+                    if (isSearching) setSearch("");
+                  }}
+                  className={`h-9 px-2.5 rounded-xl text-[12.5px] flex items-center justify-between gap-2 shrink-0 transition-all cursor-pointer select-none ${
+                    isActive
+                      ? "bg-(--bg-selected) text-(color:--text-primary) font-medium"
+                      : "text-(color:--text-secondary) hover:bg-ink/[0.05] hover:text-(color:--text-primary)"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive
+                          ? "text-(color:--text-primary)"
+                          : "text-(color:--text-muted)"
+                      }`}
+                    />
+                    <span className="truncate">{categoryLabel(cat.id)}</span>
+                  </span>
+
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    {showConflictDot && (
+                      <span
+                        aria-hidden="true"
+                        className="w-1.5 h-1.5 rounded-full bg-tone-warn"
+                      />
                     )}
-                  </div>
-                </div>
+                    {count > 0 && (
+                      <span className="text-[10.5px] font-mono tabular-nums text-(color:--text-muted)/75">
+                        {count}
+                      </span>
+                    )}
+                  </span>
+                </button>
               );
             })}
+          </nav>
 
-            {/* Modded & custom keybinds */}
-            <div className="space-y-2 pt-1 border-t border-(--border-subtle)">
-              <div className="flex items-center justify-between gap-2 px-0.5">
-                <span className="text-[10.5px] font-medium uppercase tracking-wider text-(color:--text-muted)/80">
-                  {t("mcSettingsModKeybinds")}
-                </span>
-                {moddedKeybinds.length > 0 && (
-                  <span className="text-[10.5px] font-mono tabular-nums text-(color:--text-muted)/70">
-                    {moddedKeybinds.length}
+          {/* Pinned sidebar footer — mirrors SidebarFooter */}
+          {sidebarFooter && (
+            <div className="mt-2 pt-2 border-t border-(--border-subtle) shrink-0">
+              {sidebarFooter}
+            </div>
+          )}
+        </aside>
+
+        {/* Right floating content island — mirrors App.tsx workspace panel */}
+        <section className="@container flex-1 min-w-0 min-h-0 rounded-2xl bg-(--bg-panel) panel-surface overflow-hidden flex flex-col">
+          {/* Compact section header */}
+          <div className="h-12 px-4 @[640px]/editor:px-5 border-b border-(--border-subtle) flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[13.5px] font-semibold tracking-tight text-(color:--text-primary) truncate">
+                {isSearching
+                  ? `${t("mcSettingsSearchResults")}: «${search.trim()}»`
+                  : categoryLabel(activeCategory)}
+              </span>
+              {contextLabel && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="hidden @[420px]:inline text-(color:--text-muted)/45 select-none shrink-0"
+                  >
+                    ·
                   </span>
+                  <span className="hidden @[420px]:inline text-[12px] text-(color:--text-muted) truncate">
+                    {contextLabel}
+                  </span>
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {headerExtra}
+
+              <button
+                type="button"
+                onClick={() => setOnlyConfigured((v) => !v)}
+                className={`h-7 px-2.5 rounded-lg border text-[11.5px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                  onlyConfigured
+                    ? "bg-(--bg-selected) border-(--border-default) text-(color:--text-primary)"
+                    : "bg-(--bg-control) border-(--border-subtle) text-(color:--text-muted) hover:text-(color:--text-primary) hover:border-(--border-default)"
+                }`}
+              >
+                <span>{t("mcSettingsFilterModified")}</span>
+                <span className="font-mono tabular-nums text-[10.5px] opacity-75">
+                  {totalConfigured}
+                </span>
+              </button>
+
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  title={`${t("close")} (Esc)`}
+                  aria-label={t("close")}
+                  className={`${
+                    sidebarTitle ? "hidden @[640px]/editor:flex" : "flex"
+                  } w-7 h-7 rounded-lg text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.08] items-center justify-center shrink-0 transition-colors cursor-pointer`}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Scrollable flat content body */}
+          <ScrollArea
+            className="flex-1 min-h-0"
+            viewportClassName="px-4 @[640px]/editor:px-5"
+            contentClassName="py-3 pb-6"
+            trackInsetTop={6}
+            trackInsetBottom={12}
+            fadeEdges
+          >
+            {scope === "instance" && !fileExists && rawTotalKeys === 0 && (
+            <div className="mb-3 rounded-xl bg-ink/[0.025] border border-(--border-subtle) px-3 py-2 text-[11.5px] text-(color:--text-muted) leading-snug">
+              {t("mcSettingsEmptyFileHint")}
+            </div>
+          )}
+
+          {isSearching && searchResults ? (
+            searchResults.total === 0 ? (
+              renderEmptyFilteredState()
+            ) : (
+              <div className="space-y-5">
+                {searchResults.matchedOptions.length > 0 && (
+                  <div className="divide-y divide-(--border-subtle)">
+                    {searchResults.matchedOptions.map((def) =>
+                      renderOption(
+                        def,
+                        def.category === "audio" && def.kind === "slider"
+                      )
+                    )}
+                  </div>
+                )}
+
+                {(searchResults.matchedKeybinds.length > 0 ||
+                  searchResults.matchedModKeys.length > 0) && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)/80">
+                      {t("mcSettingsCatKeybinds")}
+                    </div>
+                    <div className="grid grid-cols-1 @[540px]:grid-cols-2 gap-x-6 gap-y-0.5">
+                      {searchResults.matchedKeybinds.map((kb) =>
+                        renderKeybindRow(
+                          kb.key,
+                          kb.label[lang],
+                          kb.defaultRaw,
+                          false
+                        )
+                      )}
+                      {searchResults.matchedModKeys.map((mk) =>
+                        renderKeybindRow(
+                          mk,
+                          formatModKeybindName(mk),
+                          undefined,
+                          true
+                        )
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {searchResults.matchedExtraRaw.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)/80">
+                      options.txt
+                    </div>
+                    <div className="rounded-xl bg-(--bg-recessed)/55 border border-(--border-subtle) divide-y divide-(--border-subtle) overflow-hidden">
+                      {searchResults.matchedExtraRaw.map((k) => (
+                        <div
+                          key={k}
+                          className="px-3 py-1.5 flex items-center gap-2"
+                        >
+                          <span className="text-[12px] font-mono text-(color:--text-secondary) truncate flex-1">
+                            {k}
+                          </span>
+                          <input
+                            type="text"
+                            value={effectiveOptions[k] ?? ""}
+                            onChange={(e) => onSetOption(k, e.target.value)}
+                            className="w-28 @[440px]:w-40 @[560px]:w-48 h-7 px-2 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[12px] font-mono text-(color:--text-primary) focus:outline-none focus:border-(--border-strong)"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => onRemoveOption(k)}
+                            aria-label={t("delete")}
+                            className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted)/75 hover:text-tone-danger-icon hover:bg-red-500/12 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 )}
               </div>
+            )
+          ) : activeCategory === "quick" ? (
+            quickOptions.length === 0 && quickKeybinds.length === 0 ? (
+              renderEmptyFilteredState()
+            ) : (
+              <div className="space-y-5">
+                {quickOptions.length > 0 && (
+                  <div>
+                    <div className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)/80 mb-1">
+                      {t("mcSettingsQuickOptions")}
+                    </div>
+                    <div className="divide-y divide-(--border-subtle)">
+                      {quickOptions.map((def) =>
+                        renderOption(
+                          def,
+                          def.category === "audio" && def.kind === "slider"
+                        )
+                      )}
+                    </div>
+                  </div>
+                )}
 
-              {moddedKeybinds.length > 0 && (
-                <div data-smooth-reflow="grid" className="grid grid-cols-1 @[720px]:grid-cols-2 gap-1.5">
-                  {moddedKeybinds.map((mk) =>
-                    renderKeybindRow(mk, formatModKeybindName(mk), undefined, true)
-                  )}
+                {quickKeybinds.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-(--border-subtle)">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)/80">
+                        {t("mcSettingsQuickKeybinds")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveCategory("keybinds")}
+                        className="inline-flex items-center gap-0.5 text-[11.5px] text-(color:--text-muted) hover:text-(color:--text-primary) transition-colors cursor-pointer"
+                      >
+                        <span>{t("mcSettingsAllKeybinds")}</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 @[540px]:grid-cols-2 gap-x-6 gap-y-0.5">
+                      {quickKeybinds.map((kb) =>
+                        renderKeybindRow(
+                          kb.key,
+                          kb.label[lang],
+                          kb.defaultRaw,
+                          false
+                        )
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          ) : activeCategory === "video" ||
+            activeCategory === "controls" ||
+            activeCategory === "interface" ? (
+            currentCategoryOptions.length === 0 ? (
+              renderEmptyFilteredState()
+            ) : (
+              <div className="divide-y divide-(--border-subtle)">
+                {currentCategoryOptions.map((def) => renderOption(def, false))}
+              </div>
+            )
+          ) : activeCategory === "audio" ? (
+            currentCategoryOptions.length === 0 ? (
+              renderEmptyFilteredState()
+            ) : (
+              <div className="divide-y divide-(--border-subtle)">
+                {currentCategoryOptions.map((def) =>
+                  renderOption(def, def.kind === "slider")
+                )}
+              </div>
+            )
+          ) : activeCategory === "keybinds" ? (
+            <div className="space-y-4">
+              {conflictCount > 0 && (
+                <div className="rounded-xl bg-amber-500/[0.08] border border-amber-500/25 px-3 py-2 flex items-center gap-2 text-[11.5px] text-tone-warn">
+                  <AlertTriangle className="w-3.5 h-3.5 text-tone-warn-icon shrink-0" />
+                  <span>
+                    {t("mcSettingsConflictsSummary")} ({conflictCount})
+                  </span>
                 </div>
               )}
 
+              {renderHotbarStrip()}
+
+              {KEYBIND_GROUP_ORDER.map((group) => {
+                const items = MC_KEYBINDS_CATALOG.filter(
+                  (kb) =>
+                    kb.group === group &&
+                    !HOTBAR_KEYS.has(kb.key) &&
+                    matchesKeybindSearch(kb)
+                );
+                if (items.length === 0) return null;
+                return (
+                  <div key={group} className="space-y-1">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)/80">
+                      {MC_KEYBIND_GROUP_LABELS[group][lang]}
+                    </div>
+                    <div className="grid grid-cols-1 @[540px]:grid-cols-2 gap-x-6 gap-y-0.5">
+                      {items.map((kb) =>
+                        renderKeybindRow(
+                          kb.key,
+                          kb.label[lang],
+                          kb.defaultRaw,
+                          false
+                        )
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Modded & custom keybinds */}
+              <div className="space-y-2 pt-3 border-t border-(--border-subtle)">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-(color:--text-muted)/80">
+                    {t("mcSettingsModKeybinds")}
+                  </span>
+                  {moddedKeybinds.length > 0 && (
+                    <span className="text-[10.5px] font-mono tabular-nums text-(color:--text-muted)/70">
+                      {moddedKeybinds.length}
+                    </span>
+                  )}
+                </div>
+
+                {moddedKeybinds.length > 0 && (
+                  <div className="grid grid-cols-1 @[540px]:grid-cols-2 gap-x-6 gap-y-0.5">
+                    {moddedKeybinds.map((mk) =>
+                      renderKeybindRow(
+                        mk,
+                        formatModKeybindName(mk),
+                        undefined,
+                        true
+                      )
+                    )}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={handleAddCustomKeybind}
+                  className="flex items-center gap-2 pt-1"
+                >
+                  <input
+                    type="text"
+                    value={newModKeyName}
+                    onChange={(e) => setNewModKeyName(e.target.value)}
+                    placeholder={t("mcSettingsAddCustomKeyPlaceholder")}
+                    spellCheck={false}
+                    className={`flex-1 min-w-0 ${INPUT_SM} font-mono`}
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newModKeyName.trim()}
+                    className="h-8 px-3 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) disabled:opacity-40 border border-(--border-subtle) text-[12px] leading-none text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{t("mcSettingsAddCustomKeybind")}</span>
+                  </button>
+                </form>
+              </div>
+            </div>
+          ) : (
+            /* Raw options.txt inspector */
+            <div className="space-y-3">
               <form
-                onSubmit={handleAddCustomKeybind}
-                className="flex items-center gap-2 pt-1"
+                onSubmit={handleAddRawOption}
+                className="flex flex-wrap items-center gap-2"
               >
                 <input
                   type="text"
-                  value={newModKeyName}
-                  onChange={(e) => setNewModKeyName(e.target.value)}
-                  placeholder={t("mcSettingsAddCustomKeyPlaceholder")}
+                  value={rawNewKey}
+                  onChange={(e) => setRawNewKey(e.target.value)}
+                  placeholder={t("mcSettingsRawKeyPlaceholder")}
                   spellCheck={false}
-                  className={`flex-1 min-w-0 ${INPUT_SM} font-mono`}
+                  className="flex-1 min-w-[130px] h-8 px-2.5 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) text-[12px] font-mono text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus:outline-none focus:border-(--border-strong)"
+                />
+                <span className="text-(color:--text-muted)/65 font-mono">:</span>
+                <input
+                  type="text"
+                  value={rawNewVal}
+                  onChange={(e) => setRawNewVal(e.target.value)}
+                  placeholder={t("mcSettingsRawValPlaceholder")}
+                  spellCheck={false}
+                  className="flex-1 min-w-[110px] h-8 px-2.5 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) text-[12px] font-mono text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus:outline-none focus:border-(--border-strong)"
                 />
                 <button
                   type="submit"
-                  disabled={!newModKeyName.trim()}
-                  className="h-8 px-3 rounded-xl bg-ink/[0.06] hover:bg-ink/[0.11] disabled:opacity-40 border border-(--border-subtle) text-[12px] leading-none text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  disabled={!rawNewKey.trim() || rawNewKey.includes(":")}
+                  className="h-8 px-3 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) disabled:opacity-40 border border-(--border-subtle) text-[12px] leading-none font-medium text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>{t("mcSettingsAddCustomKeybind")}</span>
+                  <span>{t("mcSettingsAddBtn")}</span>
                 </button>
+                {rawSortedKeys.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyOptionsTxt()}
+                    className="h-8 px-2.5 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{t("mcSettingsCopyOptionsTxt")}</span>
+                  </button>
+                )}
               </form>
-            </div>
-          </div>
-        ) : (
-          /* Raw options.txt inspector */
-          <div className="space-y-3">
-            {/* Add raw key-value pair */}
-            <form
-              onSubmit={handleAddRawOption}
-              className="rounded-xl bg-ink/[0.025] border border-(--border-subtle) p-3 flex flex-wrap items-center gap-2"
-            >
-              <input
-                type="text"
-                value={rawNewKey}
-                onChange={(e) => setRawNewKey(e.target.value)}
-                placeholder={t("mcSettingsRawKeyPlaceholder")}
-                spellCheck={false}
-                className="flex-1 min-w-[140px] h-8 px-2.5 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) text-[12px] font-mono text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus:outline-none focus:border-(--border-strong)"
-              />
-              <span className="text-(color:--text-muted)/65 font-mono">:</span>
-              <input
-                type="text"
-                value={rawNewVal}
-                onChange={(e) => setRawNewVal(e.target.value)}
-                placeholder={t("mcSettingsRawValPlaceholder")}
-                spellCheck={false}
-                className="flex-1 min-w-[120px] h-8 px-2.5 rounded-xl bg-(--bg-recessed) border border-(--border-subtle) text-[12px] font-mono text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 focus:outline-none focus:border-(--border-strong)"
-              />
-              <button
-                type="submit"
-                disabled={!rawNewKey.trim() || rawNewKey.includes(":")}
-                className="h-8 px-3 rounded-xl bg-ink/[0.08] hover:bg-ink/[0.14] disabled:opacity-40 text-[12px] leading-none font-medium text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{t("mcSettingsAddBtn")}</span>
-              </button>
-              {rawSortedKeys.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => void handleCopyOptionsTxt()}
-                  className="h-8 px-2.5 rounded-xl bg-ink/[0.045] hover:bg-ink/[0.09] border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>{t("mcSettingsCopyOptionsTxt")}</span>
-                </button>
-              )}
-            </form>
 
-            {rawSortedKeys.length === 0 ? (
-              <div className="py-10 text-center space-y-1.5">
-                <div className="text-[13px] font-medium text-(color:--text-secondary)">
-                  {t("mcSettingsEmptyPresetTitle")}
+              {rawSortedKeys.length === 0 ? (
+                <div className="py-10 text-center space-y-1.5">
+                  <div className="text-[13px] font-medium text-(color:--text-secondary)">
+                    {t("mcSettingsEmptyPresetTitle")}
+                  </div>
+                  <p className="text-[11.5px] text-(color:--text-muted)/80 max-w-[360px] mx-auto leading-relaxed">
+                    {t("mcSettingsEmptyPresetHint")}
+                  </p>
                 </div>
-                <p className="text-[11.5px] text-(color:--text-muted)/80 max-w-[360px] mx-auto leading-relaxed">
-                  {t("mcSettingsEmptyPresetHint")}
-                </p>
-              </div>
-            ) : (
-              <div className="rounded-xl bg-ink/[0.02] border border-(--border-subtle) divide-y divide-(--border-subtle) overflow-hidden">
-                {rawSortedKeys.map((key) => {
-                  const badge = getKeyStatusBadge(key);
-                  return (
+              ) : (
+                <div className="rounded-xl bg-(--bg-recessed)/55 border border-(--border-subtle) divide-y divide-(--border-subtle) overflow-hidden">
+                  {rawSortedKeys.map((key) => (
                     <div
                       key={key}
-                      className="px-3 py-1.5 flex items-center gap-2 hover:bg-ink/[0.02] transition-colors"
+                      className="px-3 py-1.5 flex items-center gap-2 hover:bg-ink/[0.025] transition-colors"
                     >
+                      {renderStatusDot(key)}
                       <span className="text-[12px] font-mono text-(color:--text-secondary) truncate flex-1 select-text">
                         {key}
                       </span>
-                      {badge === "preset" && scope === "instance" && (
-                        <span className="h-4 px-1.5 rounded bg-accent/15 text-accent-text text-[9.5px] font-medium uppercase tracking-wide inline-flex items-center shrink-0">
-                          {t("mcSettingsPresetBadge")}
-                        </span>
-                      )}
                       <input
                         type="text"
                         value={effectiveOptions[key] ?? ""}
                         onChange={(e) => onSetOption(key, e.target.value)}
                         spellCheck={false}
-                        className="w-28 @[440px]:w-40 @[560px]:w-56 h-7 px-2 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[12px] font-mono text-(color:--text-primary) focus:outline-none focus:border-(--border-strong) transition-colors"
+                        className="w-28 @[440px]:w-40 @[560px]:w-48 h-7 px-2 rounded-lg bg-(--bg-recessed) border border-(--border-subtle) text-[12px] font-mono text-(color:--text-primary) focus:outline-none focus:border-(--border-strong) transition-colors"
                       />
                       <button
                         type="button"
@@ -1314,13 +1715,14 @@ export function MinecraftSettingsEditor({
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-      </ScrollArea>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </ScrollArea>
+        </section>
+      </div>
     </div>
   );
 }

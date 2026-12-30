@@ -1,3 +1,4 @@
+import { scrollBehavior } from "@/shared/motion";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Plane2Icon } from "@solar-icons/react/linear/plane-2";
@@ -21,7 +22,6 @@ import {
   Video,
   X,
 } from "@/shared/ui/icons";
-import { riftApi } from "@/shared/api/rift";
 import type { Account, Instance } from "@/shared/types";
 import { formatFileSize } from "@/shared/i18n";
 import { ChatMessageList, type MsgContextMenu } from "./ChatMessageList";
@@ -29,6 +29,7 @@ import { useLauncherStore, useT } from "@/app/store";
 import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
 import { ImageLightbox, type LightboxImageItem } from "@/shared/ui/ImageLightbox";
 import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
+import { LOADER_VISUALS } from "@/shared/ui/LoaderIcon";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { isZoomTransitionActive, subscribeZoomSettled } from "@/shared/zoom";
 import { ShareToFriendModal } from "@/features/players/ShareToFriendPopover";
@@ -56,6 +57,8 @@ import {
   readClipboardImageFilesFallback,
 } from "@/features/players/clipboardMedia";
 import { useSocialStore } from "@/features/players/socialStore";
+import { collectLocalPackContent } from "@/features/players/sharedPackSync";
+import { formatModCount } from "@/features/players/socialText";
 import { useInstanceDragStore } from "@/app/instanceDrag";
 import {
   formatShortRelativeTime,
@@ -65,6 +68,8 @@ import type {
   MediaVideo,
   SharedModpack,
 } from "@/features/players/types";
+import type { RecordedAudioResult } from "./audioUtils";
+import { VoiceMicButton, VoiceRecorderBar } from "./VoiceRecorderBar";
 
 const PASTE_SHORTCUT =
   typeof navigator !== "undefined" && /Mac/i.test(navigator.platform) ? "⌘V" : "Ctrl+V";
@@ -150,6 +155,7 @@ export function PlayerChatPanel({
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [packPickerOpen, setPackPickerOpen] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [voiceRecording, setVoiceRecording] = useState(false);
   const [chatDragOver, setChatDragOver] = useState(false);
   const [attachmentsTab, setAttachmentsTab] = useState<"packs" | "media">("packs");
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
@@ -283,7 +289,6 @@ export function PlayerChatPanel({
     }
     lastScrollTopRef.current = vp.scrollTop;
     let lastBottom = vp.scrollHeight - vp.clientHeight;
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
     const onScroll = () => {
       const dist = vp.scrollHeight - vp.scrollTop - vp.clientHeight;
@@ -322,7 +327,7 @@ export function PlayerChatPanel({
       }
       const bottom = vp.scrollHeight - vp.clientHeight;
       if (stickToBottomRef.current && bottom !== lastBottom) {
-        vp.scrollTo({ top: bottom, behavior: reducedMotion.matches ? "instant" : "smooth" });
+        vp.scrollTo({ top: bottom, behavior: scrollBehavior() });
       }
       lastBottom = bottom;
     });
@@ -533,7 +538,7 @@ export function PlayerChatPanel({
             `[data-message-id="${CSS.escape(messageId)}"]`
           );
           if (el) {
-            el.scrollIntoView({ behavior: "smooth", block: "center" });
+            el.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
             setHighlightedMsgId(messageId);
             window.setTimeout(() => {
               setHighlightedMsgId((cur) => (cur === messageId ? null : cur));
@@ -578,23 +583,18 @@ export function PlayerChatPanel({
     }
     setStagingPackId(inst.id);
     try {
-      let modNames: Array<{ name: string; version: string; slug?: string }> = [];
-      try {
-        const mods = await riftApi.listInstanceMods(inst.id);
-        modNames = mods.map((m) => ({
-          name: m.displayName,
-          version: m.version ?? "1.0",
-          slug: m.projectId ?? undefined,
-        }));
-      } catch {
-        modNames = [];
-      }
+      const content = await collectLocalPackContent(inst.id);
       // Wait for real DB pack UUID before staging so sharedPackId is never a stale temp ID
       const pack = await publishLocalInstanceAsync(
         inst,
-        modNames.length,
-        modNames,
-        "private"
+        content.mods.length,
+        content.mods,
+        "private",
+        undefined,
+        {
+          resourcepacks: content.resourcepacks,
+          shaderpacks: content.shaderpacks,
+        }
       );
       handleStagePack(pack);
     } catch (err) {
@@ -835,6 +835,80 @@ export function PlayerChatPanel({
   const replyTarget = replyToId
     ? thread.find((m) => m.id === replyToId) ?? null
     : null;
+  const handleSendVoiceMessage = useCallback(
+    async (
+      recorded: RecordedAudioResult,
+      transcript: string | null,
+      transcriptLang: string | null
+    ) => {
+      const localUrl = URL.createObjectURL(recorded.blob);
+      let finalUrl = localUrl;
+      let localOnly = false;
+
+      if (authToken) {
+        try {
+          const uploaded = await riftBackendApi.uploadMediaFile(
+            authToken,
+            recorded.file
+          );
+          finalUrl = uploaded.mediaUrl;
+        } catch (err) {
+          localOnly = true;
+          const detail = err instanceof Error ? err.message : String(err);
+          pushToast(
+            lang === "ru"
+              ? `сервер пока не принимает аудио (${detail}) — сохранено локально`
+              : `server rejected audio upload (${detail}) — kept locally`,
+            "neutral"
+          );
+        }
+      }
+
+      const voiceMeta = {
+        url: finalUrl,
+        fileName: recorded.file.name,
+        mimeType: recorded.mimeType,
+        sizeBytes: recorded.file.size,
+        durationSec: recorded.durationSec,
+        waveform: recorded.waveform,
+        transcript,
+        transcriptLang,
+      };
+
+      if (localOnly) {
+        const localId = `msg_voice_local_${Date.now()}`;
+        useSocialStore.setState((state) => ({
+          messages: [
+            ...state.messages,
+            {
+              id: localId,
+              peerId,
+              senderId: "me",
+              text: "",
+              createdAt: new Date().toISOString(),
+              read: false,
+              replyToId: replyToId ?? null,
+              voiceUrl: localUrl,
+              voiceMeta,
+            },
+          ],
+        }));
+      } else {
+        sendMessage({
+          peerId,
+          text: "",
+          replyToId,
+          voiceUrl: finalUrl,
+          voiceMeta,
+          lang,
+        });
+      }
+      setReplyToId(null);
+      setVoiceRecording(false);
+    },
+    [authToken, lang, peerId, pushToast, replyToId, sendMessage]
+  );
+
   const canSubmit =
     videoUploadProgress === null &&
     stagingPackId === null &&
@@ -961,9 +1035,11 @@ export function PlayerChatPanel({
           </div>
 
           <ScrollArea
-            className="flex-1 min-h-0"
-            viewportClassName="pr-1.5"
+            className="flex-1 min-h-0 -mx-4"
+            viewportClassName="px-4"
             contentClassName="gap-2 py-1"
+            trackInsetTop={6}
+            trackInsetBottom={8}
             fadeEdges
           >
             {attachmentsTab === "packs" ? (
@@ -990,7 +1066,7 @@ export function PlayerChatPanel({
                   return (
                     <div
                       key={msg.clientKey ?? msg.id}
-                      className="rounded-2xl bg-ink/[0.025] border border-(--border-subtle) p-3 flex flex-wrap items-center justify-between gap-3"
+                      className="rounded-2xl bg-ink/[0.03] p-3 flex flex-wrap items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <InstanceAvatar
@@ -1012,8 +1088,7 @@ export function PlayerChatPanel({
                             </span>
                           </div>
                           <div className="text-[11px] font-mono text-(color:--text-muted) truncate mt-0.5">
-                            {pack.mcVersion} · {pack.loader} · {pack.modCount}{" "}
-                            {t("mods")}
+                            {pack.mcVersion} · {LOADER_VISUALS[pack.loader]?.label ?? pack.loader} · {formatModCount(pack.modCount, lang)}
                           </div>
                           <div className="text-[11px] text-(color:--text-muted) mt-0.5">
                             {senderLabel} ·{" "}
@@ -1132,12 +1207,14 @@ export function PlayerChatPanel({
         </div>
       ) : (
         /* Messages timeline */
-        <div className="flex-1 min-h-0 relative">
+        <div className="flex-1 min-h-0 relative -mx-4">
         <ScrollArea
           className="h-full"
           viewportRef={viewportRef}
-          viewportClassName="pl-1 pr-3.5"
+          viewportClassName="px-4"
           contentClassName={`${pinnedMsg ? "py-2.5" : "pt-[76px] pb-2.5"} mx-auto w-full max-w-[960px] @container/thread`}
+          trackInsetTop={pinnedMsg ? 8 : 68}
+          trackInsetBottom={8}
           fadeEdges
           topFadeHeight={pinnedMsg ? 12 : 88}
         >
@@ -1201,11 +1278,17 @@ export function PlayerChatPanel({
           />
         </ScrollArea>
 
-        {/* Scroll-to-bottom floating pill reusing Rift's console blur aesthetic */}
+        {/* Scroll-to-bottom floating icon button */}
         {showScrollBottom && (
-          <div className="pointer-events-none absolute bottom-0 inset-x-0 h-14 flex items-end justify-center pb-2 console-bottom-blur">
+          <div className="pointer-events-none absolute bottom-0 inset-x-0 z-10 flex items-end justify-center pb-2.5">
+            <div
+              aria-hidden="true"
+              className="console-bottom-blur pointer-events-none absolute bottom-0 left-0 right-0 mx-auto w-[120px] h-[58px]"
+            />
             <button
               type="button"
+              aria-label={t("playersChatScrollBottom")}
+              title={t("playersChatScrollBottom")}
               onClick={() => {
                 stickToBottomRef.current = true;
                 setShowScrollBottom(false);
@@ -1213,16 +1296,15 @@ export function PlayerChatPanel({
                 if (viewportRef.current) {
                   viewportRef.current.scrollTo({
                     top: viewportRef.current.scrollHeight,
-                    behavior: "smooth",
+                    behavior: scrollBehavior(),
                   });
                 }
               }}
-              className="pointer-events-auto bottom-pill-enter console-bottom-pill h-7.5 px-3 rounded-full text-[11.5px] font-medium text-(color:--text-primary) flex items-center gap-1.5 cursor-pointer"
+              className="group relative pointer-events-auto bottom-pill-enter w-8 h-8 rounded-full bg-(--bg-elevated) hover:bg-[color-mix(in_srgb,var(--bg-elevated)_94%,var(--ink))] border border-(--border-strong) shadow-[inset_0_1px_0_var(--bevel-top),var(--shadow-floating)] text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
             >
-              <ArrowDown className="w-3.5 h-3.5 text-accent-text" />
-              <span>{t("playersChatScrollBottom")}</span>
+              <ArrowDown className="w-4 h-4 transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-y-0.5" />
               {unreadBelowCount > 0 && (
-                <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-tone-info text-on-info text-[10px] font-semibold tabular-nums flex items-center justify-center">
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-tone-info text-on-info text-[10px] font-semibold tabular-nums flex items-center justify-center shadow-sm">
                   {unreadBelowCount}
                 </span>
               )}
@@ -1392,7 +1474,32 @@ export function PlayerChatPanel({
             </div>
           )}
 
-          <div className="relative flex items-end gap-1 rounded-[17px] bg-(--bg-elevated) px-2 py-1 focus-within:bg-ink/[0.065] transition-colors">
+          <div className="relative @container/composer flex items-end gap-1 rounded-[17px] bg-(--bg-elevated) px-2 py-1 focus-within:bg-ink/[0.065] transition-colors">
+            {voiceRecording ? (
+              <VoiceRecorderBar
+                onCancel={() => setVoiceRecording(false)}
+                onSendText={(recognized) => {
+                  sendMessage({
+                    peerId,
+                    text: recognized,
+                    replyToId,
+                    lang,
+                  });
+                  setReplyToId(null);
+                  setVoiceRecording(false);
+                }}
+                onInsertText={(recognized) => {
+                  const next = draft.trim()
+                    ? `${draft.trim()} ${recognized}`
+                    : recognized;
+                  handleDraftChange(next);
+                  setVoiceRecording(false);
+                  window.requestAnimationFrame(() => inputRef.current?.focus());
+                }}
+                onSendVoice={handleSendVoiceMessage}
+              />
+            ) : (
+            <>
             {/* Attachment button & popover */}
             <div ref={attachRef} className="shrink-0 mb-0.5">
               <input
@@ -1622,17 +1729,29 @@ export function PlayerChatPanel({
                 )}
               </div>
 
-              {/* Send button */}
-              <button
-                type="button"
-                disabled={!canSubmit}
-                onClick={handleSubmit}
-                aria-label={t("playersChatSend")}
-                className="size-8 mb-0.5 shrink-0 rounded-[10px] grid place-items-center text-accent-text enabled:hover:bg-accent/10 enabled:cursor-pointer disabled:text-(color:--text-muted) disabled:opacity-65 transition-colors"
-              >
-                <Plane2Icon className="size-[18px] rotate-45" strokeWidth={1.8} />
-              </button>
+              {/* Send button (or Mic when composer is empty — transcribe-first!) */}
+              {canSubmit ? (
+                <button
+                  type="button"
+                  onClick={handleSubmit}
+                  aria-label={t("playersChatSend")}
+                  className="size-8 mb-0.5 shrink-0 rounded-[10px] grid place-items-center text-accent-text hover:bg-accent/10 cursor-pointer transition-colors"
+                >
+                  <Plane2Icon className="size-[18px] rotate-45" strokeWidth={1.8} />
+                </button>
+              ) : (
+                <VoiceMicButton
+                  onClick={() => setVoiceRecording(true)}
+                  title={
+                    lang === "ru"
+                      ? "записать голос (отправка текстом или голосовым)"
+                      : "record voice (send as text or voice)"
+                  }
+                />
+              )}
             </div>
+            </>
+            )}
           </div>
         </div>
       )}

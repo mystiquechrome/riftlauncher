@@ -1,9 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CpuIcon } from "@solar-icons/react/linear/cpu";
+import { CupHotIcon } from "@solar-icons/react/linear/cup-hot";
+import { DownloadIcon } from "@solar-icons/react/linear/download";
+import { GlobalIcon } from "@solar-icons/react/linear/global";
+import { InfoCircleIcon } from "@solar-icons/react/linear/info-circle";
+import { LayersMinimalisticIcon } from "@solar-icons/react/linear/layers-minimalistic";
+import { MaximizeIcon } from "@solar-icons/react/linear/maximize";
+import { MonitorIcon } from "@solar-icons/react/linear/monitor";
+import { Palette2Icon } from "@solar-icons/react/linear/palette-2";
+import { ServerSquareIcon } from "@solar-icons/react/linear/server-square";
+import * as MenuIcon from "@/shared/ui/menuIcons";
 import {
-  ArrowUpRight,
-  Coffee,
+  ChevronRight,
   Download,
   ExternalLink,
   FolderCog,
@@ -12,18 +22,15 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  SlidersHorizontal,
   Trash2,
   X,
 } from "@/shared/ui/icons";
-import { PanelHeader } from "@/shared/ui/PanelHeader";
 import {
   BTN_PRIMARY_SM,
   BTN_SECONDARY_SM,
   INPUT_SM,
   MODAL_BACKDROP,
   MODAL_CARD,
-  SEGMENT_TRACK,
   segmentTabClass,
 } from "@/shared/ui/ui";
 import { isTauriRuntime, riftApi } from "@/shared/api/rift";
@@ -41,6 +48,7 @@ import type {
   UpdateSettingsInput,
 } from "@/shared/types";
 import { useLauncherStore, useT } from "@/app/store";
+import { useSocialStore } from "@/features/players/socialStore";
 import { useUpdaterStore } from "@/shared/updater/updaterStore";
 import {
   DEFAULT_UI_SCALE,
@@ -48,21 +56,41 @@ import {
   MAX_UI_SCALE,
   MIN_UI_SCALE,
 } from "@/shared/zoom";
-import { CurseForgeMark } from "@/shared/ui/CurseForgeMark";
 import { RangeSlider } from "@/shared/ui/RangeSlider";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
 import { ConfirmMorphIconButton } from "@/shared/ui/ConfirmMorphButton";
-import {
-  CURSEFORGE_API_KEY_QUERY_KEY,
-  CURSEFORGE_CONSOLE_URL,
-} from "@/features/panel/CurseForgeApiKeySetup";
+
+const SETTINGS_SECTION_LABEL =
+  "px-4 text-[11.5px] font-medium text-(color:--text-muted)/75";
+
+const SETTINGS_GROUP_CARD = "flex flex-col gap-1 rounded-xl bg-transparent";
+
+const SETTINGS_ROW =
+  "group flex w-full min-h-12 cursor-pointer items-center gap-3 rounded-xl px-4 py-2 text-left text-[13px] transition-colors enabled:hover:bg-ink/[0.04] focus-visible:-outline-offset-2 disabled:cursor-default disabled:opacity-55";
+
+const SETTINGS_ROW_STATIC =
+  "flex w-full min-h-12 items-center gap-3 rounded-xl px-4 py-2 text-left text-[13px]";
+
+const SETTINGS_DRAWER_BODY =
+  "mt-1.5 mb-0.5 rounded-xl bg-ink/[0.025] px-3.5 py-3";
+
+const BORDERLESS_INPUT_SM =
+  "h-8 px-2.5 rounded-xl bg-(--bg-recessed) hover:bg-ink/[0.05] focus:bg-ink/[0.06] text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors";
+
+const BORDERLESS_SEGMENT_TRACK =
+  "inline-flex items-center p-0.5 rounded-xl bg-(--bg-recessed)";
+
+const BORDERLESS_STEPPER =
+  "inline-flex items-center p-0.5 rounded-xl bg-(--bg-recessed)";
+
+const ACTION_ROW_BTN =
+  "h-8 px-2.5 rounded-xl bg-ink/[0.04] hover:bg-ink/[0.08] text-(color:--text-secondary) hover:text-(color:--text-primary) text-[12px] leading-none font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none";
+
+type InlineGlobalSection = "managedJava" | "javaPath";
 
 export function ProfileSettingsView() {
-  const { t } = useT();
-  const toggleProfileSettings = useLauncherStore(
-    (s) => s.toggleProfileSettings
-  );
+  const { t, lang } = useT();
   const openGameSettings = useLauncherStore((s) => s.openGameSettings);
   const setAppLanguage = useLauncherStore((s) => s.setLanguage);
   const storeLanguage = useLauncherStore((s) => s.language);
@@ -115,60 +143,38 @@ export function ProfileSettingsView() {
     staleTime: 30_000,
   });
 
-  const { data: cfKeyStatus } = useQuery({
-    queryKey: CURSEFORGE_API_KEY_QUERY_KEY,
-    queryFn: riftApi.getCurseForgeApiKeyStatus,
-    staleTime: 60_000,
-  });
-  const [cfKeyEditing, setCfKeyEditing] = useState(false);
-  const [cfKeyDraft, setCfKeyDraft] = useState("");
-  const [cfKeySaving, setCfKeySaving] = useState(false);
-
-  const handleSaveCfApiKey = async () => {
-    const trimmed = cfKeyDraft.trim();
-    if (!trimmed || cfKeySaving) return;
-    setCfKeySaving(true);
-    try {
-      const updated = await riftApi.saveCurseForgeApiKey(trimmed);
-      queryClient.setQueryData(CURSEFORGE_API_KEY_QUERY_KEY, updated);
-      setCfKeyDraft("");
-      setCfKeyEditing(false);
-      pushToast(t("cfApiKeySavedToast"));
-    } catch (err) {
-      pushToast(err, "error");
-    } finally {
-      setCfKeySaving(false);
-    }
-  };
-
-  const handleRemoveCfApiKey = async () => {
-    if (cfKeySaving) return;
-    setCfKeySaving(true);
-    try {
-      const updated = await riftApi.saveCurseForgeApiKey(null);
-      queryClient.setQueryData(CURSEFORGE_API_KEY_QUERY_KEY, updated);
-      setCfKeyDraft("");
-      setCfKeyEditing(false);
-      pushToast(t("cfApiKeyClearedToast"));
-    } catch (err) {
-      pushToast(err, "error");
-    } finally {
-      setCfKeySaving(false);
-    }
-  };
+  const [openSection, setOpenSection] = useState<InlineGlobalSection | null>(
+    null
+  );
+  const toggleSection = useCallback((section: InlineGlobalSection) => {
+    setOpenSection((prev) => (prev === section ? null : section));
+  }, []);
 
   const javaInstallProgress = useLauncherStore((s) => s.javaInstallProgress);
   const installingJavaMajor = javaInstallProgress?.major ?? null;
   const setJavaInstallProgress = (progress: JavaInstallProgress | null) =>
     useLauncherStore.setState({ javaInstallProgress: progress });
   const searchTarget = useLauncherStore((s) => s.searchTarget);
+  const autoPostPrefs = useSocialStore((s) => s.autoPostPrefs);
+  const setAutoPostPrefs = useSocialStore((s) => s.setAutoPostPrefs);
+
   useEffect(() => {
     if (searchTarget?.view !== "settings") return;
-    const label = document.getElementById("setting-" + searchTarget.value);
-    label?.scrollIntoView({ block: "center" });
-    label?.animate([{ color: "var(--tone-info)" }, { color: "inherit" }], 1500);
+    const value = searchTarget.value;
+    if (value === "javaManagerTitle") {
+      setOpenSection("managedJava");
+    } else if (value === "javaPathGlobal") {
+      setOpenSection("javaPath");
+    }
+    const raf = window.requestAnimationFrame(() => {
+      const label = document.getElementById("setting-" + value);
+      label?.scrollIntoView({ block: "center" });
+      label?.animate([{ color: "var(--tone-info)" }, { color: "inherit" }], 1500);
+    });
     useLauncherStore.setState({ searchTarget: null });
+    return () => window.cancelAnimationFrame(raf);
   }, [searchTarget]);
+
   const [removingJavaMajor, setRemovingJavaMajor] = useState<number | null>(
     null
   );
@@ -210,7 +216,8 @@ export function ProfileSettingsView() {
   useEffect(() => {
     if (!settings || hydrated) return;
     const initLang = settings.language ?? storeLanguage;
-    const initTheme: AppTheme = normalizeAppTheme(settings.theme) ?? DEFAULT_THEME;
+    const initTheme: AppTheme =
+      normalizeAppTheme(settings.theme) ?? DEFAULT_THEME;
     const initTransparency =
       typeof settings.windowTransparency === "boolean"
         ? settings.windowTransparency
@@ -337,13 +344,12 @@ export function ProfileSettingsView() {
     4096,
     Math.floor((totalSysMb * 0.85) / 512) * 512
   );
-  const recRamRange: [number, number] = [
-    2048,
-    Math.min(
-      8192,
-      Math.max(4096, Math.floor((totalSysMb * 0.5) / 512) * 512)
-    ),
-  ];
+  const recommendedMaxMb = Math.min(
+    8192,
+    Math.max(4096, Math.floor((totalSysMb * 0.5) / 512) * 512)
+  );
+  const recRamRange: [number, number] = [2048, recommendedMaxMb];
+  const memoryUnit = lang === "ru" ? "ГБ" : "GB";
 
   const clearCacheMutation = useMutation({
     mutationFn: riftApi.clearCache,
@@ -475,6 +481,39 @@ export function ProfileSettingsView() {
 
   const fileManagerLabel = getFileManagerLabel(platform?.os);
 
+  const installedManagedJavaMajors = useMemo(
+    () => managedJavas.filter((rt) => rt.installed).map((rt) => rt.major),
+    [managedJavas]
+  );
+
+  const managedJavaSummary = useMemo(() => {
+    if (installingJavaMajor !== null && javaInstallProgress) {
+      return `Java ${installingJavaMajor} · ${Math.round(javaInstallProgress.progress)}%`;
+    }
+    if (installedManagedJavaMajors.length === 0) {
+      return t("javaNotInstalledBadge");
+    }
+    return installedManagedJavaMajors.join(", ");
+  }, [
+    installingJavaMajor,
+    javaInstallProgress,
+    installedManagedJavaMajors,
+    t,
+  ]);
+
+  const mcPresetSummary = useMemo(() => {
+    if (globalMcCount === 0) return t("mcSettingsPresetRowEmpty");
+    const modeLabel =
+      globalMcPreset?.defaultMode === "sync"
+        ? t("mcSettingsModeSync")
+        : globalMcPreset?.defaultMode === "once"
+          ? t("mcSettingsModeOnce")
+          : t("mcSettingsModeOff");
+    return `${globalMcCount} ${t("mcSettingsSidebarCount")} · ${modeLabel}`;
+  }, [globalMcCount, globalMcPreset?.defaultMode, t]);
+
+  const javaPathSummary = javaPath.trim() || t("automatic");
+
   // Storage bar segments
   const storageSegments = useMemo(() => {
     if (!storageStats) return [];
@@ -517,745 +556,896 @@ export function ProfileSettingsView() {
 
   return (
     <div className="h-full flex flex-col">
-      {/* Minimal top header */}
-      <PanelHeader
-        onBack={toggleProfileSettings}
-        backTitle={`${t("back")} (Esc)`}
-        title={t("settingsTitle")}
-        actions={
-          <span
-            className={`text-[11.5px] transition-colors ${
-              saveState === "saved" ? "text-tone-success" : "text-(color:--text-muted)/60"
-            }`}
-          >
-            {saveState === "saving"
-              ? t("saving")
-              : saveState === "saved"
-                ? t("savedStatus")
-                : t("autosaveLabel")}
-          </span>
-        }
-      />
-
-      {/* Flat single-surface scrollable settings */}
+      {/* Flat borderless scrollable settings matching InstanceSettingsView */}
       <ScrollArea
-        className="flex-1 min-h-0"
-        viewportClassName="pr-3.5"
-        trackInset={4}
+        className="flex-1 min-h-0 -mr-3"
+        viewportClassName="pr-3"
+        contentClassName="@container pb-6"
+        trackInsetTop={6}
+        trackInsetBottom={10}
         fadeEdges
       >
-        <div className="divide-y divide-(--border-subtle) mx-auto w-full max-w-[820px]">
-          {/* Default RAM */}
-          <div className="py-4 space-y-2.5">
-            <div className="flex items-center justify-between text-[13px]">
-              <span id="setting-defaultMemory" className="text-(color:--text-secondary)">{t("defaultMemory")}</span>
-              <span className="font-medium tabular-nums text-(color:--text-primary)">
-                {(memoryMb / 1024).toFixed(1)} GB
+        <div className="@container mx-auto w-[calc(100%-2rem)] max-w-[740px] min-w-0 pt-2 space-y-5">
+          {/* Group 1: appearance */}
+          <section className="space-y-1">
+            <div className="flex items-center justify-between gap-2 px-4">
+              <span className="text-[11.5px] font-medium text-(color:--text-muted)/75">
+                {t("settingsSectionAppearance")}
               </span>
-            </div>
-            <RangeSlider
-              min={1024}
-              max={maxRamMb}
-              step={512}
-              value={Math.min(maxRamMb, memoryMb)}
-              onChange={setMemoryMb}
-              recommendedRange={recRamRange}
-              ariaLabel="Default memory in megabytes"
-            />
-          </div>
-
-          {/* Concurrent downloads */}
-          <div className="py-3.5 flex items-center justify-between gap-4">
-            <span id="setting-concurrentDownloads" className="text-[13px] text-(color:--text-secondary)">{t("concurrentDownloads")}</span>
-            <div className="inline-flex items-center rounded-lg bg-(--bg-control) border border-(--border-subtle) overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setDownloads((v) => Math.max(1, v - 1))}
-                aria-label="Decrease concurrent downloads"
-                className="w-7 h-7 flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer"
-              >
-                <Minus className="w-3 h-3" />
-              </button>
-              <input
-                type="number"
-                min={1}
-                max={32}
-                value={downloads}
-                onChange={(e) =>
-                  setDownloads(
-                    Math.min(32, Math.max(1, Number(e.target.value) || 1))
-                  )
-                }
-                className="w-9 h-7 bg-transparent text-[12.5px] tabular-nums text-(color:--text-primary) text-center focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => setDownloads((v) => Math.min(32, v + 1))}
-                aria-label="Increase concurrent downloads"
-                className="w-7 h-7 flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer"
-              >
-                <Plus className="w-3 h-3" />
-              </button>
-            </div>
-          </div>
-
-          {/* Global Minecraft settings preset shortcut */}
-          <div className="py-3.5 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-accent/15 text-accent-text flex items-center justify-center shrink-0">
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[13px] text-(color:--text-primary) truncate">
-                  {t("mcSettingsPresetRowLabel")}
-                </div>
-                <div className="text-[11px] text-(color:--text-muted) truncate">
-                  {globalMcCount > 0
-                    ? `${globalMcCount} ${t("mcSettingsSidebarCount")} · ${
-                        globalMcPreset?.defaultMode === "sync"
-                          ? t("mcSettingsModeSync")
-                          : globalMcPreset?.defaultMode === "once"
-                            ? t("mcSettingsModeOnce")
-                            : t("mcSettingsModeOff")
-                      }`
-                    : t("mcSettingsPresetRowEmpty")}
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={openGameSettings}
-              className="h-7.5 pl-3 pr-2.5 rounded-lg bg-ink/[0.06] hover:bg-ink/[0.11] text-[12px] leading-none text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
-            >
-              <span>{t("mcSettingsConfigure")}</span>
-              <ArrowUpRight className="w-3.5 h-3.5 opacity-70 shrink-0" />
-            </button>
-          </div>
-
-          {/* Hide on launch */}
-          <div className="py-3.5 flex items-center justify-between gap-4">
-            <span id="setting-hideOnLaunch" className="text-[13px] text-(color:--text-secondary)">{t("hideOnLaunch")}</span>
-            <Switch
-              checked={closeOnLaunch}
-              onChange={setCloseOnLaunch}
-              ariaLabel={t("hideOnLaunch")}
-            />
-          </div>
-
-          {/* Language */}
-          <div className="py-3.5 flex items-center justify-between gap-4">
-            <span id="setting-languageLabel" className="text-[13px] text-(color:--text-secondary)">{t("languageLabel")}</span>
-            <div className={SEGMENT_TRACK}>
-              {(
-                [
-                  { id: "en", label: "English" },
-                  { id: "ru", label: "Русский" },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    setLanguage(opt.id);
-                    setAppLanguage(opt.id);
-                  }}
-                  className={segmentTabClass(language === opt.id, "sm")}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Appearance theme */}
-          <div className="py-3.5 flex items-center justify-between gap-4">
-            <span id="setting-themeLabel" className="text-[13px] text-(color:--text-secondary)">{t("themeLabel")}</span>
-            <div className={SEGMENT_TRACK}>
-              {(
-                [
-                  { id: "dark", label: t("themeDark") },
-                  { id: "light", label: t("themeLight") },
-                  { id: "system", label: t("themeSystem") },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setTheme(opt.id)}
-                  className={segmentTabClass(theme === opt.id, "sm")}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Window transparency */}
-          <div className="py-3.5 flex items-center justify-between gap-4">
-            <div className="min-w-0">
               <span
-                id="setting-windowTransparencyLabel"
-                className="text-[13px] text-(color:--text-secondary)"
+                className={`text-[11px] transition-colors ${
+                  saveState === "saved"
+                    ? "text-tone-success"
+                    : "text-(color:--text-muted)/55"
+                }`}
               >
-                {t("windowTransparencyLabel")}
+                {saveState === "saving"
+                  ? t("saving")
+                  : saveState === "saved"
+                    ? t("savedStatus")
+                    : t("autosaveLabel")}
               </span>
-              {platform?.os === "linux" && (
-                <div className="text-[11px] text-(color:--text-muted) mt-0.5">
-                  {t("windowTransparencyHintLinux")}
-                </div>
-              )}
-            </div>
-            <Switch
-              checked={windowTransparency}
-              onChange={setWindowTransparency}
-              ariaLabel={t("windowTransparencyLabel")}
-            />
-          </div>
-
-          {/* Interface scale */}
-          <div className="py-3.5 flex items-center justify-between gap-4">
-            <span id="setting-uiScaleLabel" className="text-[13px] text-(color:--text-secondary)">{t("uiScaleLabel")}</span>
-            <div className="flex items-center gap-2 shrink-0">
-              {uiScale !== DEFAULT_UI_SCALE && (
-                <button
-                  type="button"
-                  onClick={() => resetUiScale({ showHud: false })}
-                  title={t("zoomReset")}
-                  className="text-[11.5px] text-(color:--text-muted) hover:text-(color:--text-primary) transition-colors cursor-pointer"
-                >
-                  {formatUiScalePercent(DEFAULT_UI_SCALE)}
-                </button>
-              )}
-              <div className="inline-flex items-center rounded-lg bg-(--bg-control) border border-(--border-subtle) overflow-hidden">
-                <button
-                  type="button"
-                  disabled={uiScale <= MIN_UI_SCALE}
-                  onClick={() => zoomOut({ showHud: false })}
-                  title={t("zoomOut")}
-                  aria-label={t("zoomOut")}
-                  className="w-7 h-7 flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-                >
-                  <Minus className="w-3 h-3" />
-                </button>
-                <span className="w-11 h-7 flex items-center justify-center text-[12px] tabular-nums text-(color:--text-primary)">
-                  {formatUiScalePercent(uiScale)}
-                </span>
-                <button
-                  type="button"
-                  disabled={uiScale >= MAX_UI_SCALE}
-                  onClick={() => zoomIn({ showHud: false })}
-                  title={t("zoomIn")}
-                  aria-label={t("zoomIn")}
-                  className="w-7 h-7 flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Managed Eclipse Temurin Java runtimes */}
-          <div className="py-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[13px] text-(color:--text-secondary) flex items-center gap-2">
-                  <Coffee className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
-                  <span id="setting-javaManagerTitle">{t("javaManagerTitle")}</span>
-                </div>
-                <div className="text-[11px] text-(color:--text-muted) mt-0.5">
-                  {t("javaManagerDesc")}
-                </div>
-              </div>
             </div>
 
-            <div data-smooth-reflow="grid" className="grid grid-cols-1 @[520px]:grid-cols-2 gap-2">
-              {managedJavas.map((rt) => {
-                const isInstallingThis = installingJavaMajor === rt.major;
-                const isRemovingThis = removingJavaMajor === rt.major;
-                const busy =
-                  installingJavaMajor !== null || removingJavaMajor !== null;
-                return (
-                  <div
-                    key={rt.major}
-                    className={`rounded-xl border px-3 py-2.5 space-y-2 transition-colors ${
-                      rt.installed
-                        ? "bg-ink/[0.03] border-(--border-default)"
-                        : "bg-ink/[0.015] border-(--border-subtle)"
-                    }`}
+            <div className={SETTINGS_GROUP_CARD}>
+              {/* language */}
+              <div className={`${SETTINGS_ROW_STATIC} justify-between`}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <GlobalIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                  <span
+                    id="setting-languageLabel"
+                    className="truncate text-(color:--text-primary)"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                              rt.installed ? "bg-tone-success" : "bg-ink/22"
-                            }`}
-                          />
-                          <span className="text-[12.5px] font-medium text-(color:--text-primary)">
-                            Java {rt.major}
-                          </span>
-                          <span className="text-[10.5px] text-(color:--text-muted)/80 font-mono">
-                            {rt.recommendedFor}
-                          </span>
-                        </div>
-                        <div className="text-[10.5px] text-(color:--text-muted) font-mono tabular-nums mt-0.5 truncate">
-                          {rt.installed
-                            ? `${rt.version ?? `Temurin ${rt.major}`} · ${formatFileSize(rt.sizeBytes)}`
-                            : t("javaNotInstalledBadge")}
-                        </div>
-                      </div>
+                    {t("languageLabel")}
+                  </span>
+                </div>
+                <div className={`${BORDERLESS_SEGMENT_TRACK} shrink-0`}>
+                  {(
+                    [
+                      { id: "en", label: "English" },
+                      { id: "ru", label: "Русский" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setLanguage(opt.id);
+                        setAppLanguage(opt.id);
+                      }}
+                      className={segmentTabClass(language === opt.id, "sm")}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        {rt.installed ? (
-                          <>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                void handleInstallManagedJava(rt.major)
-                              }
-                              title={t("javaReinstallBtn")}
-                              aria-label={t("javaReinstallBtn")}
-                              className="h-6 px-2 rounded-md bg-ink/[0.05] hover:bg-ink/[0.11] text-[10.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
-                            >
-                              {isInstallingThis ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <RotateCcw className="w-3 h-3" />
-                              )}
-                            </button>
-                            <ConfirmMorphIconButton
-                              onConfirm={() =>
-                                void handleRemoveManagedJava(rt.major)
-                              }
-                              disabled={busy}
-                              title={t("javaRemoveBtn")}
-                              confirmTitle={t("delete")}
-                              icon={
-                                isRemovingThis ? (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <Trash2 className="w-3 h-3" />
-                                )
-                              }
-                              sizeClass="w-6 h-6 rounded-md"
-                              className="bg-ink/[0.04] hover:bg-red-500/18 text-(color:--text-muted) hover:text-tone-danger"
-                              confirmClassName="bg-red-500/20 border border-red-500/45 text-tone-danger-strong hover:bg-red-500/30 scale-[1.04]"
-                            />
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              void handleInstallManagedJava(rt.major)
-                            }
-                            className="h-6 px-2.5 rounded-md bg-ink/[0.07] hover:bg-ink/[0.14] text-[11px] text-(color:--text-primary) inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
-                          >
-                            {isInstallingThis ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <Download className="w-3 h-3" />
-                            )}
-                            <span>
-                              {isInstallingThis
-                                ? t("javaInstalling")
-                                : t("javaInstallBtn")}
-                            </span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
+              {/* theme */}
+              <div className={`${SETTINGS_ROW_STATIC} justify-between`}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <Palette2Icon className="size-4 shrink-0 text-(color:--text-muted)" />
+                  <span
+                    id="setting-themeLabel"
+                    className="truncate text-(color:--text-primary)"
+                  >
+                    {t("themeLabel")}
+                  </span>
+                </div>
+                <div className={`${BORDERLESS_SEGMENT_TRACK} shrink-0`}>
+                  {(
+                    [
+                      { id: "dark", label: t("themeDark") },
+                      { id: "light", label: t("themeLight") },
+                      { id: "system", label: t("themeSystem") },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setTheme(opt.id)}
+                      className={segmentTabClass(theme === opt.id, "sm")}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-                    {isInstallingThis && javaInstallProgress && (
-                      <div className="space-y-1">
-                        <div className="h-1 rounded-full bg-ink/[0.08] overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-tone-info transition-[width] duration-200"
-                            style={{
-                              width: `${Math.max(4, Math.min(100, javaInstallProgress.progress))}%`,
-                            }}
-                          />
-                        </div>
-                        <div className="flex items-center justify-between text-[10px] font-mono text-(color:--text-muted) tabular-nums">
-                          <span className="truncate">
-                            {javaInstallProgress.stage}
-                          </span>
-                          <span>{Math.round(javaInstallProgress.progress)}%</span>
-                        </div>
+              {/* window transparency */}
+              <div className={`${SETTINGS_ROW_STATIC} justify-between`}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <LayersMinimalisticIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                  <div className="min-w-0">
+                    <span
+                      id="setting-windowTransparencyLabel"
+                      className="block truncate text-(color:--text-primary)"
+                    >
+                      {t("windowTransparencyLabel")}
+                    </span>
+                    {platform?.os === "linux" && (
+                      <div className="text-[11px] text-(color:--text-muted) mt-0.5">
+                        {t("windowTransparencyHintLinux")}
                       </div>
                     )}
                   </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Default Java path */}
-          <div className="py-3.5 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-[12.5px] text-(color:--text-secondary)">
-                <span id="setting-javaPathGlobal">{t("javaPathGlobal")}</span>
-              </label>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={detectingJava}
-                  onClick={() => void handleDetectJava()}
-                  className="h-6 px-2 rounded-md bg-ink/[0.05] hover:bg-ink/[0.1] text-[11px] text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer disabled:opacity-45"
-                >
-                  {detectingJava ? t("detecting") : t("detect")}
-                </button>
-                {isTauriRuntime() && (
-                  <button
-                    type="button"
-                    onClick={() => void handleBrowseJava()}
-                    className="h-6 px-2 rounded-md bg-ink/[0.05] hover:bg-ink/[0.1] text-[11px] text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
-                  >
-                    {t("browse")}
-                  </button>
-                )}
-              </div>
-            </div>
-            <input
-              type="text"
-              value={javaPath}
-              onChange={(e) => setJavaPath(e.target.value)}
-              placeholder={t("automatic")}
-              spellCheck={false}
-              className={`w-full ${INPUT_SM} font-mono`}
-            />
-            {detectedJava && detectedJava.length > 0 && (
-              <div className="rounded-xl bg-ink/[0.03] border border-(--border-subtle) p-1 space-y-0.5">
-                {detectedJava.map((j) => (
-                  <button
-                    key={j.path}
-                    type="button"
-                    onClick={() => {
-                      setJavaPath(j.path);
-                      setDetectedJava(null);
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-[7px] text-left flex items-center justify-between gap-2 text-[11.5px] text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary) transition-colors cursor-pointer"
-                  >
-                    <span className="truncate font-mono">{j.path}</span>
-                    <span className="shrink-0 text-[10.5px] text-(color:--text-muted) tabular-nums">
-                      {j.vendor} {j.version}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Data folder & Disk usage bar (replaces 6 nested cards) */}
-          <div className="py-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] text-(color:--text-secondary) flex items-center gap-2">
-                  <span id="setting-storageTitle">{t("storageTitle")}</span>
-                  {storageStats && (
-                    <span className="text-[12px] text-(color:--text-muted) tabular-nums">
-                      {formatFileSize(storageStats.totalBytes)}
-                    </span>
-                  )}
-                  {dataDirInfo?.isCustom && (
-                    <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent-text text-[10px] font-medium">
-                      custom
-                    </span>
-                  )}
                 </div>
-                <div className="text-[11px] font-mono text-(color:--text-muted)/80 truncate mt-0.5 select-text">
-                  {settings?.dataDir ?? "..."}
-                </div>
+                <Switch
+                  checked={windowTransparency}
+                  onChange={setWindowTransparency}
+                  ariaLabel={t("windowTransparencyLabel")}
+                />
               </div>
 
-              <div className="flex items-center gap-2 shrink-0 text-[12px] ml-auto">
-                <button
-                  type="button"
-                  onClick={() => void refetchStorage()}
-                  title={t("refresh")}
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={clearCacheMutation.isPending}
-                  onClick={() => clearCacheMutation.mutate()}
-                  className="text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer disabled:opacity-45"
-                >
-                  {t("clearCache")}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOpenDataDirModal}
-                  className="h-7 px-2.5 rounded-lg bg-ink/[0.05] hover:bg-ink/[0.11] text-(color:--text-secondary) hover:text-(color:--text-primary) leading-none inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <FolderCog className="w-3.5 h-3.5 opacity-75" />
-                  <span>{t("dataDirChangeBtn")}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    settings && riftApi.openFolder(settings.dataDir)
-                  }
-                  className="h-7 px-2.5 rounded-lg bg-ink/[0.06] hover:bg-ink/[0.11] text-(color:--text-primary) transition-colors cursor-pointer"
-                >
-                  {fileManagerLabel}
-                </button>
-              </div>
-            </div>
-
-            {dataDirInfo?.restartRequired && (
-              <div className="rounded-xl bg-tone-warn/[0.09] border border-tone-warn/25 px-3 py-2 flex items-center justify-between gap-2 text-[11.5px]">
-                <div className="min-w-0">
-                  <div className="text-tone-warn font-medium">
-                    {t("dataDirRestartBanner")}
-                  </div>
-                  <div className="text-[10.5px] font-mono text-(color:--text-muted) truncate">
-                    {dataDirInfo.configuredDir}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void riftApi.restartApp()}
-                  className="h-7 px-3 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] font-medium btn-bevel shrink-0 transition-colors cursor-pointer"
-                >
-                  {t("dataDirRestartBtn")}
-                </button>
-              </div>
-            )}
-
-            {storageStats && storageSegments.length > 0 && (
-              <div className="space-y-2">
-                <div className="h-1.5 rounded-full bg-ink/[0.08] overflow-hidden flex gap-0.5">
-                  {storageSegments.map((seg) => (
-                    <div
-                      key={seg.label}
-                      style={{ width: `${seg.pct}%`, backgroundColor: seg.color }}
-                      title={`${seg.label}: ${formatFileSize(seg.bytes)}`}
-                    />
-                  ))}
-                </div>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-(color:--text-muted) tabular-nums">
-                  {storageSegments.map((seg) => (
-                    <span
-                      key={seg.label}
-                      className="inline-flex items-center gap-1.5"
-                    >
-                      <span
-                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                        style={{ backgroundColor: seg.color }}
-                      />
-                      <span>
-                        {seg.label} {formatFileSize(seg.bytes)}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Updates & version */}
-          {/* CurseForge API key */}
-          <div className="py-3.5 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <CurseForgeMark className="w-3.5 h-3.5 text-[#f16436] shrink-0" />
-                  <span id="setting-cfApiKeySettingsTitle" className="text-[13px] font-medium text-(color:--text-primary)">{t("cfApiKeySettingsTitle")}</span>
+              {/* interface scale */}
+              <div className={`${SETTINGS_ROW_STATIC} justify-between`}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <MaximizeIcon className="size-4 shrink-0 text-(color:--text-muted)" />
                   <span
-                    className={`text-[10.5px] px-1.5 py-0.5 rounded-md border leading-none ${
-                      cfKeyStatus?.configured
-                        ? "bg-[#f16436]/12 border-[#f16436]/25 text-[#f16436]"
-                        : "bg-ink/[0.04] border-(--border-subtle) text-(color:--text-muted)"
-                    }`}
+                    id="setting-uiScaleLabel"
+                    className="truncate text-(color:--text-primary)"
                   >
-                    {cfKeyStatus?.source === "saved"
-                      ? t("cfApiKeyConfiguredSaved")
-                      : cfKeyStatus?.source === "env"
-                        ? t("cfApiKeyConfiguredEnv")
-                        : cfKeyStatus?.source === "builtin"
-                          ? t("cfApiKeyConfiguredBuiltin")
-                          : t("cfApiKeyNotConfigured")}
+                    {t("uiScaleLabel")}
                   </span>
                 </div>
-                <p className="text-[11.5px] text-(color:--text-muted) mt-1 leading-relaxed">
-                  {t("cfApiKeySettingsDesc")}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => void riftApi.openUrl(CURSEFORGE_CONSOLE_URL)}
-                  className={BTN_SECONDARY_SM}
-                >
-                  <span>{t("cfApiKeyGetKey")}</span>
-                  <ExternalLink className="w-3 h-3 opacity-65" />
-                </button>
-                {cfKeyStatus?.hasSavedKey && !cfKeyEditing && (
-                  <button
-                    type="button"
-                    disabled={cfKeySaving}
-                    onClick={() => void handleRemoveCfApiKey()}
-                    className="h-8 px-2.5 rounded-xl bg-red-500/10 hover:bg-red-500/18 border border-red-500/25 text-[11.5px] text-tone-danger transition-colors cursor-pointer disabled:opacity-45"
-                  >
-                    {t("cfApiKeyRemove")}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setCfKeyEditing((v) => !v)}
-                  className={BTN_SECONDARY_SM}
-                >
-                  {cfKeyEditing ? t("cancel") : t("cfApiKeyChange")}
-                </button>
-              </div>
-            </div>
-
-            {cfKeyEditing && (
-              <div className="flex items-center gap-2 pt-0.5">
-                <input
-                  type="password"
-                  value={cfKeyDraft}
-                  onChange={(e) => setCfKeyDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void handleSaveCfApiKey();
-                    }
-                  }}
-                  placeholder={t("cfApiKeyPlaceholder")}
-                  autoFocus
-                  className={`${INPUT_SM} flex-1 min-w-0 font-mono`}
-                />
-                <button
-                  type="button"
-                  disabled={!cfKeyDraft.trim() || cfKeySaving}
-                  onClick={() => void handleSaveCfApiKey()}
-                  className={`${BTN_PRIMARY_SM} shrink-0 disabled:opacity-45`}
-                >
-                  {cfKeySaving && <Loader2 className="w-3 h-3 animate-spin" />}
-                  <span>{t("save")}</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="py-3.5 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="text-[12px] text-(color:--text-muted) min-w-0">
-                <span className="text-(color:--text-primary) font-medium">
-                  rift v{platform?.appVersion ?? "0.1.0"}
-                </span>
-                <span className="mx-1.5 text-(color:--text-subtle)">·</span>
-                <span>
-                  {updateStatus === "available" && updateVersion
-                    ? `${t("updateAvailable")} v${updateVersion}`
-                    : updateStatus === "downloading"
-                      ? updateTotalBytes
-                        ? `${t("updateDownloading")} ${Math.min(
-                            100,
-                            Math.round(
-                              (updateDownloadedBytes / updateTotalBytes) * 100
-                            )
-                          )}%`
-                        : t("updateDownloading")
-                      : updateStatus === "ready"
-                        ? t("updateReadyWaitingGame")
-                        : updateStatus === "installing"
-                          ? t("updateInstalling")
-                          : updateStatus === "error"
-                            ? updateErrorMessage || t("updateCheckError")
-                            : updateStatus === "up_to_date"
-                              ? t("upToDate")
-                              : platform?.target ?? "macos-arm64"}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2.5 shrink-0">
-                {(updateStatus === "available" || updateStatus === "ready") &&
-                  updateVersion && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {uiScale !== DEFAULT_UI_SCALE && (
                     <button
                       type="button"
-                      onClick={() => void handleInstallUpdate()}
-                      className="h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] font-semibold btn-bevel inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      onClick={() => resetUiScale({ showHud: false })}
+                      title={t("zoomReset")}
+                      className="text-[11.5px] text-(color:--text-muted) hover:text-(color:--text-primary) transition-colors cursor-pointer"
                     >
-                      {updateStatus === "ready" ? (
-                        <span>{t("updateRestartNowBtn")}</span>
-                      ) : updateCanAutoInstall ? (
-                        <>
-                          <Download className="w-3 h-3" />
-                          <span>{t("updateInstallRestartBtn")}</span>
-                        </>
-                      ) : (
-                        <>
-                          <ExternalLink className="w-3 h-3" />
-                          <span>{t("updateDownloadBtn")}</span>
-                        </>
-                      )}
+                      {formatUiScalePercent(DEFAULT_UI_SCALE)}
                     </button>
                   )}
-                {updateStatus === "error" && updateFallbackUrl && (
-                  <button
-                    type="button"
-                    onClick={() => void riftApi.openUrl(updateFallbackUrl)}
-                    className="h-7 px-2.5 rounded-lg bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) text-(color:--text-secondary) hover:text-(color:--text-primary) text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <ExternalLink className="w-3 h-3" />
-                    <span>{t("updateDownloadBtn")}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={
-                    updateStatus === "checking" ||
-                    updateStatus === "downloading" ||
-                    updateStatus === "installing"
-                  }
-                  onClick={() => void handleCheckUpdates()}
-                  className="text-[12px] text-(color:--text-muted) hover:text-(color:--text-primary) transition-colors cursor-pointer disabled:opacity-45 shrink-0"
-                >
-                  {updateStatus === "checking"
-                    ? t("checkingUpdates")
-                    : t("checkUpdates")}
-                </button>
+                  <div className={BORDERLESS_STEPPER}>
+                    <button
+                      type="button"
+                      disabled={uiScale <= MIN_UI_SCALE}
+                      onClick={() => zoomOut({ showHud: false })}
+                      title={t("zoomOut")}
+                      aria-label={t("zoomOut")}
+                      className="w-7 h-6.5 rounded-[9px] flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                    <span className="w-11 h-6.5 flex items-center justify-center text-[12px] tabular-nums text-(color:--text-primary)">
+                      {formatUiScalePercent(uiScale)}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={uiScale >= MAX_UI_SCALE}
+                      onClick={() => zoomIn({ showHud: false })}
+                      title={t("zoomIn")}
+                      aria-label={t("zoomIn")}
+                      className="w-7 h-6.5 rounded-[9px] flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
+          </section>
 
-            {(updateStatus === "downloading" ||
-              updateStatus === "installing") && (
-              <div className="space-y-1">
-                <div className="h-1 rounded-full bg-(--bg-recessed) overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-tone-info transition-[width] duration-150"
-                    style={{
-                      width:
-                        updateStatus === "installing"
-                          ? "100%"
-                          : updateTotalBytes && updateTotalBytes > 0
-                            ? `${Math.min(
-                                100,
-                                Math.round(
-                                  (updateDownloadedBytes / updateTotalBytes) *
-                                    100
-                                )
-                              )}%`
-                            : "35%",
-                    }}
-                  />
+          {/* Group 2: performance & launch */}
+          <section className="space-y-1">
+            <div className={SETTINGS_SECTION_LABEL}>
+              {t("settingsSectionPerformance")}
+            </div>
+
+            <div className={SETTINGS_GROUP_CARD}>
+              {/* default ram slider */}
+              <div className="px-4 py-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <CpuIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                    <span
+                      id="setting-defaultMemory"
+                      className="text-[13px] text-(color:--text-primary) truncate"
+                    >
+                      {t("defaultMemory")}
+                    </span>
+                  </div>
+                  <span className="text-[13px] font-medium tabular-nums text-(color:--text-primary) shrink-0">
+                    {(memoryMb / 1024).toFixed(1)} {memoryUnit}
+                  </span>
                 </div>
-                {updateTotalBytes && updateTotalBytes > 0 && (
-                  <div className="text-[10.5px] text-(color:--text-muted) tabular-nums text-right">
-                    {formatFileSize(updateDownloadedBytes)} /{" "}
-                    {formatFileSize(updateTotalBytes)}
+
+                <div className="space-y-1">
+                  <RangeSlider
+                    min={1024}
+                    max={maxRamMb}
+                    step={512}
+                    value={Math.min(maxRamMb, memoryMb)}
+                    onChange={setMemoryMb}
+                    recommendedRange={recRamRange}
+                    ariaLabel={t("defaultMemory")}
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 text-[11.5px] text-(color:--text-muted)">
+                    <span className="tabular-nums">
+                      {t("recommendedZone")} 2–{recommendedMaxMb / 1024}{" "}
+                      {memoryUnit}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* concurrent downloads */}
+              <div className={`${SETTINGS_ROW_STATIC} justify-between`}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <DownloadIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                  <span
+                    id="setting-concurrentDownloads"
+                    className="truncate text-(color:--text-primary)"
+                  >
+                    {t("concurrentDownloads")}
+                  </span>
+                </div>
+                <div className={`${BORDERLESS_STEPPER} shrink-0`}>
+                  <button
+                    type="button"
+                    onClick={() => setDownloads((v) => Math.max(1, v - 1))}
+                    aria-label="Decrease concurrent downloads"
+                    className="w-7 h-6.5 rounded-[9px] flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer"
+                  >
+                    <Minus className="w-3 h-3" />
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    max={32}
+                    value={downloads}
+                    onChange={(e) =>
+                      setDownloads(
+                        Math.min(32, Math.max(1, Number(e.target.value) || 1))
+                      )
+                    }
+                    className="w-9 h-6.5 bg-transparent text-[12.5px] tabular-nums text-(color:--text-primary) text-center focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setDownloads((v) => Math.min(32, v + 1))}
+                    aria-label="Increase concurrent downloads"
+                    className="w-7 h-6.5 rounded-[9px] flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+
+              {/* hide window on game launch */}
+              <div className={`${SETTINGS_ROW_STATIC} justify-between`}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <MonitorIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                  <span
+                    id="setting-hideOnLaunch"
+                    className="truncate text-(color:--text-primary)"
+                  >
+                    {t("hideOnLaunch")}
+                  </span>
+                </div>
+                <Switch
+                  checked={closeOnLaunch}
+                  onChange={setCloseOnLaunch}
+                  ariaLabel={t("hideOnLaunch")}
+                />
+              </div>
+
+              {/* global Minecraft preset */}
+              <button
+                type="button"
+                onClick={openGameSettings}
+                className={SETTINGS_ROW}
+              >
+                <MenuIcon.SlidersHorizontal className="size-4 shrink-0 text-(color:--text-muted)" />
+                <span className="flex-1 min-w-0 truncate text-(color:--text-primary)">
+                  {t("mcSettingsPresetRowLabel")}
+                </span>
+                <span className="min-w-0 max-w-[52%] truncate text-right text-[12.5px] text-(color:--text-muted) tabular-nums">
+                  {mcPresetSummary}
+                </span>
+                <ChevronRight
+                  aria-hidden="true"
+                  className="size-3.5 shrink-0 text-(color:--text-muted)/75"
+                />
+              </button>
+            </div>
+          </section>
+
+          {/* Group 3: Java */}
+          <section className="space-y-1">
+            <div className={SETTINGS_SECTION_LABEL}>
+              {t("settingsSectionJava")}
+            </div>
+
+            <div className={SETTINGS_GROUP_CARD}>
+              {/* managed Eclipse Temurin Java runtimes — inline expandable drawer */}
+              <div>
+                <button
+                  type="button"
+                  aria-expanded={openSection === "managedJava"}
+                  onClick={() => toggleSection("managedJava")}
+                  className={`${SETTINGS_ROW} ${
+                    openSection === "managedJava" ? "bg-ink/[0.045]" : ""
+                  }`}
+                >
+                  <CupHotIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                  <span
+                    id="setting-javaManagerTitle"
+                    className="flex-1 min-w-0 truncate text-(color:--text-primary)"
+                  >
+                    {t("javaManagerTitle")}
+                  </span>
+                  <span
+                    className={`min-w-0 max-w-[52%] truncate text-right text-[12.5px] tabular-nums ${
+                      installingJavaMajor !== null
+                        ? "text-tone-info font-medium"
+                        : installedManagedJavaMajors.length > 0
+                          ? "text-(color:--text-secondary) font-mono"
+                          : "text-(color:--text-muted)"
+                    }`}
+                  >
+                    {managedJavaSummary}
+                  </span>
+                  <ChevronRight
+                    aria-hidden="true"
+                    className={`size-3.5 shrink-0 text-(color:--text-muted)/75 transition-transform duration-200 ${
+                      openSection === "managedJava" ? "rotate-90" : ""
+                    }`}
+                  />
+                </button>
+
+                <div
+                  className="settings-collapse"
+                  data-open={openSection === "managedJava"}
+                >
+                  <div className="settings-collapse-inner">
+                    <div className={`${SETTINGS_DRAWER_BODY} space-y-2.5`}>
+                      <p className="text-[11.5px] text-(color:--text-muted)">
+                        {t("javaManagerDesc")}
+                      </p>
+
+                      <div
+                        data-smooth-reflow="grid"
+                        className="grid grid-cols-1 @[520px]:grid-cols-2 gap-2"
+                      >
+                        {managedJavas.map((rt) => {
+                          const isInstallingThis =
+                            installingJavaMajor === rt.major;
+                          const isRemovingThis = removingJavaMajor === rt.major;
+                          const busy =
+                            installingJavaMajor !== null ||
+                            removingJavaMajor !== null;
+                          return (
+                            <div
+                              key={rt.major}
+                              className={`rounded-xl px-3 py-2.5 space-y-2 transition-colors ${
+                                rt.installed
+                                  ? "bg-ink/[0.05]"
+                                  : "bg-(--bg-recessed)/65"
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                        rt.installed
+                                          ? "bg-tone-success"
+                                          : "bg-ink/22"
+                                      }`}
+                                    />
+                                    <span className="text-[12.5px] font-medium text-(color:--text-primary)">
+                                      Java {rt.major}
+                                    </span>
+                                    <span className="text-[10.5px] text-(color:--text-muted)/80 font-mono">
+                                      {rt.recommendedFor}
+                                    </span>
+                                  </div>
+                                  <div className="text-[10.5px] text-(color:--text-muted) font-mono tabular-nums mt-0.5 truncate">
+                                    {rt.installed
+                                      ? `${rt.version ?? `Temurin ${rt.major}`} · ${formatFileSize(rt.sizeBytes)}`
+                                      : t("javaNotInstalledBadge")}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {rt.installed ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() =>
+                                          void handleInstallManagedJava(
+                                            rt.major
+                                          )
+                                        }
+                                        title={t("javaReinstallBtn")}
+                                        aria-label={t("javaReinstallBtn")}
+                                        className="h-6.5 px-2 rounded-lg bg-ink/[0.05] hover:bg-ink/[0.11] text-[10.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                                      >
+                                        {isInstallingThis ? (
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                        ) : (
+                                          <RotateCcw className="w-3 h-3" />
+                                        )}
+                                      </button>
+                                      <ConfirmMorphIconButton
+                                        onConfirm={() =>
+                                          void handleRemoveManagedJava(rt.major)
+                                        }
+                                        disabled={busy}
+                                        title={t("javaRemoveBtn")}
+                                        confirmTitle={t("delete")}
+                                        icon={
+                                          isRemovingThis ? (
+                                            <Loader2 className="w-3 h-3 animate-spin" />
+                                          ) : (
+                                            <Trash2 className="w-3 h-3" />
+                                          )
+                                        }
+                                        sizeClass="w-6.5 h-6.5 rounded-lg"
+                                        className="bg-ink/[0.04] hover:bg-red-500/18 text-(color:--text-muted) hover:text-tone-danger"
+                                        confirmClassName="bg-red-500/20 border border-red-500/45 text-tone-danger-strong hover:bg-red-500/30 scale-[1.04]"
+                                      />
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void handleInstallManagedJava(rt.major)
+                                      }
+                                      className="h-6.5 px-2.5 rounded-lg bg-ink/[0.07] hover:bg-ink/[0.14] text-[11px] text-(color:--text-primary) inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                                    >
+                                      {isInstallingThis ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <Download className="w-3 h-3" />
+                                      )}
+                                      <span>
+                                        {isInstallingThis
+                                          ? t("javaInstalling")
+                                          : t("javaInstallBtn")}
+                                      </span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {isInstallingThis && javaInstallProgress && (
+                                <div className="space-y-1">
+                                  <div className="h-1 rounded-full bg-ink/[0.08] overflow-hidden">
+                                    <div
+                                      className="h-full rounded-full bg-tone-info transition-[width] duration-200"
+                                      style={{
+                                        width: `${Math.max(4, Math.min(100, javaInstallProgress.progress))}%`,
+                                      }}
+                                    />
+                                  </div>
+                                  <div className="flex items-center justify-between text-[10px] font-mono text-(color:--text-muted) tabular-nums">
+                                    <span className="truncate">
+                                      {javaInstallProgress.stage}
+                                    </span>
+                                    <span>
+                                      {Math.round(javaInstallProgress.progress)}%
+                                    </span>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* default Java path — inline expandable drawer */}
+              <div>
+                <button
+                  type="button"
+                  aria-expanded={openSection === "javaPath"}
+                  title={javaPath.trim() || javaPathSummary}
+                  onClick={() => toggleSection("javaPath")}
+                  className={`${SETTINGS_ROW} ${
+                    openSection === "javaPath" ? "bg-ink/[0.045]" : ""
+                  }`}
+                >
+                  <MenuIcon.Wrench className="size-4 shrink-0 text-(color:--text-muted)" />
+                  <span
+                    id="setting-javaPathGlobal"
+                    className="flex-1 min-w-0 truncate text-(color:--text-primary)"
+                  >
+                    {t("javaPathGlobal")}
+                  </span>
+                  <span
+                    className={`min-w-0 max-w-[52%] truncate text-right text-[12.5px] ${
+                      javaPath.trim()
+                        ? "font-mono text-accent-text font-medium"
+                        : "text-(color:--text-muted)"
+                    }`}
+                  >
+                    {javaPathSummary}
+                  </span>
+                  <ChevronRight
+                    aria-hidden="true"
+                    className={`size-3.5 shrink-0 text-(color:--text-muted)/75 transition-transform duration-200 ${
+                      openSection === "javaPath" ? "rotate-90" : ""
+                    }`}
+                  />
+                </button>
+
+                <div
+                  className="settings-collapse"
+                  data-open={openSection === "javaPath"}
+                >
+                  <div className="settings-collapse-inner">
+                    <div className={`${SETTINGS_DRAWER_BODY} space-y-2.5`}>
+                      <div className="flex items-center gap-1.5">
+                        <div className="relative flex-1 min-w-0">
+                          <input
+                            type="text"
+                            value={javaPath}
+                            onChange={(e) => setJavaPath(e.target.value)}
+                            placeholder={t("automatic")}
+                            spellCheck={false}
+                            className={`w-full ${BORDERLESS_INPUT_SM} pr-7 font-mono text-[12px]`}
+                          />
+                          {javaPath && (
+                            <button
+                              type="button"
+                              onClick={() => setJavaPath("")}
+                              aria-label={t("clear")}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-(color:--text-muted) hover:text-(color:--text-primary) cursor-pointer"
+                            >
+                              <X className="size-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={detectingJava}
+                          onClick={() => void handleDetectJava()}
+                          className={`${ACTION_ROW_BTN} shrink-0`}
+                        >
+                          {detectingJava ? t("detecting") : t("detect")}
+                        </button>
+                        {isTauriRuntime() && (
+                          <button
+                            type="button"
+                            onClick={() => void handleBrowseJava()}
+                            className={`${ACTION_ROW_BTN} shrink-0`}
+                          >
+                            {t("browse")}
+                          </button>
+                        )}
+                      </div>
+
+                      {detectedJava && detectedJava.length > 0 && (
+                        <div className="rounded-xl bg-(--bg-recessed)/60 p-1.5 space-y-0.5">
+                          {detectedJava.map((j) => (
+                            <button
+                              key={j.path}
+                              type="button"
+                              onClick={() => {
+                                setJavaPath(j.path);
+                                setDetectedJava(null);
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[11.5px] text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary) transition-colors cursor-pointer"
+                            >
+                              <span className="truncate font-mono">{j.path}</span>
+                              <span className="shrink-0 text-[10.5px] text-(color:--text-muted) tabular-nums">
+                                {j.vendor} {j.version}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Group 4: storage & updates */}
+          <section className="space-y-1">
+            <div className={SETTINGS_SECTION_LABEL}>
+              {t("settingsSectionStorage")}
+            </div>
+
+            <div className={SETTINGS_GROUP_CARD}>
+              {/* storage & disk usage */}
+              <div className="px-4 py-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <ServerSquareIcon className="size-4 shrink-0 mt-0.5 text-(color:--text-muted)" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] text-(color:--text-primary) flex items-center gap-2 flex-wrap">
+                        <span id="setting-storageTitle">
+                          {t("storageTitle")}
+                        </span>
+                        {storageStats && (
+                          <span className="text-[12px] text-(color:--text-muted) tabular-nums">
+                            {formatFileSize(storageStats.totalBytes)}
+                          </span>
+                        )}
+                        {dataDirInfo?.isCustom && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-accent/15 text-accent-text text-[10px] font-medium">
+                            custom
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] font-mono text-(color:--text-muted)/80 truncate mt-0.5 select-text">
+                        {settings?.dataDir ?? "..."}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                    <button
+                      type="button"
+                      onClick={() => void refetchStorage()}
+                      title={t("refresh")}
+                      aria-label={t("refresh")}
+                      className="size-8 rounded-xl flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clearCacheMutation.isPending}
+                      onClick={() => clearCacheMutation.mutate()}
+                      className={ACTION_ROW_BTN}
+                    >
+                      {t("clearCache")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleOpenDataDirModal}
+                      className={ACTION_ROW_BTN}
+                    >
+                      <FolderCog className="w-3.5 h-3.5 opacity-75" />
+                      <span>{t("dataDirChangeBtn")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        settings && riftApi.openFolder(settings.dataDir)
+                      }
+                      className={ACTION_ROW_BTN}
+                    >
+                      {fileManagerLabel}
+                    </button>
+                  </div>
+                </div>
+
+                {dataDirInfo?.restartRequired && (
+                  <div className="rounded-xl bg-amber-500/[0.08] border border-amber-400/20 px-3 py-2 flex items-center justify-between gap-2 text-[11.5px]">
+                    <div className="min-w-0">
+                      <div className="text-tone-warn font-medium">
+                        {t("dataDirRestartBanner")}
+                      </div>
+                      <div className="text-[10.5px] font-mono text-(color:--text-muted) truncate">
+                        {dataDirInfo.configuredDir}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void riftApi.restartApp()}
+                      className="h-7 px-3 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] font-medium btn-bevel shrink-0 transition-colors cursor-pointer"
+                    >
+                      {t("dataDirRestartBtn")}
+                    </button>
+                  </div>
+                )}
+
+                {storageStats && storageSegments.length > 0 && (
+                  <div className="space-y-2 pl-7">
+                    <div className="h-1.5 rounded-full bg-ink/[0.08] overflow-hidden flex gap-0.5">
+                      {storageSegments.map((seg) => (
+                        <div
+                          key={seg.label}
+                          style={{
+                            width: `${seg.pct}%`,
+                            backgroundColor: seg.color,
+                          }}
+                          title={`${seg.label}: ${formatFileSize(seg.bytes)}`}
+                        />
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-(color:--text-muted) tabular-nums">
+                      {storageSegments.map((seg) => (
+                        <span
+                          key={seg.label}
+                          className="inline-flex items-center gap-1.5"
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: seg.color }}
+                          />
+                          <span>
+                            {seg.label} {formatFileSize(seg.bytes)}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
-            )}
-          </div>
+
+              {/* updates & version */}
+              <div className="px-4 py-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <InfoCircleIcon className="size-4 shrink-0 text-(color:--text-muted)" />
+                    <div className="text-[12.5px] text-(color:--text-muted) min-w-0">
+                      <span className="text-(color:--text-primary) font-medium">
+                        Rift v{platform?.appVersion ?? "0.1.0"}
+                      </span>
+                      <span className="mx-1.5 text-(color:--text-subtle)">
+                        ·
+                      </span>
+                      <span>
+                        {updateStatus === "available" && updateVersion
+                          ? `${t("updateAvailable")} v${updateVersion}`
+                          : updateStatus === "downloading"
+                            ? updateTotalBytes
+                              ? `${t("updateDownloading")} ${Math.min(
+                                  100,
+                                  Math.round(
+                                    (updateDownloadedBytes / updateTotalBytes) *
+                                      100
+                                  )
+                                )}%`
+                              : t("updateDownloading")
+                            : updateStatus === "ready"
+                              ? t("updateReadyWaitingGame")
+                              : updateStatus === "installing"
+                                ? t("updateInstalling")
+                                : updateStatus === "error"
+                                  ? updateErrorMessage || t("updateCheckError")
+                                  : updateStatus === "up_to_date"
+                                    ? t("upToDate")
+                                    : platform?.target ?? "macos-arm64"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 ml-auto">
+                    {(updateStatus === "available" ||
+                      updateStatus === "ready") &&
+                      updateVersion && (
+                        <button
+                          type="button"
+                          onClick={() => void handleInstallUpdate()}
+                          className="h-7.5 px-3 rounded-xl bg-accent hover:bg-accent-hover text-on-accent text-[11.5px] font-semibold btn-bevel inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          {updateStatus === "ready" ? (
+                            <span>{t("updateRestartNowBtn")}</span>
+                          ) : updateCanAutoInstall ? (
+                            <>
+                              <Download className="w-3 h-3" />
+                              <span>{t("updateInstallRestartBtn")}</span>
+                            </>
+                          ) : (
+                            <>
+                              <ExternalLink className="w-3 h-3" />
+                              <span>{t("updateDownloadBtn")}</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    {updateStatus === "error" && updateFallbackUrl && (
+                      <button
+                        type="button"
+                        onClick={() => void riftApi.openUrl(updateFallbackUrl)}
+                        className={ACTION_ROW_BTN}
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>{t("updateDownloadBtn")}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={
+                        updateStatus === "checking" ||
+                        updateStatus === "downloading" ||
+                        updateStatus === "installing"
+                      }
+                      onClick={() => void handleCheckUpdates()}
+                      className={ACTION_ROW_BTN}
+                    >
+                      {updateStatus === "checking"
+                        ? t("checkingUpdates")
+                        : t("checkUpdates")}
+                    </button>
+                  </div>
+                </div>
+
+                {(updateStatus === "downloading" ||
+                  updateStatus === "installing") && (
+                  <div className="space-y-1 pl-7">
+                    <div className="h-1 rounded-full bg-(--bg-recessed) overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-tone-info transition-[width] duration-150"
+                        style={{
+                          width:
+                            updateStatus === "installing"
+                              ? "100%"
+                              : updateTotalBytes && updateTotalBytes > 0
+                                ? `${Math.min(
+                                    100,
+                                    Math.round(
+                                      (updateDownloadedBytes /
+                                        updateTotalBytes) *
+                                        100
+                                    )
+                                  )}%`
+                                : "35%",
+                        }}
+                      />
+                    </div>
+                    {updateTotalBytes && updateTotalBytes > 0 && (
+                      <div className="text-[10.5px] text-(color:--text-muted) tabular-nums text-right">
+                        {formatFileSize(updateDownloadedBytes)} /{" "}
+                        {formatFileSize(updateTotalBytes)}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* Group 5: social auto-posts */}
+          <section className="space-y-1">
+            <div className={SETTINGS_SECTION_LABEL}>
+              {t("autoPostSectionTitle")}
+            </div>
+
+            <div className={SETTINGS_GROUP_CARD}>
+              <div className={`${SETTINGS_ROW_STATIC} justify-between`}>
+                <div className="min-w-0 flex-1 pr-3">
+                  <div className="text-[13px] text-(color:--text-primary) truncate">
+                    {t("autoPostPackUpdateLabel")}
+                  </div>
+                  <div className="text-[11.5px] text-(color:--text-muted) truncate mt-0.5">
+                    {t("autoPostPackUpdateHint")}
+                  </div>
+                </div>
+                <Switch
+                  checked={autoPostPrefs.packUpdate}
+                  onChange={(checked) =>
+                    setAutoPostPrefs({ packUpdate: checked })
+                  }
+                  ariaLabel={t("autoPostPackUpdateLabel")}
+                />
+              </div>
+
+              <div className={`${SETTINGS_ROW_STATIC} justify-between`}>
+                <div className="min-w-0 flex-1 pr-3">
+                  <div className="text-[13px] text-(color:--text-primary) truncate">
+                    {t("autoPostScreenshotLabel")}
+                  </div>
+                  <div className="text-[11.5px] text-(color:--text-muted) truncate mt-0.5">
+                    {t("autoPostScreenshotHint")}
+                  </div>
+                </div>
+                <Switch
+                  checked={autoPostPrefs.screenshot}
+                  onChange={(checked) =>
+                    setAutoPostPrefs({ screenshot: checked })
+                  }
+                  ariaLabel={t("autoPostScreenshotLabel")}
+                />
+              </div>
+            </div>
+          </section>
         </div>
       </ScrollArea>
 

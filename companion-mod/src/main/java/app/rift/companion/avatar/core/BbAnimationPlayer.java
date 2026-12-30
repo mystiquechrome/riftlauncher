@@ -128,6 +128,30 @@ public final class BbAnimationPlayer {
             float weight,
             BoneTransform out
     ) {
+        sampleBone(anim, boneUuid, boneName, elapsedSec, snapshot, null, weight, out);
+    }
+
+    /**
+     * Evaluates {@code anim} onto {@code out} with stateful Molang {@code v.*} variables.
+     */
+    public static void sampleBone(
+            BbModel.BbAnimation anim,
+            String boneUuid,
+            String boneName,
+            double elapsedSec,
+            PlayerSnapshot snapshot,
+            java.util.Map<String, Float> vars,
+            float weight,
+            BoneTransform out
+    ) {
+        sampleWithContext(anim, boneUuid, boneName, elapsedSec,
+                new MolangEvaluator.EvalContext(0.0, 0.0, 0.0, false, snapshot, vars), weight, out);
+    }
+
+    static void sampleWithContext(
+            BbModel.BbAnimation anim, String boneUuid, String boneName, double elapsedSec,
+            MolangEvaluator.EvalContext frame, float weight, BoneTransform out
+    ) {
         if (anim == null || weight <= 1e-4F) return;
         BbModel.BoneChannel ch = anim.channelsByUuid().get(boneUuid);
         if (ch == null && boneName != null) {
@@ -136,7 +160,9 @@ public final class BbAnimationPlayer {
         if (ch == null) return;
 
         float t = wrapTime(elapsedSec, anim.lengthSec(), anim.loopMode());
-        MolangEvaluator.EvalContext ctx = new MolangEvaluator.EvalContext(t, snapshot);
+        MolangEvaluator.EvalContext ctx = new MolangEvaluator.EvalContext(
+                t, frame.stateTime, frame.emoteTime, frame.emoting, frame.snapshot, frame.vars);
+        ctx.emoteTags = frame.emoteTags;
 
         float[] v = new float[3];
         if (!ch.rotation().isEmpty()) {

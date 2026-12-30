@@ -333,10 +333,10 @@ export function AuthView({
       )}
 
       <ScrollArea
-        className="flex-1 min-h-0"
-        viewportClassName="px-4 py-2"
+        className="flex-1 min-h-0 -mr-3"
+        viewportClassName="pl-4 pr-7 py-2"
         contentClassName="items-center justify-center"
-        trackInset={6}
+        trackInset={10}
       >
         <div key={step} className="w-full max-w-[420px] view-enter">
           {step === "choose" && (

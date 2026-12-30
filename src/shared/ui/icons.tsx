@@ -4,6 +4,12 @@ import { HeartIcon as HeartBoldDuotone } from "@solar-icons/react/bold-duotone/h
 import { HeartIcon as HeartLinear } from "@solar-icons/react/linear/heart";
 import { StarIcon as StarBoldDuotone } from "@solar-icons/react/bold-duotone/star";
 import { StarIcon as StarLinear } from "@solar-icons/react/linear/star";
+import { BookmarkIcon as BookmarkBoldDuotone } from "@solar-icons/react/bold-duotone/bookmark";
+import { BookmarkIcon as BookmarkLinear } from "@solar-icons/react/linear/bookmark";
+import { RepeatIcon as RepeatLinear } from "@solar-icons/react/linear/repeat";
+import { LinkMinimalisticIcon as LinkMinimalisticLinear } from "@solar-icons/react/linear/link-minimalistic";
+import { FlagIcon as FlagLinear } from "@solar-icons/react/linear/flag";
+import { ForbiddenIcon as ForbiddenLinear } from "@solar-icons/react/linear/forbidden";
 import { AddIcon as AddLinear } from "@solar-icons/react/linear/add";
 import { MinusIcon as MinusLinear } from "@solar-icons/react/linear/minus";
 import { CloseIcon as CloseLinear } from "@solar-icons/react/linear/close";
@@ -25,10 +31,16 @@ import { UndoLeftRoundIcon as UndoLeftRoundLinear } from "@solar-icons/react/lin
 import { UndoRightRoundIcon as UndoRightRoundLinear } from "@solar-icons/react/linear/undo-right-round";
 import { ReplyIcon as ReplyLinear } from "@solar-icons/react/linear/reply";
 import { PowerIcon as PowerLinear } from "@solar-icons/react/linear/power";
+import { ToggleLeftIcon as ToggleLeftLinear } from "@solar-icons/react/linear/toggle-left";
+import { ToggleRightIcon as ToggleRightLinear } from "@solar-icons/react/linear/toggle-right";
 import { UnlinkIcon as UnlinkLinear } from "@solar-icons/react/linear/unlink";
 import { WiFiOffIcon as WiFiOffLinear } from "@solar-icons/react/linear/wi-fi-off";
 import { PaperclipIcon as PaperclipLinear } from "@solar-icons/react/linear/paperclip";
 import { StopIcon as StopLinear } from "@solar-icons/react/linear/stop";
+import { ListUnorderedIcon as ListUnorderedLinear } from "@solar-icons/react/linear/list-unordered";
+import { Rows4Icon as Rows4Linear } from "@solar-icons/react/linear/rows-4";
+import { Grid2x2Icon as Grid2x2Linear } from "@solar-icons/react/linear/grid-2x2";
+import { Widget3Icon as Widget3Linear } from "@solar-icons/react/linear/widget-3";
 
 export type AppIcon = ComponentType<IconProps>;
 
@@ -73,9 +85,17 @@ function makeBoldStrokeSolarIcon(
   });
 }
 
-// Toggleable filled/outline favorites & likes
+// Toggleable filled/outline favorites, likes & bookmarks
 export const Heart = makeToggleableSolarIcon(HeartBoldDuotone, HeartLinear);
 export const Star = makeToggleableSolarIcon(StarBoldDuotone, StarLinear);
+export const Bookmark = makeToggleableSolarIcon(
+  BookmarkBoldDuotone,
+  BookmarkLinear
+);
+export const Repeat = makeBoldStrokeSolarIcon(RepeatLinear, 1.95);
+export const Link2 = makeBoldStrokeSolarIcon(LinkMinimalisticLinear, 1.95);
+export const Flag = makeBoldStrokeSolarIcon(FlagLinear, 1.95);
+export const Ban = makeBoldStrokeSolarIcon(ForbiddenLinear, 1.95);
 
 // Crisp bold stroke glyphs (arrows, chevrons, plus/minus, close/check, line actions)
 export const Plus = makeBoldStrokeSolarIcon(AddLinear, 2.25);
@@ -99,10 +119,16 @@ export const RotateCcw = makeBoldStrokeSolarIcon(UndoLeftRoundLinear, 2.1);
 export const RotateCw = makeBoldStrokeSolarIcon(UndoRightRoundLinear, 2.1);
 export const Reply = makeBoldStrokeSolarIcon(ReplyLinear, 2.1);
 export const Power = makeBoldStrokeSolarIcon(PowerLinear, 2.1);
+export const ToggleLeft = makeBoldStrokeSolarIcon(ToggleLeftLinear, 2.0);
+export const ToggleRight = makeBoldStrokeSolarIcon(ToggleRightLinear, 2.0);
 export const Link2Off = makeBoldStrokeSolarIcon(UnlinkLinear, 2.05);
 export const WifiOff = makeBoldStrokeSolarIcon(WiFiOffLinear, 2.0);
 export const Paperclip = makeBoldStrokeSolarIcon(PaperclipLinear, 2.0);
 export const WindowMaximize = makeBoldStrokeSolarIcon(StopLinear, 2.0);
+export const ViewList = makeBoldStrokeSolarIcon(ListUnorderedLinear, 1.95);
+export const ViewCompact = makeBoldStrokeSolarIcon(Rows4Linear, 1.95);
+export const ViewGrid = makeBoldStrokeSolarIcon(Grid2x2Linear, 1.95);
+export const ViewHero = makeBoldStrokeSolarIcon(Widget3Linear, 1.95);
 
 // Solar Bold Duotone solid / object icons
 export { DangerCircleIcon as AlertCircle } from "@solar-icons/react/bold-duotone/danger-circle";
@@ -124,6 +150,7 @@ export { SquareTopDownIcon as ExternalLink } from "@solar-icons/react/bold-duoto
 export { EyeIcon as Eye } from "@solar-icons/react/bold-duotone/eye";
 export { EyeClosedIcon as EyeOff } from "@solar-icons/react/bold-duotone/eye-closed";
 export { FeatherIcon as Feather } from "@solar-icons/react/bold-duotone/feather";
+export { FeedIcon as Feed } from "@solar-icons/react/bold-duotone/feed";
 export { ZipFileIcon as FileArchive } from "@solar-icons/react/bold-duotone/zip-file";
 export { FileCodeIcon as FileCode2 } from "@solar-icons/react/bold-duotone/file-code";
 export { DocumentTextIcon as FileText } from "@solar-icons/react/bold-duotone/document-text";
@@ -151,11 +178,13 @@ export { ChatRoundDotsIcon as MessageCircle } from "@solar-icons/react/bold-duot
 export { ChatSquareDotsIcon as MessageSquare } from "@solar-icons/react/bold-duotone/chat-square-dots";
 export { MenuDotsIcon as MoreHorizontal } from "@solar-icons/react/bold/menu-dots";
 export { MonitorIcon as Monitor } from "@solar-icons/react/bold-duotone/monitor";
+export { MicrophoneIcon as Mic } from "@solar-icons/react/bold-duotone/microphone";
 export { MoonIcon as Moon } from "@solar-icons/react/bold-duotone/moon";
 export { MouseIcon as Mouse } from "@solar-icons/react/bold-duotone/mouse";
 export { BoxIcon as Package } from "@solar-icons/react/bold-duotone/box";
 export { Palette2Icon as Palette } from "@solar-icons/react/bold-duotone/palette-2";
 export { PaintBrushIcon as PaintBrush } from "@solar-icons/react/bold-duotone/paint-brush";
+export { PauseIcon as Pause } from "@solar-icons/react/bold/pause";
 export { Pen2Icon as Pencil } from "@solar-icons/react/bold-duotone/pen-2";
 export { PinIcon as Pin } from "@solar-icons/react/bold-duotone/pin";
 export { PinOffIcon as PinOff } from "@solar-icons/react/bold-duotone/pin-off";
@@ -173,6 +202,7 @@ export { ShieldWarningIcon as ShieldAlert } from "@solar-icons/react/bold-duoton
 export { ShieldCheckIcon as ShieldCheck } from "@solar-icons/react/bold-duotone/shield-check";
 export { TShirtIcon as Shirt } from "@solar-icons/react/bold-duotone/t-shirt";
 export { Tuning2Icon as SlidersHorizontal } from "@solar-icons/react/bold-duotone/tuning-2";
+export { SoundwaveIcon as Soundwave } from "@solar-icons/react/linear/soundwave";
 export { StarsMinimalisticIcon as Sparkles } from "@solar-icons/react/bold-duotone/stars-minimalistic";
 export { StopIcon as Square } from "@solar-icons/react/bold/stop";
 export { Sun2Icon as Sun } from "@solar-icons/react/bold-duotone/sun-2";

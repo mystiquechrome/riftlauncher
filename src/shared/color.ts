@@ -100,6 +100,126 @@ function rgbToHex(r: number, g: number, b: number): string {
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 }
 
+function srgbChannelToLinear(v: number): number {
+  const c = clamp(v / 255, 0, 1);
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function linearChannelToSrgb(c: number): number {
+  const clamped = clamp(c, 0, 1);
+  const v =
+    clamped <= 0.0031308
+      ? 12.92 * clamped
+      : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+  return Math.round(clamp(v, 0, 1) * 255);
+}
+
+function rgbToOklab(r: number, g: number, b: number): [number, number, number] {
+  const lr = srgbChannelToLinear(r);
+  const lg = srgbChannelToLinear(g);
+  const lb = srgbChannelToLinear(b);
+
+  const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+  const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+  const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+
+function oklabToRgb(L: number, a: number, b: number): [number, number, number] {
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  const s_ = L - 0.0894841775 * a - 1.291485548 * b;
+
+  const l = l_ * l_ * l_;
+  const m = m_ * m_ * m_;
+  const s = s_ * s_ * s_;
+
+  const lr = +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+  const lg = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+  const lb = -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s;
+
+  return [
+    linearChannelToSrgb(lr),
+    linearChannelToSrgb(lg),
+    linearChannelToSrgb(lb),
+  ];
+}
+
+function mixOklabHex(hexA: string, hexB: string, t: number): string {
+  const a = hexToRgb(hexA);
+  const b = hexToRgb(hexB);
+  if (!a || !b) return hexA;
+  const labA = rgbToOklab(a[0], a[1], a[2]);
+  const labB = rgbToOklab(b[0], b[1], b[2]);
+  const mixed = oklabToRgb(
+    labA[0] + (labB[0] - labA[0]) * t,
+    labA[1] + (labB[1] - labA[1]) * t,
+    labA[2] + (labB[2] - labA[2]) * t
+  );
+  return rgbToHex(mixed[0], mixed[1], mixed[2]);
+}
+
+function buildSmoothRadialGlow(
+  rgb: [number, number, number],
+  peakAlpha: number,
+  shapeAndPosition: string
+): string {
+  const [r, g, b] = rgb;
+  const a = (factor: number) => (peakAlpha * factor).toFixed(3);
+  return `radial-gradient(${shapeAndPosition}, rgba(${r}, ${g}, ${b}, ${a(1)}) 0%, rgba(${r}, ${g}, ${b}, ${a(0.72)}) 22%, rgba(${r}, ${g}, ${b}, ${a(0.36)}) 44%, rgba(${r}, ${g}, ${b}, ${a(0.13)}) 64%, rgba(${r}, ${g}, ${b}, ${a(0.03)}) 82%, rgba(${r}, ${g}, ${b}, 0) 100%)`;
+}
+
+export interface AtmosphericGradientSpec {
+  left: string;
+  mid: string;
+  right: string;
+  glowA: [number, number, number];
+  glowAAlpha: number;
+  glowB: [number, number, number];
+  glowBAlpha: number;
+  angleDeg?: number;
+}
+
+/**
+ * Composes a perceptually smooth multi-stop OKLab linear gradient with eased radial blooms
+ * to avoid harsh halo rings, muddy midpoints, and 8-bit banding.
+ */
+export function buildAtmosphericGradient(spec: AtmosphericGradientSpec): string {
+  const {
+    left,
+    mid,
+    right,
+    glowA,
+    glowAAlpha,
+    glowB,
+    glowBAlpha,
+    angleDeg = 125,
+  } = spec;
+  const stop25 = mixOklabHex(left, mid, 0.5);
+  const stop75 = mixOklabHex(mid, right, 0.5);
+
+  return [
+    buildSmoothRadialGlow(glowA, glowAAlpha, "ellipse 72% 112% at 14% 12%"),
+    buildSmoothRadialGlow(glowB, glowBAlpha, "ellipse 66% 106% at 86% 20%"),
+    `linear-gradient(${angleDeg}deg, ${left} 0%, ${stop25} 25%, ${mid} 50%, ${stop75} 75%, ${right} 100%)`,
+  ].join(", ");
+}
+
+export interface BannerGradientOptions {
+  theme?: "dark" | "light";
+  secondaryHex?: string | null;
+}
+
+export interface AvatarColorPair {
+  primary: string;
+  secondary: string | null;
+}
+
 /**
  * Normalizes an arbitrary avatar color into a refined dark-mode atmospheric banner palette
  * so near-black, neon, or washed-out white icons still produce lush, readable banners.
@@ -131,46 +251,169 @@ export function buildBannerPalette(hex: string | null | undefined): BannerPalett
 }
 
 /**
- * Builds a rich, atmospheric multi-color CSS gradient from a base accent hex by shifting
- * hue slightly in both directions (±) for harmonious dark-mode depth.
+ * Builds a rich, silky atmospheric CSS gradient from a base accent hex (and optional
+ * companion hue) tuned cleanly for either dark or light UI surfaces.
  */
-export function buildBannerGradient(hex: string | null | undefined): string {
+export function buildBannerGradient(
+  hex: string | null | undefined,
+  options?: BannerGradientOptions
+): string {
+  const theme = options?.theme ?? "dark";
   const rgb = hex ? hexToRgb(hex) : null;
+
   if (!rgb) {
-    return "radial-gradient(ellipse 68% 95% at 18% 18%, rgba(128, 128, 128, 0.32) 0%, transparent 68%), radial-gradient(ellipse 62% 90% at 84% 24%, rgba(92, 92, 92, 0.30) 0%, transparent 70%), linear-gradient(128deg, #323232 0%, #3c3c3c 48%, #262626 100%)";
+    return theme === "light"
+      ? buildAtmosphericGradient({
+          left: "#cdd2da",
+          mid: "#d7dce4",
+          right: "#c7cdd7",
+          glowA: [232, 236, 244],
+          glowAAlpha: 0.48,
+          glowB: [188, 196, 212],
+          glowBAlpha: 0.36,
+        })
+      : buildAtmosphericGradient({
+          left: "#2a2d33",
+          mid: "#33373f",
+          right: "#25282e",
+          glowA: [128, 136, 150],
+          glowAAlpha: 0.24,
+          glowB: [88, 96, 112],
+          glowBAlpha: 0.2,
+        });
   }
 
   const [h, s, l] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
 
-  // Achromatic / grayscale colors get a clean neutral soft-graphite gradient
-  if (s < 0.08 || l < 0.04 || l > 0.96) {
-    const baseL = clamp(l, 0.20, 0.34);
-    const leftRgb = hslToRgb(0, 0, clamp(baseL + 0.05, 0.22, 0.40));
-    const midRgb = hslToRgb(0, 0, baseL);
-    const rightRgb = hslToRgb(0, 0, clamp(baseL - 0.06, 0.14, 0.30));
-    const glowRgb = hslToRgb(0, 0, clamp(baseL + 0.14, 0.32, 0.52));
-    return [
-      `radial-gradient(ellipse 70% 100% at 18% 15%, rgba(${glowRgb[0]}, ${glowRgb[1]}, ${glowRgb[2]}, 0.32) 0%, transparent 68%)`,
-      `radial-gradient(ellipse 60% 90% at 86% 22%, rgba(${rightRgb[0]}, ${rightRgb[1]}, ${rightRgb[2]}, 0.38) 0%, transparent 70%)`,
-      `linear-gradient(128deg, ${rgbToHex(...leftRgb)} 0%, ${rgbToHex(...midRgb)} 50%, ${rgbToHex(...rightRgb)} 100%)`,
-    ].join(", ");
+  // Achromatic / grayscale colors get a refined neutral stone/graphite mesh
+  if (s < 0.06 || l < 0.04 || l > 0.96) {
+    if (theme === "light") {
+      const baseL = clamp(0.79 + (l - 0.5) * 0.08, 0.75, 0.84);
+      const leftRgb = hslToRgb(215, 0.08, clamp(baseL - 0.02, 0.72, 0.82));
+      const midRgb = hslToRgb(215, 0.07, baseL);
+      const rightRgb = hslToRgb(220, 0.09, clamp(baseL - 0.04, 0.7, 0.8));
+      return buildAtmosphericGradient({
+        left: rgbToHex(...leftRgb),
+        mid: rgbToHex(...midRgb),
+        right: rgbToHex(...rightRgb),
+        glowA: hslToRgb(210, 0.12, clamp(baseL + 0.08, 0.84, 0.92)),
+        glowAAlpha: 0.46,
+        glowB: hslToRgb(225, 0.12, clamp(baseL - 0.06, 0.66, 0.78)),
+        glowBAlpha: 0.34,
+      });
+    }
+
+    const baseL = clamp(0.2 + (l - 0.5) * 0.08, 0.17, 0.25);
+    const leftRgb = hslToRgb(215, 0.07, clamp(baseL + 0.02, 0.19, 0.28));
+    const midRgb = hslToRgb(215, 0.06, baseL + 0.03);
+    const rightRgb = hslToRgb(220, 0.08, clamp(baseL - 0.02, 0.15, 0.23));
+    return buildAtmosphericGradient({
+      left: rgbToHex(...leftRgb),
+      mid: rgbToHex(...midRgb),
+      right: rgbToHex(...rightRgb),
+      glowA: hslToRgb(210, 0.1, clamp(baseL + 0.22, 0.38, 0.52)),
+      glowAAlpha: 0.24,
+      glowB: hslToRgb(225, 0.1, clamp(baseL + 0.14, 0.3, 0.44)),
+      glowBAlpha: 0.18,
+    });
   }
 
-  const baseS = clamp(s < 0.32 ? s * 1.3 : s, 0.34, 0.72);
-  const baseL = clamp(l, 0.3, 0.44);
+  // Optional secondary hue (e.g. second dominant color from an instance icon)
+  let rightHue = h + 26;
+  let rightSatFactor = 0.92;
+  if (options?.secondaryHex) {
+    const secRgb = hexToRgb(options.secondaryHex);
+    if (secRgb) {
+      const [h2, s2] = rgbToHsl(secRgb[0], secRgb[1], secRgb[2]);
+      if (s2 >= 0.1) {
+        rightHue = h2;
+        rightSatFactor = clamp(s2 / Math.max(0.18, s), 0.72, 1.08);
+      }
+    }
+  }
 
-  const leftRgb = hslToRgb(h - 24, clamp(baseS * 0.95, 0.3, 0.7), clamp(baseL - 0.04, 0.24, 0.42));
-  const midRgb = hslToRgb(h, baseS, baseL);
-  const rightRgb = hslToRgb(h + 28, clamp(baseS * 0.88, 0.28, 0.66), clamp(baseL - 0.08, 0.2, 0.38));
+  // Preserve subtle earthy/muted tones (like parchment or steel) without over-saturating them
+  const isMuted = s < 0.26;
 
-  const glowLeft = hslToRgb(h - 14, clamp(baseS * 1.08, 0.38, 0.78), clamp(baseL + 0.12, 0.42, 0.58));
-  const glowRight = hslToRgb(h + 32, clamp(baseS * 0.96, 0.32, 0.72), clamp(baseL + 0.08, 0.38, 0.54));
+  if (theme === "light") {
+    const baseS = isMuted
+      ? clamp(s * 1.15, 0.16, 0.34)
+      : clamp(s * 0.84, 0.38, 0.64);
+    const baseL = clamp(0.77 + (l - 0.5) * 0.06, 0.74, 0.81);
 
-  return [
-    `radial-gradient(ellipse 70% 100% at 16% 14%, rgba(${glowLeft[0]}, ${glowLeft[1]}, ${glowLeft[2]}, 0.48) 0%, transparent 66%)`,
-    `radial-gradient(ellipse 62% 92% at 84% 22%, rgba(${glowRight[0]}, ${glowRight[1]}, ${glowRight[2]}, 0.42) 0%, transparent 68%)`,
-    `linear-gradient(128deg, ${rgbToHex(...leftRgb)} 0%, ${rgbToHex(...midRgb)} 48%, ${rgbToHex(...rightRgb)} 100%)`,
-  ].join(", ");
+    const leftRgb = hslToRgb(
+      h - 14,
+      clamp(baseS * 0.96, 0.15, 0.62),
+      clamp(baseL - 0.02, 0.72, 0.8)
+    );
+    const midRgb = hslToRgb(h, baseS, clamp(baseL + 0.015, 0.75, 0.83));
+    const rightRgb = hslToRgb(
+      rightHue,
+      clamp(baseS * rightSatFactor, 0.15, 0.62),
+      clamp(baseL - 0.015, 0.72, 0.81)
+    );
+
+    const glowA = hslToRgb(
+      h - 8,
+      clamp(baseS * 1.15, 0.22, 0.76),
+      clamp(baseL + 0.03, 0.76, 0.85)
+    );
+    const glowB = hslToRgb(
+      rightHue + 8,
+      clamp(baseS * rightSatFactor * 1.08, 0.2, 0.72),
+      clamp(baseL + 0.01, 0.74, 0.84)
+    );
+
+    return buildAtmosphericGradient({
+      left: rgbToHex(...leftRgb),
+      mid: rgbToHex(...midRgb),
+      right: rgbToHex(...rightRgb),
+      glowA,
+      glowAAlpha: 0.48,
+      glowB,
+      glowBAlpha: 0.38,
+    });
+  }
+
+  // Dark theme
+  const baseS = isMuted
+    ? clamp(s * 0.92, 0.11, 0.24)
+    : clamp(s * 0.86, 0.3, 0.62);
+  const baseL = clamp(0.24 + (l - 0.5) * 0.08, 0.2, 0.31);
+  const leftShift = isMuted ? 6 : 16;
+
+  const leftRgb = hslToRgb(
+    h - leftShift,
+    clamp(baseS * 0.96, 0.11, 0.6),
+    clamp(baseL - 0.02, 0.17, 0.29)
+  );
+  const midRgb = hslToRgb(h, baseS, clamp(baseL + 0.03, 0.22, 0.34));
+  const rightRgb = hslToRgb(
+    rightHue,
+    clamp(baseS * rightSatFactor, 0.14, 0.58),
+    clamp(baseL - 0.03, 0.16, 0.28)
+  );
+
+  const glowA = hslToRgb(
+    h - 8,
+    clamp(baseS * 1.18, 0.24, 0.74),
+    clamp(baseL + 0.3, 0.52, 0.68)
+  );
+  const glowB = hslToRgb(
+    rightHue + 10,
+    clamp(baseS * rightSatFactor * 1.1, 0.22, 0.7),
+    clamp(baseL + 0.26, 0.48, 0.64)
+  );
+
+  return buildAtmosphericGradient({
+    left: rgbToHex(...leftRgb),
+    mid: rgbToHex(...midRgb),
+    right: rgbToHex(...rightRgb),
+    glowA,
+    glowAAlpha: 0.28,
+    glowB,
+    glowBAlpha: 0.2,
+  });
 }
 
 export function extractSkinAccentColor(
@@ -183,24 +426,60 @@ export function extractSkinAccentColor(
   return extractDominantColorFromImage(normalized);
 }
 
-const iconColorCache = new Map<string, string | null>();
+const MAX_PALETTE_CACHE_ENTRIES = 96;
+const iconPaletteCache = new Map<string, AvatarColorPair | null>();
+
+function cacheKeyForImageSource(url: string): string {
+  if (url.length <= 160) return url;
+  // Compact fingerprint for large base64 data URLs so the cache never retains raw image payloads
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  const step = Math.max(1, Math.floor(url.length / 256));
+  for (let i = 0; i < url.length; i += step) {
+    const ch = url.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b);
+  }
+  return `d:${url.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
+
+function setCachedPalette(key: string, value: AvatarColorPair | null): void {
+  if (iconPaletteCache.size >= MAX_PALETTE_CACHE_ENTRIES) {
+    const oldest = iconPaletteCache.keys().next().value;
+    if (oldest !== undefined) iconPaletteCache.delete(oldest);
+  }
+  iconPaletteCache.set(key, value);
+}
+
+export function getCachedAvatarPalette(
+  url: string | null | undefined
+): AvatarColorPair | null | undefined {
+  if (!url) return undefined;
+  const key = cacheKeyForImageSource(url);
+  return iconPaletteCache.has(key) ? iconPaletteCache.get(key) ?? null : undefined;
+}
 
 /**
- * Extracts the most vibrant dominant accent color from an avatar URL via an offscreen 24×24 canvas.
- * Falls back cleanly to null on CORS restriction or load error.
+ * Extracts primary and optional companion accent colors from an avatar image URL via
+ * an offscreen 24×24 canvas. Falls back cleanly to null on CORS restriction or load error.
  */
-export function extractDominantColorFromImage(url: string): Promise<string | null> {
+export function extractAvatarPaletteFromImage(
+  url: string
+): Promise<AvatarColorPair | null> {
   if (!url) return Promise.resolve(null);
-  if (iconColorCache.has(url)) {
-    return Promise.resolve(iconColorCache.get(url) ?? null);
+  const cacheKey = cacheKeyForImageSource(url);
+  if (iconPaletteCache.has(cacheKey)) {
+    return Promise.resolve(iconPaletteCache.get(cacheKey) ?? null);
   }
 
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = "anonymous";
+    if (!url.startsWith("data:")) {
+      img.crossOrigin = "anonymous";
+    }
 
-    const finish = (value: string | null) => {
-      iconColorCache.set(url, value);
+    const finish = (value: AvatarColorPair | null) => {
+      setCachedPalette(cacheKey, value);
       resolve(value);
     };
 
@@ -220,7 +499,8 @@ export function extractDominantColorFromImage(url: string): Promise<string | nul
         const { data } = ctx.getImageData(0, 0, size, size);
 
         // 12 hue buckets (30deg each) weighted by saturation & mid-range luminance
-        const buckets = Array.from({ length: 12 }, () => ({
+        const buckets = Array.from({ length: 12 }, (_, idx) => ({
+          idx,
           weight: 0,
           r: 0,
           g: 0,
@@ -263,11 +543,48 @@ export function extractDominantColorFromImage(url: string): Promise<string | nul
         }
 
         if (best.weight > 0.5) {
-          finish(rgbToHex(best.r / best.weight, best.g / best.weight, best.b / best.weight));
+          const primary = rgbToHex(
+            best.r / best.weight,
+            best.g / best.weight,
+            best.b / best.weight
+          );
+
+          // Look for a distinct companion hue bucket (30deg..150deg away)
+          let second: (typeof buckets)[number] | null = null;
+          for (const bucket of buckets) {
+            if (bucket.idx === best.idx || bucket.weight <= 0.35) continue;
+            const dist = Math.min(
+              Math.abs(bucket.idx - best.idx),
+              12 - Math.abs(bucket.idx - best.idx)
+            );
+            if (dist < 1 || dist > 5) continue;
+            if (!second || bucket.weight > second.weight) {
+              second = bucket;
+            }
+          }
+
+          const secondary =
+            second && second.weight >= best.weight * 0.28
+              ? rgbToHex(
+                  second.r / second.weight,
+                  second.g / second.weight,
+                  second.b / second.weight
+                )
+              : null;
+
+          finish({ primary, secondary });
           return;
         }
+
         if (fallbackWeight > 0) {
-          finish(rgbToHex(fr / fallbackWeight, fg / fallbackWeight, fb / fallbackWeight));
+          finish({
+            primary: rgbToHex(
+              fr / fallbackWeight,
+              fg / fallbackWeight,
+              fb / fallbackWeight
+            ),
+            secondary: null,
+          });
           return;
         }
         finish(null);
@@ -279,6 +596,14 @@ export function extractDominantColorFromImage(url: string): Promise<string | nul
 
     img.src = url;
   });
+}
+
+/**
+ * Extracts the most vibrant dominant accent color from an avatar URL via an offscreen 24×24 canvas.
+ * Falls back cleanly to null on CORS restriction or load error.
+ */
+export function extractDominantColorFromImage(url: string): Promise<string | null> {
+  return extractAvatarPaletteFromImage(url).then((pair) => pair?.primary ?? null);
 }
 
 const BADGE_OR_PROMO_URL_PATTERNS: RegExp[] = [

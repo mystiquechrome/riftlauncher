@@ -11,14 +11,23 @@ export type PlayerRelation =
 
 export type PackVisibility = "private" | "selected" | "friends" | "public";
 
-export type PlayersSubView = "profile" | "chat" | "friends" | "discover" | "pack_detail";
+export type PlayersSubView = "profile" | "chat" | "friends" | "discover" | "pack_detail" | "post_detail";
 
 export interface SharedModItem {
   name: string;
   version: string;
   slug?: string;
   category?: string;
+  iconUrl?: string | null;
   status?: "unchanged" | "added" | "updated" | "removed";
+}
+
+export interface SharedPackChangelogEntry {
+  id: string;
+  revision: string;
+  text: string;
+  createdAt: string;
+  diff?: SharedModpackDiff | null;
 }
 
 export interface SharedModpackDiff {
@@ -41,11 +50,14 @@ export interface SharedModpack {
   revision: string;
   updatedAt: string;
   changelog: string;
+  changelogEntries?: SharedPackChangelogEntry[];
   visibility: PackVisibility;
   /** Friend IDs allowed to see this pack when visibility === "selected". */
   allowedFriendIds?: string[];
   modCount: number;
   mods: SharedModItem[];
+  resourcepacks?: SharedModItem[];
+  shaderpacks?: SharedModItem[];
   likes: number;
   likedByMe: boolean;
   /** If installed locally, the local instance ID in Rift (or synthetic demo ID). */
@@ -68,6 +80,17 @@ export interface MediaVideo {
   durationSec?: number | null;
 }
 
+export interface MediaVoice {
+  url: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationSec: number;
+  waveform?: number[];
+  transcript?: string | null;
+  transcriptLang?: string | null;
+}
+
 export interface WallComment {
   id: string;
   authorId: string;
@@ -88,33 +111,37 @@ export interface WallPostImage {
 
 export type WallCursor = Pick<WallPost, "id" | "createdAt">;
 
-export interface WallPosition {
-  /** Relative to the available travel (wall width minus visual card width). */
-  x: number;
-  /** Logical pixels below the profile header on the canonical wall stage. */
-  y: number;
-  /** Optional per-card scale multiplier (0.5..1.5, step 0.01, default 1). */
-  scale?: number;
-  /** Optional per-card tilt angle in degrees (-25..25, default 0). */
-  rotate?: number;
+export type WallPostSourceKind = "pack_update" | "screenshot";
+
+export type SocialNotificationKind =
+  | "post_like"
+  | "comment"
+  | "comment_reply"
+  | "comment_like"
+  | "mention"
+  | "repost"
+  | "quote"
+  | "follow";
+
+export interface SocialNotification {
+  id: string;
+  actorId: string;
+  kind: SocialNotificationKind;
+  postId?: string | null;
+  commentId?: string | null;
+  excerpt?: string | null;
+  read: boolean;
+  createdAt: string;
 }
 
-export interface WallDrawingStroke {
-  id: string;
-  /** Semantic color ("ink" | "accent") or hex color ("#rrggbb"). */
-  color: string;
-  /** Stroke width in canonical stage pixels (2..32). */
-  size: number;
-  /** Optional opacity multiplier (0.15..1, default 1). */
-  opacity?: number;
-  /** Packed canonical stage coordinates [x0, y0, x1, y1, ...]. */
-  points: number[];
+export type ReportTargetType = "post" | "comment" | "player";
+
+export interface AutoPostPrefs {
+  packUpdate: boolean;
+  screenshot: boolean;
 }
 
 export interface WallPost {
-  position?: WallPosition | null;
-  /** Compatibility with servers predating wall positions. */
-  localPositionOnly?: boolean;
   /** Older search hits share the live store for likes, edits and comments. */
   searchOnly?: boolean;
   id: string;
@@ -127,6 +154,13 @@ export interface WallPost {
   images: WallPostImage[];
   videos: MediaVideo[];
   attachedPackId?: string | null;
+  repostOfId?: string | null;
+  pinned?: boolean;
+  tags?: string[];
+  sourceKind?: WallPostSourceKind | null;
+  repostCount?: number;
+  repostedByMe?: boolean;
+  bookmarkedByMe?: boolean;
   likes: number;
   likedByMe: boolean;
   comments: WallComment[];
@@ -157,6 +191,12 @@ export interface PlayerProfile {
   isFavorite: boolean;
   isMuted: boolean;
   relation: PlayerRelation;
+  isFollowing?: boolean;
+  isFollowedBy?: boolean;
+  followersCount?: number;
+  followingCount?: number;
+  isHidden?: boolean;
+  isBlocked?: boolean;
 }
 
 export interface DirectMessage {
@@ -178,6 +218,8 @@ export interface DirectMessage {
   imageData?: string | null;
   videoUrl?: string | null;
   videoMeta?: MediaVideo | null;
+  voiceUrl?: string | null;
+  voiceMeta?: MediaVoice | null;
 }
 
 export type AvatarKind = "skin" | "preset" | "color" | "upload";

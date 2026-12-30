@@ -138,6 +138,36 @@ async fn main() {
             "/api/v1/players/{id}/prefs",
             patch(routes::social::update_peer_prefs),
         )
+        .route(
+            "/api/v1/players/{id}/follow",
+            post(routes::social_v3::follow_player).delete(routes::social_v3::unfollow_player),
+        )
+        .route(
+            "/api/v1/players/{id}/hide",
+            post(routes::social_v3::hide_author).delete(routes::social_v3::unhide_author),
+        )
+        .route(
+            "/api/v1/players/{id}/block",
+            post(routes::social_v3::block_player).delete(routes::social_v3::unblock_player),
+        )
+        .route(
+            "/api/v1/players/{id}/liked-posts",
+            get(routes::social_v3::list_liked_posts),
+        )
+        // Notifications, Bookmarks & Reports
+        .route(
+            "/api/v1/notifications",
+            get(routes::social_v3::list_notifications),
+        )
+        .route(
+            "/api/v1/notifications/read",
+            post(routes::social_v3::mark_notifications_read),
+        )
+        .route(
+            "/api/v1/bookmarks",
+            get(routes::social_v3::list_bookmarked_posts),
+        )
+        .route("/api/v1/reports", post(routes::social_v3::create_report))
         // Friends
         .route(
             "/api/v1/friends/{id}/request",
@@ -180,12 +210,27 @@ async fn main() {
             "/api/v1/packs/{id}/like",
             post(routes::social::toggle_pack_like),
         )
-        // Wall Posts & Comments
+        // Wall Posts, Feed & Comments
+        .route("/api/v1/feed", get(routes::social::list_feed_posts))
         .route("/api/v1/posts", post(routes::social::create_wall_post))
         .route("/api/v1/posts/search", post(routes::social::search_wall_posts))
         .route(
             "/api/v1/posts/{id}",
-            patch(routes::social::edit_wall_post).delete(routes::social::delete_wall_post),
+            get(routes::social_v3::get_post_by_id)
+                .patch(routes::social::edit_wall_post)
+                .delete(routes::social::delete_wall_post),
+        )
+        .route(
+            "/api/v1/posts/{id}/pin",
+            post(routes::social_v3::toggle_post_pin),
+        )
+        .route(
+            "/api/v1/posts/{id}/repost",
+            post(routes::social_v3::toggle_post_repost),
+        )
+        .route(
+            "/api/v1/posts/{id}/bookmark",
+            post(routes::social_v3::toggle_post_bookmark),
         )
         .route(
             "/api/v1/posts/{id}/position",
@@ -238,6 +283,10 @@ async fn main() {
         .route(
             "/api/v1/companion/accessories/batch",
             post(routes::accessories::companion_batch_accessories),
+        )
+        .route(
+            "/api/v1/companion/avatar-bundle",
+            post(routes::accessories::upload_companion_avatar_bundle),
         )
         .route(
             "/api/v1/assets/{*key}",

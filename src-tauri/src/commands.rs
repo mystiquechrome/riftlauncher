@@ -7,6 +7,9 @@ use tauri_plugin_opener::OpenerExt;
 use rift_core::accounts::{
     self, Account, MicrosoftAuthPollResult, MicrosoftClientIdStatus, MicrosoftDeviceCode,
 };
+use rift_core::asr::{
+    AsrDownloadProgress, AsrStatus, AsrStreamUpdate, AsrTranscriptionResult,
+};
 use rift_core::companion::{
     self, CompanionBatchUpdateResult, CompanionInstallResult, CompanionInstanceStatus,
     CompanionOverviewSummary,
@@ -1979,4 +1982,155 @@ pub async fn read_clipboard_images() -> Result<Vec<ClipboardImagePayload>, Strin
     {
         Ok(Vec::new())
     }
+}
+
+// =========================================================================
+// TinyASR — local speech recognition & on-demand model downloads
+// =========================================================================
+
+#[tauri::command]
+pub fn asr_get_status(core: State<'_, RiftCore>) -> AsrStatus {
+    core.asr.status()
+}
+
+#[tauri::command]
+pub async fn asr_download_models(
+    app: AppHandle,
+    core: State<'_, RiftCore>,
+) -> Result<AsrStatus, String> {
+    let asr = Arc::clone(&core.asr);
+    asr.download_models(move |progress: AsrDownloadProgress| {
+        let _ = app.emit("asr-download-progress", progress);
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn asr_delete_models(core: State<'_, RiftCore>) -> Result<AsrStatus, String> {
+    core.asr.delete_models().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn asr_transcribe_pcm(
+    core: State<'_, RiftCore>,
+    samples: Vec<f32>,
+    lang: Option<String>,
+    fallback_lang: Option<String>,
+    context_texts: Option<Vec<String>>,
+) -> Result<AsrTranscriptionResult, String> {
+    let asr = Arc::clone(&core.asr);
+    tokio::task::spawn_blocking(move || {
+        asr.transcribe_pcm(
+            &samples,
+            lang.as_deref(),
+            fallback_lang.as_deref(),
+            context_texts.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("ASR task failed: {e}"))?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn asr_transcribe_pcm_raw(
+    core: State<'_, RiftCore>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<AsrTranscriptionResult, String> {
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(b) => b.as_slice(),
+        _ => return Err("expected raw f32 PCM bytes".to_string()),
+    };
+    if bytes.len() % 4 != 0 {
+        return Err("invalid f32 PCM byte length".to_string());
+    }
+    let samples: Vec<f32> = bytes
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    let lang = request
+        .headers()
+        .get("x-asr-lang")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+    let fallback_lang = request
+        .headers()
+        .get("x-asr-fallback-lang")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+    let asr = Arc::clone(&core.asr);
+    tokio::task::spawn_blocking(move || {
+        asr.transcribe_pcm(&samples, lang.as_deref(), fallback_lang.as_deref(), None)
+    })
+    .await
+    .map_err(|e| format!("ASR task failed: {e}"))?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn asr_stream_start(
+    core: State<'_, RiftCore>,
+    lang: Option<String>,
+    fallback_lang: Option<String>,
+    context_texts: Option<Vec<String>>,
+) -> Result<String, String> {
+    let asr = Arc::clone(&core.asr);
+    tokio::task::spawn_blocking(move || {
+        asr.stream_start(lang.as_deref(), fallback_lang.as_deref(), context_texts)
+    })
+    .await
+    .map_err(|e| format!("ASR stream start failed: {e}"))?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn asr_stream_push(
+    core: State<'_, RiftCore>,
+    samples: Vec<f32>,
+) -> Result<AsrStreamUpdate, String> {
+    let asr = Arc::clone(&core.asr);
+    tokio::task::spawn_blocking(move || asr.stream_push(samples))
+        .await
+        .map_err(|e| format!("ASR stream push failed: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn asr_stream_push_raw(
+    core: State<'_, RiftCore>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<AsrStreamUpdate, String> {
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(b) => b.as_slice(),
+        _ => return Err("expected raw f32 PCM bytes".to_string()),
+    };
+    if bytes.len() % 4 != 0 {
+        return Err("invalid f32 PCM byte length".to_string());
+    }
+    let samples: Vec<f32> = bytes
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    let asr = Arc::clone(&core.asr);
+    tokio::task::spawn_blocking(move || asr.stream_push(samples))
+        .await
+        .map_err(|e| format!("ASR stream push failed: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn asr_stream_finish(
+    core: State<'_, RiftCore>,
+) -> Result<AsrTranscriptionResult, String> {
+    let asr = Arc::clone(&core.asr);
+    tokio::task::spawn_blocking(move || asr.stream_finish())
+        .await
+        .map_err(|e| format!("ASR stream finish failed: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn asr_stream_cancel(core: State<'_, RiftCore>) {
+    core.asr.stream_cancel();
 }

@@ -141,7 +141,7 @@ public final class BbModelParser {
                             consumedElements,
                             boneCounter,
                             hasVanillaBinding,
-                            0
+                            false, 0
                     );
                     if (node != null) rootNodes.add(node);
                 }
@@ -722,7 +722,7 @@ public final class BbModelParser {
             Set<String> consumedElements,
             int[] boneCounter,
             boolean[] hasVanillaBinding,
-            int depth
+            boolean inPet, int depth
     ) {
         if (depth > MAX_BONE_DEPTH) return null;
 
@@ -736,7 +736,9 @@ public final class BbModelParser {
         float[] origin = vec3(meta, "origin", 0.0F, 0.0F, 0.0F);
         float[] rot = vec3(meta, "rotation", 0.0F, 0.0F, 0.0F);
 
-        VanillaBone vanillaBone = VanillaBone.matchGroupName(name);
+        // A pet has its own hierarchy. A nested Head/Body must not jump to the player's skeleton.
+        boolean petGroup = inPet || (depth == 0 && "PetRoot".equalsIgnoreCase(name));
+        VanillaBone vanillaBone = petGroup ? null : VanillaBone.matchGroupName(name);
         if (vanillaBone != null && vanillaBone != VanillaBone.ROOT) {
             hasVanillaBinding[0] = true;
         }
@@ -764,7 +766,7 @@ public final class BbModelParser {
                             consumedElements,
                             boneCounter,
                             hasVanillaBinding,
-                            depth + 1
+                            petGroup, depth + 1
                     );
                     if (child != null) childNodes.add(child);
                 }

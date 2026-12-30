@@ -477,6 +477,128 @@ pub async fn fetch_equipped_for_user(
         .collect())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadedAvatarBundle {
+    pub sha256: String,
+    pub model_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manifest_url: Option<String>,
+    pub size_bytes: usize,
+}
+
+const MAX_AVATAR_BUNDLE_BYTES: usize = 4 * 1024 * 1024; // 4 MB safety cap per custom .bbmodel
+
+/// Uploads a validated Blockbench `.bbmodel` (+ optional `avatar.json` manifest) to content-addressed
+/// S3 object storage (`companion-avatars/<sha256>.bbmodel`) so nearby Rift Companion players can
+/// download and verify custom local models by SHA-256.
+pub async fn upload_companion_avatar_bundle(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    mut multipart: Multipart,
+) -> ApiResult<Json<UploadedAvatarBundle>> {
+    let s3 = state
+        .s3
+        .as_ref()
+        .ok_or_else(|| ApiError::Internal("S3 object storage is not configured".into()))?;
+
+    let mut model_bytes: Option<Vec<u8>> = None;
+    let mut manifest_bytes: Option<Vec<u8>> = None;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("Invalid multipart payload: {e}")))?
+    {
+        match field.name().unwrap_or("") {
+            "model" => {
+                let bytes = field
+                    .bytes()
+                    .await
+                    .map_err(|e| ApiError::BadRequest(format!("Model read failed: {e}")))?
+                    .to_vec();
+                if bytes.is_empty() || bytes.len() > MAX_AVATAR_BUNDLE_BYTES {
+                    return Err(ApiError::BadRequest(
+                        "Avatar .bbmodel must be between 1 B and 4 MB".into(),
+                    ));
+                }
+                model_bytes = Some(bytes);
+            }
+            "manifest" => {
+                let bytes = field
+                    .bytes()
+                    .await
+                    .map_err(|e| ApiError::BadRequest(format!("Manifest read failed: {e}")))?
+                    .to_vec();
+                if bytes.len() > 256 * 1024 {
+                    return Err(ApiError::BadRequest(
+                        "avatar.json manifest exceeds 256 KB".into(),
+                    ));
+                }
+                if !bytes.is_empty() {
+                    manifest_bytes = Some(bytes);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let model = model_bytes.ok_or_else(|| ApiError::BadRequest("model file is required".into()))?;
+    // Basic structural JSON validation before uploading
+    let parsed: Value = serde_json::from_slice(&model)
+        .map_err(|_| ApiError::BadRequest("model must be valid .bbmodel JSON".into()))?;
+    if !parsed.is_object() {
+        return Err(ApiError::BadRequest("model must be a JSON object".into()));
+    }
+    if let Some(ref man) = manifest_bytes {
+        let mval: Value = serde_json::from_slice(man)
+            .map_err(|_| ApiError::BadRequest("manifest must be valid JSON".into()))?;
+        if !mval.is_object() {
+            return Err(ApiError::BadRequest(
+                "manifest must be a JSON object".into(),
+            ));
+        }
+    }
+
+    // Content-addressed key deduplicates identical models across uploads
+    let size_bytes = model.len();
+    let content_hash = compute_sha256_hex(&model);
+    let (model_hash, model_url) = s3
+        .put_object(
+            &format!("companion-avatars/{content_hash}.bbmodel"),
+            &model,
+            "application/json",
+        )
+        .await?;
+
+    let manifest_url = if let Some(man) = manifest_bytes {
+        let (_, url) = s3
+            .put_object(
+                &format!("companion-avatars/{model_hash}.meta.json"),
+                &man,
+                "application/json",
+            )
+            .await?;
+        Some(url)
+    } else {
+        None
+    };
+
+    Ok(Json(UploadedAvatarBundle {
+        sha256: model_hash,
+        model_url,
+        manifest_url,
+        size_bytes,
+    }))
+}
+
+fn compute_sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex::encode(hasher.finalize())
+}
+
 /// Proxies immutable asset objects from Railway's private S3 bucket with aggressive CDN/browser caching.
 pub async fn serve_asset(
     State(state): State<AppState>,

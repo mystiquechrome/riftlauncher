@@ -1,8 +1,11 @@
 package app.rift.companion.avatar.mc;
 
 import app.rift.companion.RiftCompanionClient;
+import app.rift.companion.avatar.core.AvatarAnimator;
+import app.rift.companion.avatar.core.AvatarAnimatorRegistry;
 import app.rift.companion.avatar.core.PlayerSnapshot;
 import app.rift.companion.avatar.core.VanillaPartMask;
+import app.rift.companion.avatar.core.VanillaPoseOverrides;
 import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -28,6 +31,7 @@ import net.minecraft.world.entity.player.PlayerSkin;
 public final class WardrobeStagePipRenderer extends PictureInPictureRenderer<WardrobeStageRenderState> {
     private PlayerModel wideModel;
     private PlayerModel slimModel;
+    private long lastFrameMs = 0L;
 
     public WardrobeStagePipRenderer() {
         super();
@@ -95,6 +99,37 @@ public final class WardrobeStagePipRenderer extends PictureInPictureRenderer<War
         VanillaPartMask mask = state.vanillaMask() != null ? state.vanillaMask() : VanillaPartMask.NONE;
         PlayerSnapshot snap = state.snapshot();
 
+        long nowMs = System.currentTimeMillis();
+        float dt = lastFrameMs == 0L ? (1.0F / 60.0F) : Math.clamp((nowMs - lastFrameMs) / 1000.0F, 0.001F, 0.1F);
+        lastFrameMs = nowMs;
+
+        AvatarAnimatorRegistry animators = RiftCompanionClient.getAvatarAnimators();
+        AvatarAnimator stageAnimator = animators != null ? animators.getOrCreate("__wardrobe_stage__") : null;
+        VanillaPoseOverrides vanillaOverrides = VanillaPoseOverrides.EMPTY;
+        if (stageAnimator != null) {
+            PlayerSnapshot steppedSnap = new PlayerSnapshot(
+                    snap.lifeTimeSec(), dt,
+                    snap.groundSpeed(), snap.verticalSpeed(), snap.forwardSpeed(), snap.strafeSpeed(),
+                    snap.limbSwing(), snap.limbSwingAmount(),
+                    snap.headYawDeg(), snap.headPitchDeg(), snap.bodyYawDeg(), snap.yawVelocityDegPerSec(),
+                    snap.sneaking(), snap.sprinting(), snap.onGround(), snap.inWater(), snap.swimming(),
+                    snap.gliding(), snap.riding(), snap.sleeping(),
+                    snap.usingItem(), snap.eating(), snap.blocking(), snap.climbing(), snap.inRain(), snap.onFire(),
+                    snap.holdingMainHand(), snap.holdingOffHand(), snap.guiOpen(), snap.firstPerson(),
+                    snap.health(), snap.maxHealth(), snap.hurtTime(), snap.swingProgress(), snap.timeOfDay(),
+                    snap.slimArms(), snap.nearbyEmoteTag(), snap.nearbyEmoteDistance()
+            );
+            stageAnimator.step(
+                    steppedSnap,
+                    state.activeAvatar(),
+                    state.cosmetics(),
+                    state.manualAnimationName(),
+                    animators.getScriptRuntime(),
+                    true
+            );
+            vanillaOverrides = stageAnimator.getVanillaOverrides();
+        }
+
         AvatarRenderState previewState = new AvatarRenderState();
         previewState.skin = skin;
         previewState.showHat = !mask.hideHat();
@@ -112,12 +147,14 @@ public final class WardrobeStagePipRenderer extends PictureInPictureRenderer<War
         previewState.xRot = snap.headPitchDeg();
         previewState.ageInTicks = (float) (snap.lifeTimeSec() * 20.0);
 
-        // Attach render data so PlayerModelMixin hides masked vanilla parts identically to in-world!
+        // Attach render data so PlayerModelMixin hides masked vanilla parts & applies emotes identically to in-world!
         previewState.setData(RiftAvatarRenderData.KEY, new RiftAvatarRenderData(
                 state.activeAvatar(),
                 state.cosmetics(),
                 mask,
                 snap,
+                stageAnimator,
+                vanillaOverrides,
                 state.manualAnimationName(),
                 state.manualAnimStartSec(),
                 skinTex
@@ -152,6 +189,7 @@ public final class WardrobeStagePipRenderer extends PictureInPictureRenderer<War
                     state.activeAvatar(),
                     state.cosmetics(),
                     snap,
+                    stageAnimator,
                     state.manualAnimationName(),
                     state.manualAnimStartSec(),
                     skinTex,

@@ -5,138 +5,223 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
 /**
- * Social section: Players & Chats sidebar (with last-message time, read checkmarks, clickable requests),
- * 2-column Discover players directory (with incoming requests + clickable cards -> Profile),
- * and dispatch to ChatView / ProfileView.
+ * Social section matching Rift Launcher:
+ * - Compact single-row sidebar header (own profile + morphing search + friends button with badge)
+ * - Borderless chat list with right-click context menu targets
+ * - Unified Friends & Discover directory with pill filters and dissolving-banner player cards
  */
 final class SocialPanel {
     private SocialPanel() {}
 
     static void render(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int accent = ctx.state.getAccentArgb();
         boolean overlayOpen = ctx.hasOpenOverlay();
         boolean ru = ctx.isRussian();
-        int pad = 8;
+        int pad = 7;
         int innerW = ctx.sidebarW - pad * 2;
         int sx = ctx.sidebarX + pad;
 
-        // 1. Sidebar Header: PLAYERS + online count + '+' Find Player icon button
-        int headerY = ctx.islandY + 8;
-        int plusSize = 19;
-        String heading = Component.translatable("riftcompanion.chats.heading").getString().toUpperCase(Locale.ROOT);
-        RiftUiTextures.drawTextCenteredY(g, font, heading, sx + 2, headerY, plusSize, RiftUiTextures.TEXT_MUTED);
+        // Smooth morphing animation for sidebar search capsule
+        long nowMs = System.currentTimeMillis();
+        float dtSec = ctx.sidebarSearchLastFrameMs == 0L
+                ? 0.016F
+                : Math.min(0.05F, Math.max(0.001F, (nowMs - ctx.sidebarSearchLastFrameMs) / 1000.0F));
+        ctx.sidebarSearchLastFrameMs = nowMs;
+        float targetAnim = ctx.sidebarSearchOpen ? 1.0F : 0.0F;
+        if (ctx.sidebarSearchAnim < targetAnim) {
+            ctx.sidebarSearchAnim = Math.min(1.0F, ctx.sidebarSearchAnim + dtSec * 6.5F);
+        } else if (ctx.sidebarSearchAnim > targetAnim) {
+            ctx.sidebarSearchAnim = Math.max(0.0F, ctx.sidebarSearchAnim - dtSec * 7.2F);
+        }
+        float easedSearch = 1.0F - (float) Math.pow(1.0F - ctx.sidebarSearchAnim, 3.0);
 
-        int onlineCount = ctx.state.getOnlineFriendsCount();
-        if (onlineCount > 0) {
-            RiftUiTextures.drawTextCenteredY(g, font, String.valueOf(onlineCount), sx + 6 + font.width(heading), headerY, plusSize, accent);
+        // 1. Compact single-row sidebar header (y = islandY + 6, h = 26)
+        int headerY = ctx.islandY + 6;
+        int headerH = 26;
+        int actSize = 20;
+        int actY = headerY + (headerH - actSize) / 2;
+        int friendsBtnX = sx + innerW - actSize;
+        int searchBtnX = friendsBtnX - actSize - 2;
+
+        List<CompanionState.FriendInfo> incoming = ctx.state.getIncomingRequests();
+        List<CompanionState.FriendInfo> friends = ctx.state.getSortedFriends(ctx.friendSearchQuery);
+
+        if (easedSearch < 0.85F) {
+            // Left: Own profile button (20x20 avatar + username)
+            CompanionState.MeInfo me = ctx.state.getSnapshot().me();
+            String myName = ctx.resolveOwnUsername(me);
+            UUID myUuid = ctx.resolveOwnUuid(me, myName);
+            int profW = Math.max(40, searchBtnX - sx - 4);
+            boolean myProfActive = ctx.socialMode == HubContext.SocialMode.MY_PROFILE;
+            boolean profHov = !overlayOpen && !ctx.sidebarSearchOpen && ctx.isInRect(mx, my, sx, headerY, profW, headerH);
+            int profBg = myProfActive ? t.bgRowSelected() : (profHov ? t.bgRowHover() : 0);
+            if (profBg != 0) {
+                RiftUiTextures.drawRoundedRect(g, sx, headerY, profW, headerH, 1, profBg);
+            }
+            ctx.drawAvatar(g, myUuid, myName, me.customAvatarUrl(), sx + 3, headerY + 3, 20,
+                    me.presence(), profBg != 0 ? profBg : t.bgPanel());
+            RiftUiTextures.drawTextCenteredY(g, font, font.plainSubstrByWidth(myName, Math.max(16, profW - 30)),
+                    sx + 27, headerY, headerH, t.textPrimary());
+            if (!ctx.sidebarSearchOpen) {
+                ctx.dynamicHitRects.add(new HubContext.HitRect(sx, headerY, profW, headerH, () -> {
+                    ctx.playClick();
+                    ctx.screen.openMyProfile();
+                }));
+            }
+
+            // Right: Friends directory ghost button (+ incoming badge)
+            boolean friendsActive = ctx.socialMode == HubContext.SocialMode.FRIENDS
+                    || ctx.socialMode == HubContext.SocialMode.DISCOVER;
+            boolean frHov = !overlayOpen && !ctx.sidebarSearchOpen && ctx.isInRect(mx, my, friendsBtnX, actY, actSize, actSize);
+            int frBg = friendsActive ? t.bgRowSelected() : (frHov ? t.inkHover() : 0);
+            if (frBg != 0) {
+                RiftUiTextures.drawRoundedRect(g, friendsBtnX, actY, actSize, actSize, 1, frBg);
+            }
+            RiftIcons.drawCentered(g, RiftIcons.Icon.PLAYERS, friendsBtnX, actY, actSize, actSize,
+                    (friendsActive || frHov) ? t.textPrimary() : t.textMuted());
+            if (!incoming.isEmpty()) {
+                String cnt = incoming.size() > 9 ? "9+" : String.valueOf(incoming.size());
+                int bw = Math.max(11, font.width(cnt) + 4);
+                int bh = 10;
+                int bx = friendsBtnX + actSize - bw + 2;
+                int by = actY - 2;
+                RiftUiTextures.drawRoundedRect(g, bx - 1, by - 1, bw + 2, bh + 2, 1, t.bgPanel());
+                RiftUiTextures.drawRoundedRect(g, bx, by, bw, bh, 1, t.toneInfo());
+                RiftUiTextures.drawTextCentered(g, font, cnt, bx, by, bw, bh, t.onInfo());
+            }
+            if (frHov) {
+                ctx.pendingTooltip = Component.translatable("riftcompanion.friends.title");
+            }
+            if (!ctx.sidebarSearchOpen) {
+                ctx.dynamicHitRects.add(new HubContext.HitRect(friendsBtnX, actY, actSize, actSize, () -> {
+                    ctx.playClick();
+                    ctx.screen.openFriendsMode();
+                }));
+            }
         }
 
-        int plusX = ctx.sidebarX + ctx.sidebarW - pad - plusSize;
-        int plusY = headerY;
-        boolean discoverActive = ctx.socialMode == HubContext.SocialMode.DISCOVER;
-        boolean plusHov = !overlayOpen && ctx.isInRect(mx, my, plusX, plusY, plusSize, plusSize);
-        int plusBg = discoverActive ? RiftUiTextures.withAlpha(accent, 0x26) : (plusHov ? RiftUiTextures.BG_SELECTED : RiftUiTextures.BG_CONTROL);
-        int plusBorder = discoverActive ? RiftUiTextures.withAlpha(accent, 0x80) : (plusHov ? RiftUiTextures.BORDER_DEFAULT : RiftUiTextures.BORDER_SUBTLE);
-        RiftUiTextures.drawPanel(g, plusX, plusY, plusSize, plusSize, plusBg, plusBorder);
-        RiftIcons.drawCentered(g, RiftIcons.Icon.PLUS, plusX, plusY, plusSize, plusSize,
-                discoverActive ? accent : (plusHov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY));
-        if (plusHov) {
-            ctx.pendingTooltip = Component.translatable("riftcompanion.discover.title");
+        // Morphing search trigger / expanding capsule
+        if (ctx.sidebarSearchOpen || easedSearch > 0.05F) {
+            int closedW = actSize;
+            int closedX = searchBtnX;
+            int openX = sx;
+            int openW = innerW;
+            int curX = Math.round(closedX + (openX - closedX) * easedSearch);
+            int curW = Math.round(closedW + (openW - closedW) * easedSearch);
+            int capH = 22;
+            int capY = headerY + (headerH - capH) / 2;
+
+            ctx.searchBoxX = curX;
+            ctx.searchBoxY = capY;
+            ctx.searchBoxW = curW;
+            ctx.searchBoxH = capH;
+
+            boolean focused = ctx.searchBox != null && ctx.searchBox.isFocused();
+            RiftUiTextures.drawInputBox(g, curX, capY, curW, capH, focused);
+            RiftIcons.drawCompactCentered(g, RiftIcons.Icon.SEARCH, curX + 2, capY, 16, capH,
+                    focused ? t.textPrimary() : t.textMuted());
+
+            if (ctx.searchBox != null) {
+                boolean showInput = ctx.sidebarSearchOpen && easedSearch > 0.65F;
+                ctx.searchBox.visible = showInput;
+                if (showInput) {
+                    ctx.searchBox.setX(curX + 18);
+                    ctx.searchBox.setY(RiftUiTextures.centerTextY(capY, capH));
+                    ctx.searchBox.setWidth(Math.max(24, curW - 38));
+
+                    int closeX = curX + curW - 18;
+                    boolean cHov = !overlayOpen && ctx.isInRect(mx, my, closeX, capY + 2, 16, capH - 4);
+                    if (cHov) RiftUiTextures.drawRoundedRect(g, closeX, capY + 2, 16, capH - 4, 1, t.inkHover());
+                    RiftIcons.drawCompactCentered(g, RiftIcons.Icon.CLOSE, closeX, capY, 16, capH,
+                            cHov ? t.textPrimary() : t.textMuted());
+                    ctx.dynamicHitRects.add(new HubContext.HitRect(closeX, capY, 18, capH, () -> {
+                        ctx.playClick();
+                        ctx.sidebarSearchOpen = false;
+                        ctx.friendSearchQuery = "";
+                        ctx.friendsScroll = 0;
+                        ctx.searchBox.setValue("");
+                        ctx.searchBox.visible = false;
+                        ctx.screen.setFocused(null);
+                    }));
+                }
+            }
+        } else {
+            if (ctx.searchBox != null) ctx.searchBox.visible = false;
+            boolean srHov = !overlayOpen && ctx.isInRect(mx, my, searchBtnX, actY, actSize, actSize);
+            if (srHov) {
+                RiftUiTextures.drawRoundedRect(g, searchBtnX, actY, actSize, actSize, 1, t.inkHover());
+            }
+            RiftIcons.drawCompactCentered(g, RiftIcons.Icon.SEARCH, searchBtnX, actY, actSize, actSize,
+                    srHov ? t.textPrimary() : t.textMuted());
+            if (srHov) {
+                ctx.pendingTooltip = Component.translatable("riftcompanion.chats.search");
+            }
+            ctx.dynamicHitRects.add(new HubContext.HitRect(searchBtnX, actY, actSize, actSize, () -> {
+                ctx.playClick();
+                ctx.sidebarSearchOpen = true;
+                if (ctx.searchBox != null) {
+                    ctx.searchBox.visible = true;
+                    ctx.screen.setFocused(ctx.searchBox);
+                }
+            }));
         }
-        ctx.dynamicHitRects.add(new HubContext.HitRect(plusX, plusY, plusSize, plusSize, () -> {
-            ctx.playClick();
-            ctx.screen.openDiscoverMode();
-        }));
 
-        // 2. Compact "My Profile" hero card
-        CompanionState.MeInfo me = ctx.state.getSnapshot().me();
-        String myName = ctx.resolveOwnUsername(me);
-        UUID myUuid = ctx.resolveOwnUuid(me, myName);
-        int heroY = ctx.islandY + 32;
-        int heroH = 31;
-        boolean myProfActive = ctx.socialMode == HubContext.SocialMode.MY_PROFILE;
-        boolean heroHov = !overlayOpen && ctx.isInRect(mx, my, sx, heroY, innerW, heroH);
-        int heroBg = myProfActive
-                ? RiftUiTextures.blend(RiftUiTextures.BG_PANEL, accent, 0.10F)
-                : (heroHov ? RiftUiTextures.BG_CARD_HOVER : RiftUiTextures.BG_CARD);
-        int heroBorder = myProfActive
-                ? RiftUiTextures.withAlpha(accent, 0x80)
-                : (heroHov ? RiftUiTextures.BORDER_DEFAULT : RiftUiTextures.BORDER_SUBTLE);
-        RiftUiTextures.drawPanel(g, sx, heroY, innerW, heroH, heroBg, heroBorder);
+        // Subtle divider under sidebar header
+        RiftUiTextures.drawHorizontalLine(g, sx, headerY + headerH + 3, innerW, t.borderSubtle());
 
-        ctx.drawAvatar(g, myUuid, myName, me.customAvatarUrl(), sx + 6, heroY + 6, 19, me.presence(), heroBg);
-        g.text(font, font.plainSubstrByWidth(myName, innerW - 44), sx + 31, heroY + 6, RiftUiTextures.TEXT_PRIMARY, false);
-        g.text(font, font.plainSubstrByWidth(Component.translatable("riftcompanion.profile.my_profile").getString(), innerW - 44),
-                sx + 31, heroY + 17, accent, false);
-        RiftIcons.drawCentered(g, RiftIcons.Icon.CHEVRON_RIGHT, sx + innerW - 15, heroY, 13, heroH, RiftUiTextures.TEXT_MUTED);
-
-        ctx.dynamicHitRects.add(new HubContext.HitRect(sx, heroY, innerW, heroH, () -> {
-            ctx.playClick();
-            ctx.screen.openMyProfile();
-        }));
-
-        // 3. Recessed search bar
-        boolean searchFocused = ctx.searchBox != null && ctx.searchBox.isFocused();
-        RiftUiTextures.drawInputBox(g, ctx.searchBoxX, ctx.searchBoxY, ctx.searchBoxW, ctx.searchBoxH, searchFocused, accent);
-        RiftIcons.drawCentered(g, RiftIcons.Icon.SEARCH, ctx.searchBoxX + 3, ctx.searchBoxY, 15, ctx.searchBoxH,
-                searchFocused ? accent : RiftUiTextures.TEXT_MUTED);
-
-        // 4. Optional offline/reconnecting footer
+        // Optional offline/reconnecting footer
         boolean showOfflineFooter = ctx.state.getConnectionStatus() != CompanionState.ConnectionStatus.CONNECTED;
         int footerReserve = showOfflineFooter ? 20 : 6;
-        int listTop = ctx.searchBoxY + ctx.searchBoxH + 8;
+        int listTop = ctx.islandY + 39;
         int listBottom = ctx.islandY + ctx.islandH - footerReserve;
 
         if (showOfflineFooter) {
             int fy = listBottom + 3;
-            RiftUiTextures.drawHorizontalLine(g, sx, listBottom, innerW, RiftUiTextures.BORDER_SUBTLE);
+            RiftUiTextures.drawHorizontalLine(g, sx, listBottom, innerW, t.borderSubtle());
             String stKey = switch (ctx.state.getConnectionStatus()) {
                 case CONNECTING -> "riftcompanion.status.connecting";
                 case DISCONNECTED -> "riftcompanion.status.disconnected";
                 default -> "riftcompanion.status.standalone";
             };
             int dotCol = ctx.state.getConnectionStatus() == CompanionState.ConnectionStatus.CONNECTING
-                    ? RiftUiTextures.COLOR_WARN
-                    : RiftUiTextures.COLOR_DND;
+                    ? t.toneWarnIcon()
+                    : t.toneDangerIcon();
             RiftUiTextures.drawDot(g, sx + 2, fy + 4, 5, dotCol);
-            g.text(font, Component.translatable(stKey), sx + 11, fy + 3, RiftUiTextures.TEXT_MUTED, false);
+            g.text(font, Component.translatable(stKey), sx + 11, fy + 3, t.textMuted(), false);
         }
 
-        // 5. Friends & Incoming Requests List
-        List<CompanionState.FriendInfo> incoming = ctx.friendSearchQuery.isBlank() ? ctx.state.getIncomingRequests() : List.of();
-        List<CompanionState.FriendInfo> friends = ctx.state.getSortedFriends(ctx.friendSearchQuery);
-
-        if (incoming.isEmpty() && friends.isEmpty()) {
-            int cardY = listTop + 6;
-            RiftUiTextures.drawPanel(g, sx, cardY, innerW, 86, RiftUiTextures.BG_CARD, RiftUiTextures.BORDER_SUBTLE);
-            RiftIcons.drawCentered(g, RiftIcons.Icon.PLAYERS, sx, cardY + 8, innerW, 18, RiftUiTextures.TEXT_MUTED);
-            RiftUiTextures.drawCenteredText(g, font, Component.translatable("riftcompanion.chats.empty_friends"),
-                    sx + innerW / 2, cardY + 31, RiftUiTextures.TEXT_PRIMARY);
-            int obW = innerW - 16;
-            int obX = sx + 8;
-            int obY = cardY + 56;
-            boolean obHov = !overlayOpen && ctx.isInRect(mx, my, obX, obY, obW, 19);
-            RiftUiTextures.drawButtonBox(g, obX, obY, obW, 19, true, true, obHov, accent);
-            String findTxt = font.plainSubstrByWidth(Component.translatable("riftcompanion.discover.title").getString(), obW - 8);
-            RiftUiTextures.drawTextCentered(g, font, findTxt, obX, obY, obW, 19, RiftUiTextures.contrastText(accent));
-            ctx.dynamicHitRects.add(new HubContext.HitRect(obX, obY, obW, 19, () -> {
-                ctx.playClick();
-                ctx.screen.openDiscoverMode();
-            }));
+        // 2. Borderless chats list
+        if (friends.isEmpty()) {
+            int cy = listTop + 28;
+            RiftUiTextures.drawCenteredText(g, font,
+                    Component.translatable(ctx.friendSearchQuery.isBlank()
+                            ? "riftcompanion.chats.empty_friends"
+                            : "riftcompanion.discover.empty"),
+                    sx + innerW / 2, cy, t.textMuted());
+            if (ctx.friendSearchQuery.isBlank()) {
+                int obW = Math.min(innerW - 12, 118);
+                int obX = sx + (innerW - obW) / 2;
+                int obY = cy + 16;
+                boolean obHov = !overlayOpen && ctx.isInRect(mx, my, obX, obY, obW, 19);
+                RiftUiTextures.drawButtonBox(g, obX, obY, obW, 19, true, true, obHov);
+                String findTxt = font.plainSubstrByWidth(Component.translatable("riftcompanion.discover.title").getString(), obW - 8);
+                RiftUiTextures.drawTextCentered(g, font, findTxt, obX, obY, obW, 19, t.onAccent());
+                ctx.dynamicHitRects.add(new HubContext.HitRect(obX, obY, obW, 19, () -> {
+                    ctx.playClick();
+                    ctx.screen.openDiscoverMode();
+                }));
+            }
         } else {
-            int totalContentH = 0;
-            if (!incoming.isEmpty()) {
-                totalContentH += 14 + incoming.size() * 34 + 6;
-            }
-            if (!friends.isEmpty()) {
-                totalContentH += 14 + friends.size() * HubContext.FRIEND_ROW_H;
-            }
+            int rowH = 34;
+            int rowStep = 36;
+            int totalContentH = friends.size() * rowStep;
             int listH = Math.max(10, listBottom - listTop);
             int maxScroll = Math.max(0, totalContentH - listH);
             ctx.friendsScroll = Math.clamp(ctx.friendsScroll, 0, maxScroll);
@@ -145,174 +230,109 @@ final class SocialPanel {
             g.enableScissor(ctx.sidebarX + 2, listTop, ctx.sidebarX + ctx.sidebarW - 2, listBottom);
             int curY = listTop - ctx.friendsScroll;
 
-            if (!incoming.isEmpty()) {
-                g.text(font,
-                        Component.translatable("riftcompanion.chats.section_requests").getString() + " · " + incoming.size(),
-                        sx + 2, curY + 2, accent, false);
-                curY += 14;
+            for (CompanionState.FriendInfo friend : friends) {
+                if (curY + rowH >= listTop && curY <= listBottom) {
+                    boolean isSelected = (ctx.socialMode == HubContext.SocialMode.CHAT || ctx.socialMode == HubContext.SocialMode.FRIEND_PROFILE)
+                            && friend.id().equals(ctx.selectedPeerId);
+                    int cTop = Math.max(curY, listTop);
+                    int cH = Math.min(curY + rowH, listBottom) - cTop;
+                    boolean isHovered = !overlayOpen && cH > 0 && ctx.isInRect(mx, my, sx, cTop, rowW, cH);
 
-                for (CompanionState.FriendInfo req : incoming) {
-                    int rh = 30;
-                    if (curY + rh >= listTop && curY <= listBottom) {
-                        int cTop = Math.max(curY, listTop);
-                        int cH = Math.min(curY + rh, listBottom) - cTop;
-                        boolean rowHov = !overlayOpen && cH > 0 && ctx.isInRect(mx, my, sx, cTop, rowW - 38, cH);
-                        int bg = rowHov
-                                ? RiftUiTextures.blend(RiftUiTextures.BG_SELECTED, accent, 0.12F)
-                                : RiftUiTextures.blend(RiftUiTextures.BG_PANEL, accent, 0.08F);
-                        RiftUiTextures.drawPanel(g, sx, curY, rowW, rh, bg, RiftUiTextures.withAlpha(accent, 0x45));
-                        ctx.drawAvatar(g, req.parsedUuid(), req.username(), req.customAvatarUrl(),
-                                sx + 6, curY + 6, 18, req.presence(), bg);
-                        RiftUiTextures.drawTextCenteredY(g, font, font.plainSubstrByWidth(req.username(), Math.max(20, rowW - 68)),
-                                sx + 29, curY, rh, RiftUiTextures.TEXT_PRIMARY);
-
-                        // Clicking the request row opens their profile!
-                        if (cH > 0) {
-                            ctx.dynamicHitRects.add(new HubContext.HitRect(sx, cTop, rowW - 38, cH, () -> {
-                                ctx.playClick();
-                                ctx.profileTab = HubContext.ProfileTab.WALL;
-                                ctx.screen.selectFriend(req.id(), HubContext.SocialMode.FRIEND_PROFILE);
-                            }));
-                        }
-
-                        int accX = sx + rowW - 36;
-                        int decX = sx + rowW - 19;
-                        int actY = curY + 7;
-                        boolean accHov = !overlayOpen && cH > 0 && ctx.isInRect(mx, my, accX, actY, 15, 15);
-                        boolean decHov = !overlayOpen && cH > 0 && ctx.isInRect(mx, my, decX, actY, 15, 15);
-                        RiftUiTextures.drawRect(g, accX, actY, 15, 15,
-                                accHov ? RiftUiTextures.brighten(accent, 0.1F) : accent);
-                        RiftIcons.drawCentered(g, RiftIcons.Icon.CHECK, accX, actY, 15, 15, RiftUiTextures.contrastText(accent));
-
-                        RiftUiTextures.drawPanel(g, decX, actY, 15, 15,
-                                decHov ? RiftUiTextures.BG_SELECTED : RiftUiTextures.BG_CONTROL, RiftUiTextures.BORDER_SUBTLE);
-                        RiftIcons.drawCentered(g, RiftIcons.Icon.CLOSE, decX, actY, 15, 15, RiftUiTextures.TEXT_SECONDARY);
-
-                        if (cH > 0) {
-                            ctx.dynamicHitRects.add(new HubContext.HitRect(accX, actY, 15, 15, () -> {
-                                ctx.playClick();
-                                if (ctx.requireConnected()) {
-                                    ctx.ipc.friendAction(req.id(), "accept");
-                                }
-                            }));
-                            ctx.dynamicHitRects.add(new HubContext.HitRect(decX, actY, 15, 15, () -> {
-                                ctx.playClick();
-                                if (ctx.requireConnected()) {
-                                    ctx.ipc.friendAction(req.id(), "decline");
-                                }
-                            }));
-                        }
+                    int rowBg = isSelected ? t.bgRowSelected() : (isHovered ? t.bgRowHover() : 0);
+                    if (rowBg != 0) {
+                        RiftUiTextures.drawRoundedRect(g, sx, curY, rowW, rowH, 1, rowBg);
                     }
-                    curY += 34;
-                }
-                curY += 6;
-            }
+                    int avatarCutout = rowBg != 0 ? rowBg : t.bgPanel();
 
-            if (!friends.isEmpty()) {
-                g.text(font,
-                        Component.translatable("riftcompanion.chats.section_friends").getString() + " · " + friends.size(),
-                        sx + 2, curY + 2, RiftUiTextures.TEXT_MUTED, false);
-                curY += 14;
+                    ctx.drawAvatar(g, friend.parsedUuid(), friend.username(), friend.customAvatarUrl(),
+                            sx + 5, curY + 6, 22, friend.presence(), avatarCutout);
 
-                for (CompanionState.FriendInfo friend : friends) {
-                    int rh = HubContext.FRIEND_ROW_H - 4;
-                    if (curY + rh >= listTop && curY <= listBottom) {
-                        boolean isSelected = (ctx.socialMode == HubContext.SocialMode.CHAT || ctx.socialMode == HubContext.SocialMode.FRIEND_PROFILE)
-                                && friend.id().equals(ctx.selectedPeerId);
-                        int cTop = Math.max(curY, listTop);
-                        int cH = Math.min(curY + rh, listBottom) - cTop;
-                        boolean isHovered = !overlayOpen && cH > 0 && ctx.isInRect(mx, my, sx, cTop, rowW, cH);
+                    int tx = sx + 32;
 
-                        int rowBg = isSelected
-                                ? RiftUiTextures.BG_SELECTED
-                                : (isHovered ? RiftUiTextures.BG_CARD_HOVER : RiftUiTextures.BG_CARD);
-                        int rowBorder = isSelected
-                                ? RiftUiTextures.BORDER_DEFAULT
-                                : (isHovered ? RiftUiTextures.BORDER_DEFAULT : RiftUiTextures.BORDER_SUBTLE);
-                        RiftUiTextures.drawPanel(g, sx, curY, rowW, rh, rowBg, rowBorder);
+                    // Top row: username + fav/mute | message time
+                    String listTime = HubContext.formatChatListTime(friend.lastMessageAt(), ru);
+                    int timeW = listTime.isEmpty() ? 0 : font.width(listTime) + 4;
+                    int iconsReserve = (friend.isFavorite() ? RiftIcons.Icon.STAR_FILLED.compactSize() + 1 : 0)
+                            + (friend.isMuted() ? RiftIcons.Icon.BELL_OFF.compactSize() + 1 : 0);
+                    int topAvailW = Math.max(20, rowW - 36 - timeW - iconsReserve);
+                    String name = font.plainSubstrByWidth(friend.username(), Math.max(16, topAvailW));
+                    g.text(font, name, tx, curY + 6, t.textPrimary(), false);
 
-                        ctx.drawAvatar(g, friend.parsedUuid(), friend.username(), friend.customAvatarUrl(),
-                                sx + 6, curY + 6, 22, friend.presence(), rowBg);
-
-                        int tx = sx + 34;
-
-                        // Top-right last message time + read checkmark
-                        String listTime = HubContext.formatChatListTime(friend.lastMessageAt(), ru);
-                        int timeW = listTime.isEmpty() ? 0 : font.width(listTime) + 4;
-                        int checkWidth = RiftIcons.SMALL_SIZE + 1;
-                        int checkReserve = (!listTime.isEmpty() && friend.lastMessageMine()) ? checkWidth : 0;
-                        int topAvailW = Math.max(20, rowW - 38 - timeW - checkReserve);
-                        int iconsReserve = (friend.isFavorite() ? RiftIcons.SMALL_SIZE : 0)
-                                + (friend.isMuted() ? RiftIcons.SMALL_SIZE : 0);
-                        String name = font.plainSubstrByWidth(friend.username(), Math.max(16, topAvailW - iconsReserve));
-                        g.text(font, name, tx, curY + 6, RiftUiTextures.TEXT_PRIMARY, false);
-
-                        int iconCursorX = tx + font.width(name) + 2;
-                        if (friend.isFavorite()) {
-                            RiftIcons.draw(g, RiftIcons.Icon.STAR_FILLED, iconCursorX, curY + 4, RiftUiTextures.COLOR_WARN);
-                            iconCursorX += RiftIcons.SMALL_SIZE;
-                        }
-                        if (friend.isMuted()) {
-                            RiftIcons.draw(g, RiftIcons.Icon.BELL_OFF, iconCursorX, curY + 4, RiftUiTextures.TEXT_SUBTLE);
-                        }
-
-                        if (!listTime.isEmpty()) {
-                            int tmX = sx + rowW - 5 - font.width(listTime);
-                            g.text(font, listTime, tmX, curY + 6, RiftUiTextures.TEXT_SUBTLE, false);
-                            if (friend.lastMessageMine()) {
-                                RiftIcons.draw(g, friend.lastMessageRead() ? RiftIcons.Icon.CHECK_DOUBLE : RiftIcons.Icon.CHECK,
-                                        tmX - checkWidth, curY + 4,
-                                        friend.lastMessageRead() ? accent : RiftUiTextures.TEXT_SUBTLE);
-                            }
-                        }
-
-                        // Bottom row: subtitle + unread badge
-                        int badgeW = friend.unreadCount() > 0 ? 20 : 0;
-                        int botAvailW = Math.max(20, rowW - 38 - badgeW);
-                        String subtitle;
-                        int subColor = RiftUiTextures.TEXT_MUTED;
-                        String savedDraft = ctx.chatDraftsByPeer.get(friend.id());
-                        if (friend.typing()) {
-                            subtitle = Component.translatable("riftcompanion.chats.typing").getString();
-                            subColor = accent;
-                        } else if (savedDraft != null && !savedDraft.isBlank()) {
-                            subtitle = Component.translatable("riftcompanion.chats.draft_prefix").getString() + savedDraft.trim();
-                            subColor = RiftUiTextures.COLOR_DND;
-                        } else if (friend.lastMessagePreview() != null && !friend.lastMessagePreview().isBlank()) {
-                            String prefix = friend.lastMessageMine()
-                                    ? Component.translatable("riftcompanion.chats.you_prefix").getString()
-                                    : "";
-                            subtitle = prefix + friend.lastMessagePreview();
-                            subColor = friend.unreadCount() > 0 ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY;
-                        } else if (friend.playingLabel() != null && !friend.playingLabel().isBlank()) {
-                            subtitle = friend.playingLabel();
-                            subColor = accent;
-                        } else if ("offline".equalsIgnoreCase(friend.presence()) && friend.lastSeenAt() != null && !friend.lastSeenAt().isBlank()) {
-                            subtitle = HubContext.formatShortRelativeTime(friend.lastSeenAt(), ru);
-                        } else {
-                            subtitle = Component.translatable(RiftUiTextures.presenceKey(friend.presence())).getString();
-                        }
-                        g.text(font, font.plainSubstrByWidth(subtitle, botAvailW), tx, curY + 18, subColor, false);
-
-                        if (friend.unreadCount() > 0) {
-                            String countStr = friend.unreadCount() > 99 ? "99+" : String.valueOf(friend.unreadCount());
-                            int bw = Math.max(15, font.width(countStr) + 6);
-                            int bx = sx + rowW - bw - 5;
-                            int by = curY + 16;
-                            RiftUiTextures.drawRect(g, bx, by, bw, 13, friend.isMuted() ? RiftUiTextures.BG_CONTROL : accent);
-                            RiftUiTextures.drawTextCentered(g, font, countStr, bx, by, bw, 13,
-                                    friend.isMuted() ? RiftUiTextures.TEXT_SECONDARY : RiftUiTextures.contrastText(accent));
-                        }
-
-                        if (cH > 0) {
-                            ctx.dynamicHitRects.add(new HubContext.HitRect(sx, cTop, rowW, cH, () -> {
-                                ctx.playClick();
-                                ctx.screen.selectFriend(friend.id(), HubContext.SocialMode.CHAT);
-                            }));
-                        }
+                    int iconCursorX = tx + font.width(name) + 3;
+                    if (friend.isFavorite()) {
+                        RiftIcons.drawCompact(g, RiftIcons.Icon.STAR_FILLED, iconCursorX, curY + 4, t.toneWarnIcon());
+                        iconCursorX += RiftIcons.Icon.STAR_FILLED.compactSize() + 1;
                     }
-                    curY += HubContext.FRIEND_ROW_H;
+                    if (friend.isMuted()) {
+                        RiftIcons.drawCompact(g, RiftIcons.Icon.BELL_OFF, iconCursorX, curY + 5, t.textSubtle());
+                    }
+
+                    if (!listTime.isEmpty()) {
+                        int tmX = sx + rowW - 5 - font.width(listTime);
+                        g.text(font, listTime, tmX, curY + 6, t.textMuted(), false);
+                    }
+
+                    // Bottom row: subtitle + unread badge OR read receipt
+                    String savedDraft = ctx.chatDraftsByPeer.get(friend.id());
+                    boolean hasDraft = savedDraft != null && !savedDraft.isBlank();
+                    boolean showReceipt = friend.unreadCount() == 0
+                            && friend.lastMessageMine()
+                            && friend.lastMessageAt() != null
+                            && !friend.lastMessageAt().isBlank()
+                            && !friend.typing()
+                            && !hasDraft;
+                    int rightReserve = friend.unreadCount() > 0 ? 20 : (showReceipt ? 15 : 4);
+                    int botAvailW = Math.max(20, rowW - 36 - rightReserve);
+
+                    if (friend.typing()) {
+                        String typ = font.plainSubstrByWidth(Component.translatable("riftcompanion.chats.typing").getString(), botAvailW);
+                        g.text(font, typ, tx, curY + 18, t.toneInfo(), false);
+                    } else if (hasDraft) {
+                        String pref = Component.translatable("riftcompanion.chats.draft_prefix").getString();
+                        int prefW = font.width(pref);
+                        g.text(font, font.plainSubstrByWidth(pref, botAvailW), tx, curY + 18, t.toneDanger(), false);
+                        if (botAvailW > prefW + 4) {
+                            g.text(font, font.plainSubstrByWidth(savedDraft.trim(), botAvailW - prefW), tx + prefW, curY + 18, t.textSecondary(), false);
+                        }
+                    } else if (friend.lastMessagePreview() != null && !friend.lastMessagePreview().isBlank()) {
+                        int subCol = friend.unreadCount() > 0 ? t.textPrimary() : t.textMuted();
+                        g.text(font, font.plainSubstrByWidth(friend.lastMessagePreview(), botAvailW), tx, curY + 18, subCol, false);
+                    } else if ("offline".equalsIgnoreCase(friend.presence()) && friend.lastSeenAt() != null && !friend.lastSeenAt().isBlank()) {
+                        g.text(font, font.plainSubstrByWidth(HubContext.formatShortRelativeTime(friend.lastSeenAt(), ru), botAvailW),
+                                tx, curY + 18, t.textMuted(), false);
+                    } else if (friend.playingLabel() != null && !friend.playingLabel().isBlank() && "in_game".equalsIgnoreCase(friend.presence())) {
+                        String game = friend.playingLabel().split("·")[0].trim();
+                        g.text(font, font.plainSubstrByWidth(game, botAvailW), tx, curY + 18, t.toneInfo(), false);
+                    } else {
+                        String statusTxt = Component.translatable(RiftUiTextures.presenceKey(friend.presence())).getString();
+                        g.text(font, font.plainSubstrByWidth(statusTxt, botAvailW),
+                                tx, curY + 18, RiftUiTextures.presenceTextColor(friend.presence()), false);
+                    }
+
+                    if (friend.unreadCount() > 0) {
+                        String countStr = friend.unreadCount() > 99 ? "99+" : String.valueOf(friend.unreadCount());
+                        int bw = Math.max(14, font.width(countStr) + 6);
+                        int bx = sx + rowW - bw - 5;
+                        int by = curY + 16;
+                        int bBg = friend.isMuted() ? t.bgSelected() : t.toneInfo();
+                        int bFg = friend.isMuted() ? t.textSecondary() : t.onInfo();
+                        RiftUiTextures.drawRoundedRect(g, bx, by, bw, 12, 1, bBg);
+                        RiftUiTextures.drawTextCentered(g, font, countStr, bx, by, bw, 12, bFg);
+                    } else if (showReceipt) {
+                        RiftIcons.drawCompact(g, friend.lastMessageRead() ? RiftIcons.Icon.CHECK_DOUBLE : RiftIcons.Icon.CHECK,
+                                sx + rowW - 14, curY + 17,
+                                friend.lastMessageRead() ? t.receiptRead() : t.textMuted());
+                    }
+
+                    if (cH > 0) {
+                        ctx.sidebarFriendTargets.add(new HubContext.SidebarFriendTarget(friend.id(), sx, cTop, rowW, cH));
+                        ctx.dynamicHitRects.add(new HubContext.HitRect(sx, cTop, rowW, cH, () -> {
+                            ctx.playClick();
+                            ctx.screen.selectFriend(friend.id(), HubContext.SocialMode.CHAT);
+                        }));
+                    }
                 }
+                curY += rowStep;
             }
 
             g.disableScissor();
@@ -322,7 +342,8 @@ final class SocialPanel {
 
         // --- Main Island Content ---
         switch (ctx.socialMode) {
-            case DISCOVER -> renderDiscoverMain(ctx, g, mx, my);
+            case FRIENDS -> renderDirectoryMain(ctx, g, false, mx, my);
+            case DISCOVER -> renderDirectoryMain(ctx, g, true, mx, my);
             case MY_PROFILE -> ProfileView.renderMyProfile(ctx, g, mx, my);
             case FRIEND_PROFILE -> {
                 CompanionState.FriendInfo selected = ctx.state.findFriend(ctx.selectedPeerId);
@@ -337,48 +358,141 @@ final class SocialPanel {
         }
     }
 
-    private static void renderDiscoverMain(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+    private static void renderDirectoryMain(HubContext ctx, GuiGraphicsExtractor g, boolean adding, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int accent = ctx.state.getAccentArgb();
         boolean overlayOpen = ctx.hasOpenOverlay();
         int x = ctx.mainX + 12;
         int w = ctx.mainW - 24;
 
-        // Header + Copy My Tag button
-        RiftUiTextures.drawTextCenteredY(g, font, Component.translatable("riftcompanion.discover.title"),
-                x, ctx.islandY, HubContext.HEADER_H, RiftUiTextures.TEXT_PRIMARY);
-        RiftUiTextures.drawHorizontalLine(g, ctx.mainX + 10, ctx.islandY + HubContext.HEADER_H, ctx.mainW - 20, RiftUiTextures.BORDER_SUBTLE);
+        // Header
+        if (adding) {
+            int backW = 19;
+            int backY = ctx.islandY + (HubContext.HEADER_H - 19) / 2;
+            boolean bHov = !overlayOpen && ctx.isInRect(mx, my, x, backY, backW, 19);
+            RiftUiTextures.drawStyledButton(g, x, backY, backW, 19, RiftUiTextures.ButtonStyle.GHOST, true, bHov);
+            RiftIcons.drawCompactCentered(g, RiftIcons.Icon.BACK, x, backY, backW, 19, bHov ? t.textPrimary() : t.textSecondary());
+            ctx.dynamicHitRects.add(new HubContext.HitRect(x, backY, backW, 19, () -> {
+                ctx.playClick();
+                ctx.screen.openFriendsMode();
+            }));
 
-        String myName = ctx.resolveOwnUsername(ctx.state.getSnapshot().me());
-        String tagTxt = Component.translatable("riftcompanion.discover.my_tag", myName).getString();
-        int tagW = font.width(tagTxt) + 22;
-        int tagX = x + w - tagW;
-        int tagY = ctx.islandY + (HubContext.HEADER_H - 19) / 2;
-        boolean tagHov = !overlayOpen && ctx.isInRect(mx, my, tagX, tagY, tagW, 19);
-        RiftUiTextures.drawButtonBox(g, tagX, tagY, tagW, 19, false, true, tagHov, accent);
-        RiftUiTextures.drawIconTextCentered(g, font, RiftIcons.Icon.COPY, tagTxt, 3, tagX, tagY, tagW, 19,
-                tagHov ? accent : RiftUiTextures.TEXT_MUTED,
-                tagHov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY);
-        ctx.dynamicHitRects.add(new HubContext.HitRect(tagX, tagY, tagW, 19, () -> {
-            ctx.playClick();
-            ctx.copyToClipboard(myName, "riftcompanion.discover.copied");
-        }));
+            RiftUiTextures.drawTextCenteredY(g, font, Component.translatable("riftcompanion.discover.title"),
+                    x + 23, ctx.islandY, HubContext.HEADER_H, t.textPrimary());
 
-        // Recessed search input frame
+            String myName = ctx.resolveOwnUsername(ctx.state.getSnapshot().me());
+            String tagTxt = Component.translatable("riftcompanion.discover.my_tag", myName).getString();
+            int tagW = font.width(tagTxt) + 22;
+            int tagX = x + w - tagW;
+            boolean tagHov = !overlayOpen && ctx.isInRect(mx, my, tagX, backY, tagW, 19);
+            RiftUiTextures.drawStyledButton(g, tagX, backY, tagW, 19, RiftUiTextures.ButtonStyle.SECONDARY, true, tagHov);
+            RiftUiTextures.drawCompactIconTextCentered(g, font, RiftIcons.Icon.COPY, tagTxt, 3, tagX, backY, tagW, 19,
+                    tagHov ? t.textPrimary() : t.textMuted(),
+                    tagHov ? t.textPrimary() : t.textSecondary());
+            ctx.dynamicHitRects.add(new HubContext.HitRect(tagX, backY, tagW, 19, () -> {
+                ctx.playClick();
+                ctx.copyToClipboard(myName, "riftcompanion.discover.copied");
+            }));
+        } else {
+            RiftUiTextures.drawTextCenteredY(g, font, Component.translatable("riftcompanion.friends.title"),
+                    x, ctx.islandY, HubContext.HEADER_H, t.textPrimary());
+
+            String addLbl = Component.translatable("riftcompanion.friends.add_btn").getString();
+            int addW = font.width(addLbl) + 22;
+            int addX = x + w - addW;
+            int addY = ctx.islandY + (HubContext.HEADER_H - 19) / 2;
+            boolean addHov = !overlayOpen && ctx.isInRect(mx, my, addX, addY, addW, 19);
+            RiftUiTextures.drawButtonBox(g, addX, addY, addW, 19, true, true, addHov);
+            RiftUiTextures.drawCompactIconTextCentered(g, font, RiftIcons.Icon.USER_PLUS, addLbl, 3, addX, addY, addW, 19,
+                    t.onAccent(), t.onAccent());
+            ctx.dynamicHitRects.add(new HubContext.HitRect(addX, addY, addW, 19, () -> {
+                ctx.playClick();
+                ctx.screen.openDiscoverMode();
+            }));
+        }
+
+        // Borderless recessed search box
         boolean focused = ctx.discoverBox != null && ctx.discoverBox.isFocused();
-        RiftUiTextures.drawInputBox(g, ctx.discoverBoxX, ctx.discoverBoxY, ctx.discoverBoxW, ctx.discoverBoxH, focused, accent);
-        RiftIcons.drawCentered(g, RiftIcons.Icon.SEARCH, ctx.discoverBoxX + 4, ctx.discoverBoxY, 15, ctx.discoverBoxH,
-                focused ? accent : RiftUiTextures.TEXT_MUTED);
+        RiftUiTextures.drawInputBox(g, ctx.discoverBoxX, ctx.discoverBoxY, ctx.discoverBoxW, ctx.discoverBoxH, focused);
+        RiftIcons.drawCompactCentered(g, RiftIcons.Icon.SEARCH, ctx.discoverBoxX + 3, ctx.discoverBoxY, 15, ctx.discoverBoxH,
+                focused ? t.textPrimary() : t.textMuted());
 
-        int listTop = ctx.discoverBoxY + ctx.discoverBoxH + 10;
+        int listTop = ctx.discoverBoxY + ctx.discoverBoxH + 8;
+
+        // Filter segmented track for Friends directory
+        if (!adding) {
+            HubContext.FriendFilter[] filters = HubContext.FriendFilter.values();
+            String[] keys = {
+                    "riftcompanion.friends.filter_all",
+                    "riftcompanion.friends.filter_online",
+                    "riftcompanion.friends.filter_in_game",
+                    "riftcompanion.friends.filter_favorite"
+            };
+            int trackH = 19;
+            int trackPad = 2;
+            int totalTrackW = trackPad * 2;
+            int[] segWidths = new int[filters.length];
+            String[] labels = new String[filters.length];
+            for (int i = 0; i < filters.length; i++) {
+                labels[i] = Component.translatable(keys[i]).getString();
+                segWidths[i] = font.width(labels[i]) + 12;
+                totalTrackW += segWidths[i];
+            }
+            RiftUiTextures.drawRoundedRect(g, x, listTop, Math.min(w, totalTrackW), trackH, 1, t.bgRecessed());
+            int fx = x + trackPad;
+            for (int i = 0; i < filters.length; i++) {
+                HubContext.FriendFilter f = filters[i];
+                int sw = segWidths[i];
+                if (fx + sw > x + w - 2) break;
+                boolean active = ctx.friendFilter == f;
+                boolean hov = !overlayOpen && ctx.isInRect(mx, my, fx, listTop + 2, sw, trackH - 4);
+                if (active) {
+                    RiftUiTextures.drawRoundedRect(g, fx, listTop + 2, sw, trackH - 4, 1, t.bgSelected());
+                } else if (hov) {
+                    RiftUiTextures.drawRoundedRect(g, fx, listTop + 2, sw, trackH - 4, 1, t.inkSubtle());
+                }
+                RiftUiTextures.drawTextCentered(g, font, labels[i], fx, listTop + 2, sw, trackH - 4,
+                        active ? t.textPrimary() : (hov ? t.textSecondary() : t.textMuted()));
+                ctx.dynamicHitRects.add(new HubContext.HitRect(fx, listTop + 2, sw, trackH - 4, () -> {
+                    ctx.playClick();
+                    ctx.friendFilter = f;
+                    ctx.discoverScroll = 0;
+                }));
+                fx += sw;
+            }
+            listTop += trackH + 8;
+        }
+
         int listBottom = ctx.islandY + ctx.islandH - 10;
         int listH = Math.max(20, listBottom - listTop);
-        List<CompanionState.FriendInfo> results = ctx.state.getDiscoverResults(ctx.discoverSearchQuery);
-        List<CompanionState.FriendInfo> incoming = ctx.discoverSearchQuery.isBlank() ? ctx.state.getIncomingRequests() : List.of();
+        String q = ctx.discoverSearchQuery == null ? "" : ctx.discoverSearchQuery.trim().toLowerCase(Locale.ROOT);
+
+        List<CompanionState.FriendInfo> incoming = (!adding && ctx.friendFilter == HubContext.FriendFilter.ALL)
+                ? ctx.state.getIncomingRequests().stream()
+                        .filter(p -> q.isEmpty() || p.username().toLowerCase(Locale.ROOT).contains(q))
+                        .toList()
+                : List.of();
+
+        List<CompanionState.FriendInfo> results;
+        if (adding) {
+            results = ctx.state.getDiscoverResults(ctx.discoverSearchQuery);
+        } else {
+            results = new ArrayList<>();
+            for (CompanionState.FriendInfo f : ctx.state.getSortedFriends(ctx.discoverSearchQuery)) {
+                boolean match = switch (ctx.friendFilter) {
+                    case ALL -> true;
+                    case ONLINE -> !"offline".equalsIgnoreCase(f.presence());
+                    case IN_GAME -> "in_game".equalsIgnoreCase(f.presence());
+                    case FAVORITE -> f.isFavorite();
+                };
+                if (match) results.add(f);
+            }
+        }
 
         if (results.isEmpty() && incoming.isEmpty()) {
-            RiftUiTextures.drawCenteredText(g, font, Component.translatable("riftcompanion.discover.empty"),
-                    ctx.mainX + ctx.mainW / 2, listTop + 36, RiftUiTextures.TEXT_MUTED);
+            RiftUiTextures.drawCenteredText(g, font,
+                    Component.translatable(adding ? "riftcompanion.discover.empty" : "riftcompanion.friends.empty"),
+                    ctx.mainX + ctx.mainW / 2, listTop + 34, t.textMuted());
             return;
         }
 
@@ -399,30 +513,29 @@ final class SocialPanel {
         // Incoming requests section
         if (!incoming.isEmpty()) {
             g.text(font, Component.translatable("riftcompanion.chats.section_requests").getString() + " · " + incoming.size(),
-                    x, curY + 2, accent, false);
+                    x + 2, curY + 2, t.textMuted(), false);
             curY += 14;
             for (CompanionState.FriendInfo req : incoming) {
                 int rh = 30;
                 if (curY + rh >= listTop && curY <= listBottom) {
                     int cTop = Math.max(curY, listTop);
                     int cH = Math.min(curY + rh, listBottom) - cTop;
-                    int bg = RiftUiTextures.blend(RiftUiTextures.BG_CARD, accent, 0.08F);
-                    RiftUiTextures.drawPanel(g, x, curY, innerW, rh, bg, RiftUiTextures.withAlpha(accent, 0x45));
+                    boolean rowHov = !overlayOpen && cH > 0 && ctx.isInRect(mx, my, x, cTop, innerW - 44, cH);
+                    int bg = rowHov ? t.bgCardHover() : t.bgCard();
+                    RiftUiTextures.drawRoundedRect(g, x, curY, innerW, rh, 2, bg);
                     ctx.drawAvatar(g, req.parsedUuid(), req.username(), req.customAvatarUrl(), x + 6, curY + 6, 18, req.presence(), bg);
                     RiftUiTextures.drawTextCenteredY(g, font, font.plainSubstrByWidth(req.username(), innerW - 110),
-                            x + 30, curY, rh, RiftUiTextures.TEXT_PRIMARY);
+                            x + 30, curY, rh, t.textPrimary());
 
-                    int decX = x + innerW - 22;
-                    int accW = font.width(Component.translatable("riftcompanion.requests.accept")) + 14;
-                    int accX = decX - accW - 4;
+                    int decX = x + innerW - 23;
+                    int accX = decX - 21;
                     int by = curY + 6;
-                    boolean accHov = !overlayOpen && cH > 0 && ctx.isInRect(mx, my, accX, cTop, accW, Math.min(17, cH));
-                    RiftUiTextures.drawButtonBox(g, accX, by, accW, 17, true, true, accHov, accent);
-                    RiftUiTextures.drawTextCentered(g, font, Component.translatable("riftcompanion.requests.accept"),
-                            accX, by, accW, 17, RiftUiTextures.contrastText(accent));
+                    boolean accHov = !overlayOpen && cH > 0 && ctx.isInRect(mx, my, accX, cTop, 17, Math.min(17, cH));
+                    RiftUiTextures.drawButtonBox(g, accX, by, 17, 17, true, true, accHov);
+                    RiftIcons.drawCompactCentered(g, RiftIcons.Icon.CHECK, accX, by, 17, 17, t.onAccent());
                     boolean decHov = !overlayOpen && cH > 0 && ctx.isInRect(mx, my, decX, cTop, 17, Math.min(17, cH));
-                    RiftUiTextures.drawButtonBox(g, decX, by, 17, 17, false, true, decHov, accent);
-                    RiftIcons.drawCentered(g, RiftIcons.Icon.CLOSE, decX, by, 17, 17, RiftUiTextures.TEXT_SECONDARY);
+                    RiftUiTextures.drawStyledButton(g, decX, by, 17, 17, RiftUiTextures.ButtonStyle.GHOST, true, decHov);
+                    RiftIcons.drawCompactCentered(g, RiftIcons.Icon.CLOSE, decX, by, 17, 17, decHov ? t.textPrimary() : t.textMuted());
 
                     if (cH > 0) {
                         ctx.dynamicHitRects.add(new HubContext.HitRect(x, cTop, accX - x - 4, cH, () -> {
@@ -430,7 +543,7 @@ final class SocialPanel {
                             ctx.profileTab = HubContext.ProfileTab.WALL;
                             ctx.screen.selectFriend(req.id(), HubContext.SocialMode.FRIEND_PROFILE);
                         }));
-                        ctx.dynamicHitRects.add(new HubContext.HitRect(accX, cTop, accW, cH, () -> {
+                        ctx.dynamicHitRects.add(new HubContext.HitRect(accX, cTop, 17, cH, () -> {
                             ctx.playClick();
                             if (ctx.requireConnected()) ctx.ipc.friendAction(req.id(), "accept");
                         }));
@@ -445,10 +558,10 @@ final class SocialPanel {
             curY += 8;
         }
 
-        // 2-Column Banner Player Cards (clicking card opens player profile!)
+        // 2-Column Borderless Dissolving-Banner Player Cards
         if (!results.isEmpty()) {
-            g.text(font, Component.translatable("riftcompanion.chats.heading").getString().toUpperCase(Locale.ROOT) + " · " + results.size(),
-                    x, curY + 2, RiftUiTextures.TEXT_MUTED, false);
+            String sectionTitle = Component.translatable(adding ? "riftcompanion.chats.heading" : "riftcompanion.friends.title").getString();
+            g.text(font, sectionTitle + " · " + results.size(), x + 2, curY + 2, t.textMuted(), false);
             curY += 14;
 
             for (int i = 0; i < results.size(); i++) {
@@ -462,63 +575,92 @@ final class SocialPanel {
                 int cTop = Math.max(cy, listTop);
                 int cH = Math.min(cy + cardH, listBottom) - cTop;
                 boolean cardHov = !overlayOpen && cH > 0 && ctx.isInRect(mx, my, cx, cTop, cardW, cH);
-                RiftUiTextures.drawPanel(g, cx, cy, cardW, cardH,
-                        cardHov ? RiftUiTextures.BG_CARD_HOVER : RiftUiTextures.BG_CARD,
-                        cardHov ? RiftUiTextures.BORDER_DEFAULT : RiftUiTextures.BORDER_SUBTLE);
+                int cardBg = cardHov ? t.bgCardHover() : t.bgCard();
+                RiftUiTextures.drawRoundedRect(g, cx, cy, cardW, cardH, 2, cardBg);
 
-                // Mini banner strip
-                int bH = 22;
-                g.fillGradient(cx + 1, cy + 1, cx + cardW - 1, cy + bH + 1,
-                        RiftUiTextures.withAlpha(player.bannerArgb(), 0xCC),
-                        RiftUiTextures.withAlpha(player.bannerArgb(), 0x18));
+                // Softly dissolving banner inside card (zero hard bottom seam)
+                RiftUiTextures.drawDissolvingBanner(g, cx, cy, cardW, 20, 14, player.bannerArgb(), cardBg, true);
 
-                // Overlapping avatar
+                // Overlapping pixel-rounded avatar
                 ctx.drawAvatar(g, player.parsedUuid(), player.username(), player.customAvatarUrl(),
-                        cx + 8, cy + 12, 22, player.presence(),
-                        cardHov ? RiftUiTextures.BG_CARD_HOVER : RiftUiTextures.BG_CARD);
+                        cx + 8, cy + 12, 22, player.presence(), cardBg);
 
-                // Action button top-right below banner
-                boolean outgoing = player.isOutgoingRequest();
-                String actLabel = Component.translatable(outgoing
-                        ? "riftcompanion.discover.cancel_req"
-                        : "riftcompanion.discover.add").getString();
+                // Action button top-right
                 int btnH = 17;
-                int btnW = Math.max(46, font.width(actLabel) + 14);
-                int btnX = cx + cardW - btnW - 7;
                 int btnY = cy + 16;
                 int bcTop = Math.max(btnY, listTop);
                 int bcH = Math.min(btnY + btnH, listBottom) - bcTop;
-                boolean bHov = !overlayOpen && bcH > 0 && ctx.isInRect(mx, my, btnX, bcTop, btnW, bcH);
-                RiftUiTextures.drawButtonBox(g, btnX, btnY, btnW, btnH, !outgoing, true, bHov, accent);
-                RiftUiTextures.drawTextCentered(g, font, actLabel, btnX, btnY, btnW, btnH,
-                        !outgoing ? RiftUiTextures.contrastText(accent) : RiftUiTextures.TEXT_SECONDARY);
 
-                // Username + bio/status
-                g.text(font, font.plainSubstrByWidth(player.username(), cardW - 16), cx + 8, cy + 39, RiftUiTextures.TEXT_PRIMARY, false);
-                String sub = (player.bio() != null && !player.bio().isBlank())
-                        ? player.bio()
-                        : (player.playingLabel() != null && !player.playingLabel().isBlank()
-                                ? player.playingLabel()
-                                : Component.translatable(RiftUiTextures.presenceKey(player.presence())).getString());
-                g.text(font, font.plainSubstrByWidth(sub, cardW - 16), cx + 8, cy + 51, RiftUiTextures.TEXT_MUTED, false);
+                if (!adding && player.isFriend()) {
+                    String msgLbl = Component.translatable("riftcompanion.profile.message").getString();
+                    int btnW = Math.max(44, font.width(msgLbl) + 12);
+                    int btnX = cx + cardW - btnW - 7;
+                    boolean bHov = !overlayOpen && bcH > 0 && ctx.isInRect(mx, my, btnX, bcTop, btnW, bcH);
+                    RiftUiTextures.drawStyledButton(g, btnX, btnY, btnW, btnH, RiftUiTextures.ButtonStyle.SECONDARY, true, bHov);
+                    RiftUiTextures.drawTextCentered(g, font, msgLbl, btnX, btnY, btnW, btnH,
+                            bHov ? t.textPrimary() : t.textSecondary());
+                    if (cH > 0) {
+                        ctx.dynamicHitRects.add(new HubContext.HitRect(cx, cTop, cardW, cH, () -> {
+                            ctx.playClick();
+                            ctx.profileTab = HubContext.ProfileTab.WALL;
+                            ctx.profileFriendsExpanded = false;
+                            ctx.screen.selectFriend(player.id(), HubContext.SocialMode.FRIEND_PROFILE);
+                        }));
+                    }
+                    if (bcH > 0) {
+                        ctx.dynamicHitRects.add(new HubContext.HitRect(btnX, bcTop, btnW, bcH, () -> {
+                            ctx.playClick();
+                            ctx.screen.selectFriend(player.id(), HubContext.SocialMode.CHAT);
+                        }));
+                    }
+                } else {
+                    boolean outgoing = player.isOutgoingRequest();
+                    String actLabel = Component.translatable(outgoing
+                            ? "riftcompanion.discover.cancel_req"
+                            : "riftcompanion.discover.add").getString();
+                    int btnW = Math.max(46, font.width(actLabel) + 12);
+                    int btnX = cx + cardW - btnW - 7;
+                    boolean bHov = !overlayOpen && bcH > 0 && ctx.isInRect(mx, my, btnX, bcTop, btnW, bcH);
+                    RiftUiTextures.drawButtonBox(g, btnX, btnY, btnW, btnH, !outgoing, true, bHov);
+                    RiftUiTextures.drawTextCentered(g, font, actLabel, btnX, btnY, btnW, btnH,
+                            !outgoing ? t.onAccent() : t.textSecondary());
+                    if (cH > 0) {
+                        ctx.dynamicHitRects.add(new HubContext.HitRect(cx, cTop, cardW, cH, () -> {
+                            ctx.playClick();
+                            ctx.profileTab = HubContext.ProfileTab.WALL;
+                            ctx.profileFriendsExpanded = false;
+                            ctx.screen.selectFriend(player.id(), HubContext.SocialMode.FRIEND_PROFILE);
+                        }));
+                    }
+                    if (bcH > 0) {
+                        ctx.dynamicHitRects.add(new HubContext.HitRect(btnX, bcTop, btnW, bcH, () -> {
+                            ctx.playClick();
+                            if (ctx.requireConnected()) {
+                                ctx.ipc.friendAction(player.id(), outgoing ? "cancel" : "send_request");
+                            }
+                        }));
+                    }
+                }
 
-                if (cH > 0) {
-                    // Card click opens profile; button click added AFTER so it takes hit-test priority
-                    ctx.dynamicHitRects.add(new HubContext.HitRect(cx, cTop, cardW, cH, () -> {
-                        ctx.playClick();
-                        ctx.profileTab = HubContext.ProfileTab.WALL;
-                        ctx.profileFriendsExpanded = false;
-                        ctx.screen.selectFriend(player.id(), HubContext.SocialMode.FRIEND_PROFILE);
-                    }));
+                // Username + presence/bio
+                g.text(font, font.plainSubstrByWidth(player.username(), cardW - 16), cx + 8, cy + 40, t.textPrimary(), false);
+                String sub;
+                int subCol = t.textMuted();
+                if (!adding && "in_game".equalsIgnoreCase(player.presence()) && player.playingLabel() != null && !player.playingLabel().isBlank()) {
+                    sub = player.playingLabel().split("·")[0].trim();
+                    subCol = t.toneInfo();
+                } else if (!adding && "online".equalsIgnoreCase(player.presence())) {
+                    sub = Component.translatable(RiftUiTextures.presenceKey(player.presence())).getString();
+                    subCol = t.toneSuccess();
+                } else if (player.bio() != null && !player.bio().isBlank()) {
+                    sub = player.bio();
+                } else if ("offline".equalsIgnoreCase(player.presence()) && player.lastSeenAt() != null && !player.lastSeenAt().isBlank()) {
+                    sub = HubContext.formatShortRelativeTime(player.lastSeenAt(), ctx.isRussian());
+                } else {
+                    sub = Component.translatable(RiftUiTextures.presenceKey(player.presence())).getString();
+                    subCol = RiftUiTextures.presenceTextColor(player.presence());
                 }
-                if (bcH > 0) {
-                    ctx.dynamicHitRects.add(new HubContext.HitRect(btnX, bcTop, btnW, bcH, () -> {
-                        ctx.playClick();
-                        if (ctx.requireConnected()) {
-                            ctx.ipc.friendAction(player.id(), outgoing ? "cancel" : "send_request");
-                        }
-                    }));
-                }
+                g.text(font, font.plainSubstrByWidth(sub, cardW - 16), cx + 8, cy + 52, subCol, false);
             }
         }
         g.disableScissor();

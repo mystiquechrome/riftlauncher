@@ -1,6 +1,8 @@
 package app.rift.companion.avatar.core;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
@@ -17,6 +19,24 @@ import java.util.zip.Deflater;
 public final class BuiltInPresets {
     private BuiltInPresets() {}
 
+    static final AvatarManifest PET_MANIFEST = AvatarManifest.parseJson(resource("zip/avatar.json"));
+
+    static String resource(String relativePath) {
+        String path = "/assets/riftcompanion/wardrobe/" + relativePath;
+        try (var stream = BuiltInPresets.class.getResourceAsStream(path)) {
+            if (stream == null) throw new IllegalStateException("Missing wardrobe resource " + path);
+            return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(path, e);
+        }
+    }
+
+    private static WardrobeAsset buildZipPet() {
+        BbModel zip = BbModelParser.parse(resource("zip/zip.bbmodel"), "Zip");
+        return new WardrobeAsset("builtin:zip", zip.name(), WardrobeAsset.Kind.COSMETIC,
+                "pet", zip, PET_MANIFEST, true, null, null, 0L);
+    }
+
     public static List<WardrobeAsset> loadAll() {
         return List.of(
                 buildChibiAvatar(),
@@ -24,7 +44,8 @@ public final class BuiltInPresets {
                 buildCatEarsCosmetic(),
                 buildHaloCosmetic(),
                 buildWingsCosmetic(),
-                buildFoxTailCosmetic()
+                buildFoxTailCosmetic(),
+                buildZipPet()
         );
     }
 

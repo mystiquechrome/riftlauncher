@@ -69,13 +69,15 @@
 
 .titlebar-search {
   position: absolute;
+  z-index: 2;
   left: 50%;
   translate: -50% 0;
   width: min(446px, 48%);
   height: 28px;
   /* Leaves the empty space around the resting bar draggable. */
   pointer-events: none;
-  transition: opacity 120ms, visibility 120ms;
+  /* The search shortcut must be able to focus the input on the first frame. */
+  transition: opacity 120ms;
   --rb-1: #f6afd6;
   --rb-2: #ffd1a0;
   --rb-3: #d8e7a6;
@@ -93,25 +95,31 @@
     var(--rb-1) 100%
   );
   --rainbow-glow-opacity: 0.4;
+  --rainbow-glow-filter: blur(7px);
+  --rainbow-bar-filter: saturate(1.05) brightness(1);
   --search-surface: var(--bg-panel);
   --zoom-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --zoom-ms: 220ms;
+  --search-motion: var(--motion-expand) var(--ease-arrive);
 }
 
 :root[data-theme="light"] .titlebar-search {
-  --rb-1: #ee96bf;
-  --rb-2: #f5b38b;
-  --rb-3: #e7d184;
-  --rb-4: #7ed2bb;
-  --rb-5: #86b8f4;
-  --rb-6: #b69af0;
-  --rainbow-glow-opacity: 0.18;
+  --rb-1: #ea6fa9;
+  --rb-2: #f29457;
+  --rb-3: #d2ba42;
+  --rb-4: #3fc1a3;
+  --rb-5: #5b9bf2;
+  --rb-6: #9873ea;
+  --rainbow-glow-opacity: 0.38;
+  --rainbow-glow-filter: blur(6.5px) saturate(1.25);
+  --rainbow-bar-filter: saturate(1.2) brightness(0.98);
   --search-surface: var(--bg-elevated);
 }
 
 .titlebar-search[data-hidden="true"] {
   opacity: 0;
   visibility: hidden;
+  transition: opacity 120ms, visibility 0s linear 120ms;
 }
 
 .titlebar-search[data-hidden="true"] .titlebar-hit {
@@ -135,7 +143,7 @@
   pointer-events: auto;
   cursor: pointer;
   transition:
-    width 300ms cubic-bezier(0.34, 0.06, 0.22, 1),
+    width var(--search-motion),
     gap var(--zoom-ms) var(--zoom-ease);
 }
 
@@ -180,32 +188,29 @@
   height: 7px;
   border-radius: 14px;
   overflow: hidden;
-  filter: blur(7px);
+  filter: var(--rainbow-glow-filter);
   transform-origin: left center;
   transform: scale3d(var(--zoom-fill-scale, 1), 1, 1);
   will-change: transform, opacity;
   opacity: var(--rainbow-glow-opacity);
   pointer-events: none;
   transition:
-    height 300ms cubic-bezier(0.34, 0.06, 0.22, 1),
-    border-radius 300ms cubic-bezier(0.34, 0.06, 0.22, 1),
-    filter 300ms ease-out,
+    height var(--search-motion),
+    border-radius var(--search-motion),
     transform var(--zoom-ms) var(--zoom-ease),
-    opacity 240ms ease-out 60ms;
+    opacity 145ms ease-out 25ms;
 }
 
 .titlebar-search[data-expanded="true"] .titlebar-glow {
   height: 26px;
   border-radius: 9px;
-  filter: blur(15px);
   transform: translate3d(-2.5%, 0, 0) scale3d(1.05, 1.32, 1);
   opacity: 0;
   transition:
-    height 300ms cubic-bezier(0.34, 0.06, 0.22, 1),
-    border-radius 300ms cubic-bezier(0.34, 0.06, 0.22, 1),
-    filter 380ms ease-out 40ms,
-    transform 380ms var(--zoom-ease) 40ms,
-    opacity 340ms ease-out 85ms;
+    height var(--search-motion),
+    border-radius var(--search-motion),
+    transform var(--search-motion),
+    opacity 150ms ease-out 35ms;
 }
 
 .titlebar-search[data-zoom="true"] .titlebar-glow {
@@ -214,7 +219,6 @@
   transition:
     height var(--zoom-ms) var(--zoom-ease),
     border-radius var(--zoom-ms) var(--zoom-ease),
-    filter 300ms ease-out,
     transform var(--zoom-ms) var(--zoom-ease),
     opacity 240ms ease-out;
 }
@@ -230,9 +234,9 @@
   align-items: center;
   background: transparent;
   transition:
-    height 300ms cubic-bezier(0.34, 0.06, 0.22, 1),
-    border-radius 300ms cubic-bezier(0.34, 0.06, 0.22, 1),
-    background-color 120ms ease 180ms;
+    height var(--search-motion),
+    border-radius var(--search-motion),
+    background-color 90ms ease 85ms;
 }
 
 .titlebar-search[data-expanded="true"] .titlebar-shell {
@@ -240,8 +244,8 @@
   border-radius: 9px;
   background: var(--search-surface);
   transition:
-    height 300ms cubic-bezier(0.34, 0.06, 0.22, 1),
-    border-radius 300ms cubic-bezier(0.34, 0.06, 0.22, 1),
+    height var(--search-motion),
+    border-radius var(--search-motion),
     background-color 140ms ease-out 0ms;
 }
 
@@ -269,22 +273,6 @@
   opacity: 1;
 }
 
-.titlebar-hairline {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: inherit;
-  box-shadow: inset 0 0 0 1px var(--border-default);
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 160ms ease-in;
-}
-
-.titlebar-search[data-expanded="true"] .titlebar-hairline {
-  opacity: 1;
-  transition: opacity 260ms ease-out 90ms;
-}
-
 .titlebar-rainbow {
   position: absolute;
   top: 0;
@@ -295,7 +283,7 @@
   overflow: hidden;
   border-radius: inherit;
   pointer-events: none;
-  filter: saturate(1.05) brightness(1);
+  filter: var(--rainbow-bar-filter);
   opacity: 1;
   transition:
     width var(--zoom-ms) var(--zoom-ease),
@@ -307,9 +295,9 @@
   filter: saturate(0) brightness(1.08);
   opacity: 0;
   transition:
-    width 300ms cubic-bezier(0.34, 0.06, 0.22, 1),
-    filter 280ms var(--zoom-ease) 45ms,
-    opacity 320ms ease-out 135ms;
+    width var(--search-motion),
+    filter 155ms ease-out,
+    opacity 145ms ease-out 40ms;
 }
 
 .titlebar-search[data-zoom="true"] .titlebar-rainbow {
@@ -325,16 +313,16 @@
   pointer-events: none;
   opacity: 0;
   transition:
-    border-radius 300ms cubic-bezier(0.34, 0.06, 0.22, 1),
-    opacity 170ms ease-in 50ms;
+    border-radius var(--search-motion),
+    opacity 100ms ease-in 20ms;
 }
 
 .titlebar-search[data-expanded="true"] .titlebar-surface {
   border-radius: 7.5px;
   opacity: 1;
   transition:
-    border-radius 300ms cubic-bezier(0.34, 0.06, 0.22, 1),
-    opacity 160ms ease-out 25ms;
+    border-radius var(--search-motion),
+    opacity 125ms ease-out 15ms;
 }
 
 .titlebar-rainbow::before,
@@ -603,13 +591,13 @@
   color: var(--text-muted);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 130ms ease-out;
+  transition: opacity 85ms ease-out;
 }
 
 .titlebar-search[data-expanded="true"] .titlebar-field {
   opacity: 1;
   pointer-events: auto;
-  transition: opacity 210ms ease-out 90ms;
+  transition: opacity 135ms ease-out 25ms;
 }
 
 .titlebar-field-icon {
@@ -643,7 +631,6 @@
   font-size: 10px;
   line-height: 15px;
   padding: 0 5px;
-  border: 1px solid var(--border-subtle);
   background: var(--border-subtle);
   border-radius: 5px;
   color: var(--text-secondary);
@@ -657,11 +644,7 @@
 
 .titlebar-search > .titlebar-popover {
   pointer-events: auto;
-  animation-delay: 70ms;
-}
-
-.titlebar-search[data-hovered="true"] > .titlebar-popover {
-  animation-delay: 0ms;
+  transform-origin: top center;
 }
 
 .titlebar-popover {
@@ -677,8 +660,35 @@
   border-radius: 15px;
 }
 
-.rift-titlebar + div { transition: filter 250ms ease; }
-.rift-titlebar:has(.titlebar-search[data-open="true"]) + div { filter: brightness(.72); }
+/* Dim the full window (titlebar + workspace) without rasterizing contents through a filter. */
+.workspace {
+  position: relative;
+  isolation: isolate;
+}
+
+.rift-titlebar::after,
+.workspace::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgb(0 0 0 / 24%);
+  opacity: 0;
+  transition: opacity var(--motion-quick) ease-out;
+}
+
+.rift-titlebar::after {
+  z-index: 1;
+}
+
+.workspace::after {
+  z-index: 80;
+}
+
+.rift-titlebar:has(.titlebar-search[data-open="true"])::after,
+.rift-titlebar:has(.titlebar-search[data-open="true"]) + .workspace::after {
+  opacity: 1;
+}
 
 .titlebar-group {
   padding: 8px 10px 5px;
@@ -724,35 +734,6 @@
 .titlebar-popover progress::-webkit-progress-bar { background: transparent; }
 .titlebar-popover progress::-webkit-progress-value { background: var(--tone-info); }
 .titlebar-popover progress::-moz-progress-bar { background: var(--tone-info); }
-
-@media (prefers-reduced-motion: reduce) {
-  .titlebar-search,
-  .titlebar-hit,
-  .titlebar-shell,
-  .titlebar-hairline,
-  .titlebar-rainbow,
-  .titlebar-surface,
-  .titlebar-glow,
-  .titlebar-field,
-  .titlebar-zoom-rail,
-  .titlebar-zoom-ticks,
-  .titlebar-zoom-knob,
-  .titlebar-zoom-cap-glint,
-  .titlebar-zoom-side-l,
-  .titlebar-zoom-side-r,
-  .titlebar-zoom-btn,
-  .titlebar-zoom-readout,
-  .rift-titlebar + div {
-    transition: none;
-  }
-  .titlebar-rainbow::before,
-  .titlebar-glow::before {
-    animation: none;
-  }
-  .titlebar-search > .titlebar-popover {
-    animation-delay: 0s;
-  }
-}
 
 /* Leave native window controls available above modal dialogs. */
 body:has([aria-modal="true"]) .rift-titlebar > :is(.titlebar-search, .titlebar-history, .titlebar-actions) {

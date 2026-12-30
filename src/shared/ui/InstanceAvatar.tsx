@@ -1,9 +1,8 @@
 import { useState } from "react";
 import type { Instance, ModLoader } from "@/shared/types";
 import {
-  LOADER_VISUALS,
   LoaderIcon,
-  isLegacyDefaultAccent,
+  isDefaultLoaderAccent,
   resolveLoaderAccent,
 } from "@/shared/ui/LoaderIcon";
 
@@ -11,7 +10,9 @@ interface InstanceAvatarProps {
   instance: Pick<Instance, "name" | "iconAccent" | "iconData"> & {
     loader?: ModLoader;
   };
-  size?: "sm" | "md" | "lg" | "xl";
+  size?: "xs" | "sm" | "md" | "lg" | "xl";
+  /** Adds inner breathing room for transparent loader icons inside bordered slots or banner cutouts */
+  framed?: boolean;
   /** Optional 0..100 preparing progress outline rendered around the avatar */
   progress?: number;
 }
@@ -19,18 +20,34 @@ interface InstanceAvatarProps {
 export function InstanceAvatar({
   instance,
   size = "sm",
+  framed = false,
   progress,
 }: InstanceAvatarProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
-  const boxClass =
+  const sizeClass =
     size === "xl"
-      ? "w-24 h-24 rounded-[20px]"
+      ? "w-24 h-24"
       : size === "lg"
-        ? "w-[68px] h-[68px] rounded-2xl"
+        ? "w-[68px] h-[68px]"
         : size === "md"
-          ? "w-11 h-11 rounded-xl"
-          : "w-8 h-8 rounded-[9px]";
+          ? "w-11 h-11"
+          : size === "xs"
+            ? "w-4 h-4"
+            : "w-8 h-8";
+
+  const radiusClass =
+    size === "xl"
+      ? "rounded-[20px]"
+      : size === "lg"
+        ? "rounded-2xl"
+        : size === "md"
+          ? "rounded-xl"
+          : size === "xs"
+            ? "rounded-[4px]"
+            : "rounded-[9px]";
+
+  const boxClass = `${sizeClass} ${radiusClass}`;
 
   const glyphClass =
     size === "xl"
@@ -38,19 +55,16 @@ export function InstanceAvatar({
       : "w-[70%] h-[70%]";
 
   const loader: ModLoader = instance.loader ?? "vanilla";
-  const visual = LOADER_VISUALS[loader] ?? LOADER_VISUALS.vanilla;
+  const hasCustomAccent = !isDefaultLoaderAccent(instance.iconAccent);
   const accent = resolveLoaderAccent(loader, instance.iconAccent);
-  const bg = isLegacyDefaultAccent(instance.iconAccent)
-    ? visual.bg
-    : `${instance.iconAccent}24`;
   const showRing =
     typeof progress === "number" && progress >= 0 && progress < 100;
   const clampedProgress = Math.min(100, Math.max(0, progress ?? 0));
 
   const ringBox =
-    size === "xl" ? 102 : size === "lg" ? 74 : size === "md" ? 50 : 38;
+    size === "xl" ? 102 : size === "lg" ? 74 : size === "md" ? 50 : size === "xs" ? 20 : 38;
   const ringRadius =
-    size === "xl" ? 21.5 : size === "lg" ? 17.5 : size === "md" ? 13.5 : 10.5;
+    size === "xl" ? 21.5 : size === "lg" ? 17.5 : size === "md" ? 13.5 : size === "xs" ? 5.5 : 10.5;
 
   const showImage = Boolean(instance.iconData && failedSrc !== instance.iconData);
 
@@ -61,16 +75,30 @@ export function InstanceAvatar({
       onError={() => setFailedSrc(instance.iconData)}
       className={`${boxClass} object-cover shrink-0`}
     />
-  ) : (
+  ) : hasCustomAccent ? (
     <div
       className={`${boxClass} overflow-hidden flex items-center justify-center shrink-0 select-none`}
       style={{
-        backgroundColor: bg,
+        backgroundColor: `${instance.iconAccent}24`,
         color: accent,
       }}
     >
       <LoaderIcon loader={loader} className={glyphClass} />
     </div>
+  ) : framed ? (
+    <div
+      className={`${sizeClass} flex items-center justify-center shrink-0 select-none`}
+    >
+      <LoaderIcon
+        loader={loader}
+        className={`w-[78%] h-[78%]${size === "xl" ? " [image-rendering:pixelated]" : ""}`}
+      />
+    </div>
+  ) : (
+    <LoaderIcon
+      loader={loader}
+      className={`${sizeClass}${size === "xl" ? " [image-rendering:pixelated]" : ""}`}
+    />
   );
 
   if (!showRing) return core;

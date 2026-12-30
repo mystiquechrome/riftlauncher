@@ -1,149 +1,325 @@
 package app.rift.companion.ui;
 
 import app.rift.companion.RiftCompanionClient;
+import app.rift.companion.avatar.core.AvatarScriptRuntime;
+import app.rift.companion.avatar.core.AvatarTrustPolicy;
 import app.rift.companion.state.CompanionState;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 
-import java.util.Locale;
-
 /**
- * Companion Settings panel with OS-aware shortcuts (Cmd on macOS, Ctrl on Windows/Linux),
- * integer scale controls, privacy toggles, and IPC connection status card.
+ * Single-island flat borderless Companion Settings matching Rift Launcher (`ProfileSettingsView`):
+ * - Centered column inside the wide island (no redundant sidebar)
+ * - Appearance section: theme mode (`launcher` / `dark` / `light`) + integer scale stepper
+ * - Overlay section: flat hover rows with neutral borderless switches
+ * - Connection & shortcuts compact card
  */
 final class SettingsPanel {
     private SettingsPanel() {}
 
     static void render(HubContext ctx, GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int accent = ctx.state.getAccentArgb();
         boolean overlayOpen = ctx.hasOpenOverlay();
         String modKey = ctx.modKeySymbol();
-        int pad = 8;
-        int sx = ctx.sidebarX + pad;
-        int cardW = ctx.sidebarW - pad * 2;
 
-        g.text(font, Component.translatable("riftcompanion.nav.settings").getString().toUpperCase(Locale.ROOT),
-                sx + 2, ctx.islandY + 12, RiftUiTextures.TEXT_MUTED, false);
+        int islandX = ctx.settingsMainX;
+        int islandY = ctx.islandY;
+        int islandW = ctx.settingsMainW;
+        int islandH = ctx.islandH;
+        int viewTop = islandY + 6;
+        int viewBottom = islandY + islandH - 6;
+        int viewH = Math.max(40, viewBottom - viewTop);
 
-        ctx.drawSidebarSubTab(g, sx, ctx.islandY + 30, cardW, 24,
-                Component.translatable("riftcompanion.settings.overlay_tab").getString(),
-                null, true, mx, my, () -> {});
+        int colW = Math.min(islandW - 32, 384);
+        int colX = islandX + (islandW - colW) / 2;
 
-        // Shortcut cheatsheet card in sidebar (OS-aware)
-        int cardY = ctx.islandY + ctx.islandH - 76;
-        RiftUiTextures.drawPanel(g, sx, cardY, cardW, 68, RiftUiTextures.BG_RECESSED, RiftUiTextures.BORDER_SUBTLE);
-        g.text(font, Component.translatable("riftcompanion.settings.shortcuts_title"), sx + 8, cardY + 8, RiftUiTextures.TEXT_MUTED, false);
-        g.text(font, font.plainSubstrByWidth(modKey + "+ / " + modKey + "−  " + Component.translatable("riftcompanion.settings.scale_short").getString(), cardW - 14),
-                sx + 8, cardY + 23, RiftUiTextures.TEXT_SECONDARY, false);
-        g.text(font, font.plainSubstrByWidth(modKey + "0  " + Component.translatable("riftcompanion.settings.reset_short").getString(), cardW - 14),
-                sx + 8, cardY + 36, RiftUiTextures.TEXT_SECONDARY, false);
-        g.text(font, font.plainSubstrByWidth("Esc / R  " + Component.translatable("riftcompanion.nav.close").getString(), cardW - 14),
-                sx + 8, cardY + 49, RiftUiTextures.TEXT_SECONDARY, false);
+        // Compute total content height for scrolling
+        int hiddenCount = ctx.config.getHiddenPlayersCount();
+        int contentH = 14 + 34 + 34 + 36 + 10 // appearance (theme + transparency + scale)
+                + 14 + 34 * 3 + 10            // overlay toggles
+                + 14 + 42 + 42 + (hiddenCount > 0 ? 24 : 0) + 10 // avatars & safety
+                + 14 + 44 + 8;                // connection & shortcuts
+        int maxScroll = Math.max(0, contentH - viewH);
+        ctx.settingsScroll = Math.clamp(ctx.settingsScroll, 0, maxScroll);
 
-        // --- Main Island: Settings rows ---
-        int x = ctx.mainX + 12;
-        int w = ctx.mainW - 24;
-        g.text(font, Component.translatable("riftcompanion.settings.overlay_tab"), x, ctx.islandY + 13, RiftUiTextures.TEXT_PRIMARY, false);
-        RiftUiTextures.drawHorizontalLine(g, ctx.mainX + 10, ctx.islandY + HubContext.HEADER_H, ctx.mainW - 20, RiftUiTextures.BORDER_SUBTLE);
+        g.enableScissor(islandX + 4, viewTop, islandX + islandW - 4, viewBottom);
+        int y = viewTop + 10 - ctx.settingsScroll;
 
-        int y = ctx.islandY + HubContext.HEADER_H + 10;
+        // ==================== 1. APPEARANCE ====================
+        g.text(font, Component.translatable("riftcompanion.settings.section_appearance"), colX + 6, y, t.textMuted(), false);
+        y += 14;
 
-        // 1. Independent Integer Pixel-Perfect UI Scale Row
-        int rowH = 44;
-        RiftUiTextures.drawPanel(g, x, y, w, rowH, RiftUiTextures.BG_CARD, RiftUiTextures.BORDER_SUBTLE);
-        g.text(font, Component.translatable("riftcompanion.settings.scale_title"), x + 10, y + 10, RiftUiTextures.TEXT_PRIMARY, false);
-        String scaleDesc = Component.translatable("riftcompanion.settings.scale_desc", modKey, modKey, modKey).getString();
-        g.text(font, font.plainSubstrByWidth(scaleDesc, w - 130),
-                x + 10, y + 23, RiftUiTextures.TEXT_MUTED, false);
+        // Theme mode segmented control: [launcher | dark | light]
+        int themeRowH = 30;
+        boolean themeRowHov = !overlayOpen && ctx.isInRect(mx, my, colX, Math.max(y, viewTop), colW, Math.max(0, Math.min(y + themeRowH, viewBottom) - Math.max(y, viewTop)));
+        if (themeRowHov) RiftUiTextures.drawRoundedRect(g, colX, y, colW, themeRowH, 1, t.bgRowHover());
+        RiftUiTextures.drawTextCenteredY(g, font, Component.translatable("riftcompanion.settings.theme_title"),
+                colX + 8, y, themeRowH, t.textPrimary());
 
-        int ctrlY = y + 12;
-        int btnH = 19;
-        int plusX = x + w - 27;
-        int valW = 39;
-        int valX = plusX - valW - 4;
-        int minusX = valX - 23;
+        String[] modes = { "launcher", "dark", "light" };
+        String[] modeKeys = {
+                "riftcompanion.settings.theme_launcher",
+                "riftcompanion.settings.theme_dark",
+                "riftcompanion.settings.theme_light"
+        };
+        int[] mWidths = new int[modes.length];
+        String[] mLabels = new String[modes.length];
+        int trackW = 4;
+        for (int i = 0; i < modes.length; i++) {
+            mLabels[i] = Component.translatable(modeKeys[i]).getString();
+            mWidths[i] = font.width(mLabels[i]) + 12;
+            trackW += mWidths[i];
+        }
+        int trackH = 19;
+        int trackX = colX + colW - trackW - 6;
+        int trackY = y + (themeRowH - trackH) / 2;
+        RiftUiTextures.drawRoundedRect(g, trackX, trackY, trackW, trackH, 1, t.bgRecessed());
+        String activeMode = ctx.config.getThemeMode();
+        int mxCur = trackX + 2;
+        for (int i = 0; i < modes.length; i++) {
+            String m = modes[i];
+            int sw = mWidths[i];
+            boolean active = m.equals(activeMode);
+            int cTop = Math.max(trackY + 2, viewTop);
+            int cH = Math.min(trackY + trackH - 2, viewBottom) - cTop;
+            boolean hov = !overlayOpen && cH > 0 && ctx.isInRect(mx, my, mxCur, cTop, sw, cH);
+            if (active) {
+                RiftUiTextures.drawRoundedRect(g, mxCur, trackY + 2, sw, trackH - 4, 1, t.bgSelected());
+            } else if (hov) {
+                RiftUiTextures.drawRoundedRect(g, mxCur, trackY + 2, sw, trackH - 4, 1, t.inkSubtle());
+            }
+            RiftUiTextures.drawTextCentered(g, font, mLabels[i], mxCur, trackY + 2, sw, trackH - 4,
+                    active ? t.textPrimary() : (hov ? t.textSecondary() : t.textMuted()));
+            if (cH > 0) {
+                ctx.dynamicHitRects.add(new HubContext.HitRect(mxCur, cTop, sw, cH, () -> {
+                    ctx.playClick();
+                    ctx.config.setThemeMode(m);
+                    RiftUiTextures.setThemeState(ctx.isLightTheme(), ctx.isWindowTransparent());
+                }));
+            }
+            mxCur += sw;
+        }
+        y += themeRowH + 4;
+
+        // Window transparency switch (matches ProfileSettingsView)
+        int transRowH = 30;
+        int tClipTop = Math.max(y, viewTop);
+        int tClipH = Math.min(y + transRowH, viewBottom) - tClipTop;
+        boolean transRowHov = !overlayOpen && tClipH > 0 && ctx.isInRect(mx, my, colX, tClipTop, colW, tClipH);
+        if (transRowHov) RiftUiTextures.drawRoundedRect(g, colX, y, colW, transRowH, 1, t.bgRowHover());
+        RiftUiTextures.drawTextCenteredY(g, font, Component.translatable("riftcompanion.settings.transparency_title"),
+                colX + 8, y, transRowH, t.textPrimary());
+        boolean transparentNow = ctx.isWindowTransparent();
+        int swW = 28;
+        int swH = 14;
+        int swX = colX + colW - swW - 8;
+        int swY = y + (transRowH - swH) / 2;
+        RiftUiTextures.drawSwitch(g, swX, swY, swW, swH, transparentNow);
+        if (tClipH > 0) {
+            ctx.dynamicHitRects.add(new HubContext.HitRect(colX, tClipTop, colW, tClipH, () -> {
+                ctx.playClick();
+                boolean next = !ctx.isWindowTransparent();
+                ctx.config.setWindowTransparent(next);
+                RiftUiTextures.setThemeState(ctx.isLightTheme(), next);
+            }));
+        }
+        y += transRowH + 4;
+
+        // Interface scale stepper
+        int scaleRowH = 30;
+        boolean scaleRowHov = !overlayOpen && ctx.isInRect(mx, my, colX, Math.max(y, viewTop), colW, Math.max(0, Math.min(y + scaleRowH, viewBottom) - Math.max(y, viewTop)));
+        if (scaleRowHov) RiftUiTextures.drawRoundedRect(g, colX, y, colW, scaleRowH, 1, t.bgRowHover());
+        RiftUiTextures.drawTextCenteredY(g, font, Component.translatable("riftcompanion.settings.scale_title"),
+                colX + 8, y, scaleRowH, t.textPrimary());
+
+        int stpH = 19;
+        int stpY = y + (scaleRowH - stpH) / 2;
+        int valW = 30;
+        int stpW = 19 + valW + 19 + 4;
+        int stpX = colX + colW - stpW - 6;
+        RiftUiTextures.drawRoundedRect(g, stpX, stpY, stpW, stpH, 1, t.bgRecessed());
+
+        int minusX = stpX + 2;
+        int valX = minusX + 19;
+        int plusX = valX + valW;
+        int sClipTop = Math.max(stpY, viewTop);
+        int sClipH = Math.min(stpY + stpH, viewBottom) - sClipTop;
 
         boolean canOut = ctx.currentPhysicalScale > ctx.minPhysicalScale;
-        boolean mHov = canOut && !overlayOpen && ctx.isInRect(mx, my, minusX, ctrlY, 19, btnH);
-        RiftUiTextures.drawButtonBox(g, minusX, ctrlY, 19, btnH, false, canOut, mHov, accent);
-        RiftIcons.drawCentered(g, RiftIcons.Icon.MINUS, minusX, ctrlY, 19, btnH, canOut ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SUBTLE);
-        ctx.dynamicHitRects.add(new HubContext.HitRect(minusX, ctrlY, 19, btnH, () -> {
-            ctx.playClick();
-            ctx.screen.stepScale(-1);
-        }));
-
-        String scaleStr = ctx.screen.formatScaleLabel();
-        boolean rHov = !overlayOpen && ctx.isInRect(mx, my, valX, ctrlY, valW, btnH);
-        RiftUiTextures.drawButtonBox(g, valX, ctrlY, valW, btnH, false, true, rHov, accent);
-        RiftUiTextures.drawTextCentered(g, font, scaleStr, valX, ctrlY, valW, btnH,
-                ctx.currentPhysicalScale == ctx.defaultPhysicalScale ? accent : RiftUiTextures.TEXT_PRIMARY);
-        if (rHov) {
-            ctx.pendingTooltip = Component.translatable("riftcompanion.settings.reset_short");
+        boolean mHov = canOut && !overlayOpen && sClipH > 0 && ctx.isInRect(mx, my, minusX, sClipTop, 19, sClipH);
+        if (mHov) RiftUiTextures.drawRoundedRect(g, minusX, stpY + 2, 19, stpH - 4, 1, t.inkHover());
+        RiftIcons.drawCompactCentered(g, RiftIcons.Icon.MINUS, minusX, stpY, 19, stpH,
+                !canOut ? t.textSubtle() : (mHov ? t.textPrimary() : t.textSecondary()));
+        if (canOut && sClipH > 0) {
+            ctx.dynamicHitRects.add(new HubContext.HitRect(minusX, sClipTop, 19, sClipH, () -> {
+                ctx.playClick();
+                ctx.screen.stepScale(-1);
+            }));
         }
-        ctx.dynamicHitRects.add(new HubContext.HitRect(valX, ctrlY, valW, btnH, () -> {
-            ctx.playClick();
-            ctx.screen.resetScale();
-        }));
+
+        RiftUiTextures.drawTextCentered(g, font, ctx.screen.formatScaleLabel(), valX, stpY, valW, stpH, t.textPrimary());
 
         boolean canIn = ctx.currentPhysicalScale < ctx.maxPhysicalScale;
-        boolean pHov = canIn && !overlayOpen && ctx.isInRect(mx, my, plusX, ctrlY, 19, btnH);
-        RiftUiTextures.drawButtonBox(g, plusX, ctrlY, 19, btnH, false, canIn, pHov, accent);
-        RiftIcons.drawCentered(g, RiftIcons.Icon.PLUS, plusX, ctrlY, 19, btnH, canIn ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SUBTLE);
-        ctx.dynamicHitRects.add(new HubContext.HitRect(plusX, ctrlY, 19, btnH, () -> {
-            ctx.playClick();
-            ctx.screen.stepScale(1);
-        }));
-        y += rowH + 8;
+        boolean pHov = canIn && !overlayOpen && sClipH > 0 && ctx.isInRect(mx, my, plusX, sClipTop, 19, sClipH);
+        if (pHov) RiftUiTextures.drawRoundedRect(g, plusX, stpY + 2, 19, stpH - 4, 1, t.inkHover());
+        RiftIcons.drawCompactCentered(g, RiftIcons.Icon.PLUS, plusX, stpY, 19, stpH,
+                !canIn ? t.textSubtle() : (pHov ? t.textPrimary() : t.textSecondary()));
+        if (canIn && sClipH > 0) {
+            ctx.dynamicHitRects.add(new HubContext.HitRect(plusX, sClipTop, 19, sClipH, () -> {
+                ctx.playClick();
+                ctx.screen.stepScale(1);
+            }));
+        }
 
-        // 2. Toasts toggle
-        y = drawToggleRow(ctx, g, x, y, w,
+        if (ctx.currentPhysicalScale != ctx.defaultPhysicalScale) {
+            String resetLbl = Component.translatable("riftcompanion.settings.reset_short").getString();
+            int rw = font.width(resetLbl) + 8;
+            int rx = stpX - rw - 4;
+            boolean rHov = !overlayOpen && sClipH > 0 && ctx.isInRect(mx, my, rx, sClipTop, rw, sClipH);
+            RiftUiTextures.drawTextCentered(g, font, resetLbl, rx, stpY, rw, stpH,
+                    rHov ? t.textPrimary() : t.textMuted());
+            if (sClipH > 0) {
+                ctx.dynamicHitRects.add(new HubContext.HitRect(rx, sClipTop, rw, sClipH, () -> {
+                    ctx.playClick();
+                    ctx.screen.resetScale();
+                }));
+            }
+        }
+        y += scaleRowH + 14;
+
+        // ==================== 2. OVERLAY TOGGLES ====================
+        g.text(font, Component.translatable("riftcompanion.settings.section_overlay"), colX + 6, y, t.textMuted(), false);
+        y += 14;
+
+        y = drawToggleRow(ctx, g, colX, y, colW, viewTop, viewBottom,
                 Component.translatable("riftcompanion.settings.toasts_title").getString(),
                 Component.translatable("riftcompanion.settings.toasts_desc").getString(),
-                ctx.config.isToastsEnabled(), accent, () -> ctx.config.setToastsEnabled(!ctx.config.isToastsEnabled()));
+                ctx.config.isToastsEnabled(), mx, my,
+                () -> ctx.config.setToastsEnabled(!ctx.config.isToastsEnabled()));
 
-        // 3. Server Presence Privacy toggle
-        y = drawToggleRow(ctx, g, x, y, w,
+        y = drawToggleRow(ctx, g, colX, y, colW, viewTop, viewBottom,
                 Component.translatable("riftcompanion.settings.presence_title").getString(),
                 Component.translatable("riftcompanion.settings.presence_desc").getString(),
-                ctx.config.isShowServerPresence(), accent, () -> {
+                ctx.config.isShowServerPresence(), mx, my, () -> {
                     ctx.config.setShowServerPresence(!ctx.config.isShowServerPresence());
                     if (ctx.mc() != null && RiftCompanionClient.getPresenceTracker() != null) {
                         RiftCompanionClient.getPresenceTracker().forcePush(ctx.mc());
                     }
                 });
 
-        // 4. Pause Menu Button toggle
-        y = drawToggleRow(ctx, g, x, y, w,
+        y = drawToggleRow(ctx, g, colX, y, colW, viewTop, viewBottom,
                 Component.translatable("riftcompanion.settings.pause_btn_title").getString(),
                 Component.translatable("riftcompanion.settings.pause_btn_desc").getString(),
-                ctx.config.isShowPauseMenuButton(), accent, () -> ctx.config.setShowPauseMenuButton(!ctx.config.isShowPauseMenuButton()));
+                ctx.config.isShowPauseMenuButton(), mx, my,
+                () -> ctx.config.setShowPauseMenuButton(!ctx.config.isShowPauseMenuButton()));
 
-        // 5. Connection Diagnostics card (fits if space allows)
-        int availBottom = ctx.islandY + ctx.islandH - 10;
-        if (y + 38 <= availBottom) {
-            CompanionState.ConnectionStatus st = ctx.state.getConnectionStatus();
-            int dotColor = switch (st) {
-                case CONNECTED -> RiftUiTextures.COLOR_IN_GAME;
-                case CONNECTING -> RiftUiTextures.COLOR_WARN;
-                default -> RiftUiTextures.COLOR_DND;
-            };
-            String stKey = switch (st) {
-                case CONNECTED -> "riftcompanion.status.connected";
-                case CONNECTING -> "riftcompanion.status.connecting";
-                case DISCONNECTED -> "riftcompanion.status.disconnected";
-                default -> "riftcompanion.status.standalone";
-            };
-            String detail = "Companion v" + RiftCompanionClient.MOD_VERSION
-                    + (ctx.state.getLauncherVersion().isBlank() ? "" : " · Rift " + ctx.state.getLauncherVersion());
-            RiftUiTextures.drawPanel(g, x, y, w, 38, RiftUiTextures.BG_RECESSED, RiftUiTextures.BORDER_SUBTLE);
-            RiftUiTextures.drawDot(g, x + 10, y + 11, 5, dotColor);
-            g.text(font, Component.translatable("riftcompanion.settings.connection_title").getString()
-                            + " · " + Component.translatable(stKey).getString(),
-                    x + 20, y + 9, RiftUiTextures.TEXT_PRIMARY, false);
-            g.text(font, detail, x + 20, y + 22, RiftUiTextures.TEXT_MUTED, false);
+        y += 10;
+
+        // ==================== 3. AVATARS & SAFETY ====================
+        g.text(font, Component.translatable("riftcompanion.settings.section_avatars"), colX + 6, y, t.textMuted(), false);
+        y += 14;
+
+        AvatarTrustPolicy.Preset activeTrust = ctx.config.getAvatarTrustPreset();
+        String trustDescKey = switch (activeTrust) {
+            case OFF -> "riftcompanion.settings.trust_desc_off";
+            case FRIENDS_ONLY -> "riftcompanion.settings.trust_desc_friends";
+            case ALL -> "riftcompanion.settings.trust_desc_all";
+            default -> "riftcompanion.settings.trust_desc_balanced";
+        };
+        y = drawSegmentedRow(ctx, g, colX, y, colW, viewTop, viewBottom,
+                Component.translatable("riftcompanion.settings.trust_title").getString(),
+                Component.translatable(trustDescKey).getString(),
+                new String[] { "off", "friends", "balanced", "all" },
+                new String[] {
+                        Component.translatable("riftcompanion.settings.trust_off").getString(),
+                        Component.translatable("riftcompanion.settings.trust_friends").getString(),
+                        Component.translatable("riftcompanion.settings.trust_balanced").getString(),
+                        Component.translatable("riftcompanion.settings.trust_all").getString()
+                },
+                activeTrust.id(),
+                mx, my,
+                val -> ctx.config.setAvatarTrustPreset(AvatarTrustPolicy.Preset.parse(val)));
+
+        AvatarScriptRuntime.TrustPolicy activeWasm = ctx.config.getWasmTrustPolicy();
+        String wasmDescKey = switch (activeWasm) {
+            case OFF -> "riftcompanion.settings.wasm_desc_off";
+            case ALL -> "riftcompanion.settings.wasm_desc_all";
+            default -> "riftcompanion.settings.wasm_desc_friends";
+        };
+        y = drawSegmentedRow(ctx, g, colX, y, colW, viewTop, viewBottom,
+                Component.translatable("riftcompanion.settings.wasm_title").getString(),
+                Component.translatable(wasmDescKey).getString(),
+                new String[] { "off", "friends", "all" },
+                new String[] {
+                        Component.translatable("riftcompanion.settings.trust_off").getString(),
+                        Component.translatable("riftcompanion.settings.trust_friends").getString(),
+                        Component.translatable("riftcompanion.settings.trust_all").getString()
+                },
+                activeWasm.id(),
+                mx, my,
+                val -> ctx.config.setWasmTrustPolicy(AvatarScriptRuntime.TrustPolicy.parse(val)));
+
+        if (hiddenCount > 0) {
+            int hrH = 20;
+            int hClipTop = Math.max(y, viewTop);
+            int hClipH = Math.min(y + hrH, viewBottom) - hClipTop;
+            String resetHiddenLbl = Component.translatable("riftcompanion.settings.hidden_players_reset", hiddenCount).getString();
+            boolean hHov = !overlayOpen && hClipH > 0 && ctx.isInRect(mx, my, colX, hClipTop, colW, hClipH);
+            if (hHov) RiftUiTextures.drawRoundedRect(g, colX, y, colW, hrH, 1, t.bgRowHover());
+            RiftUiTextures.drawTextCenteredY(g, font, resetHiddenLbl, colX + 8, y, hrH,
+                    hHov ? t.textPrimary() : t.textMuted());
+            if (hClipH > 0) {
+                ctx.dynamicHitRects.add(new HubContext.HitRect(colX, hClipTop, colW, hClipH, () -> {
+                    ctx.playClick();
+                    ctx.config.clearPlayerTrustOverrides();
+                }));
+            }
+            y += hrH + 4;
         }
+
+        y += 10;
+
+        // ==================== 4. CONNECTION & SHORTCUTS ====================
+        g.text(font, Component.translatable("riftcompanion.settings.section_connection"), colX + 6, y, t.textMuted(), false);
+        y += 14;
+
+        CompanionState.ConnectionStatus st = ctx.state.getConnectionStatus();
+        int dotColor = switch (st) {
+            case CONNECTED -> t.toneSuccess();
+            case CONNECTING -> t.toneWarnIcon();
+            default -> t.toneDangerIcon();
+        };
+        String stKey = switch (st) {
+            case CONNECTED -> "riftcompanion.status.connected";
+            case CONNECTING -> "riftcompanion.status.connecting";
+            case DISCONNECTED -> "riftcompanion.status.disconnected";
+            default -> "riftcompanion.status.standalone";
+        };
+        String verLine = "Rift Companion v" + RiftCompanionClient.MOD_VERSION
+                + (ctx.state.getLauncherVersion().isBlank() ? "" : " · Rift " + ctx.state.getLauncherVersion());
+        String keysLine = modKey + "K  "
+                + Component.translatable("riftcompanion.titlebar.search_short").getString()
+                + "   ·   B  "
+                + Component.translatable("riftcompanion.emote.wheel_short").getString()
+                + "   ·   " + RiftCompanionClient.getEmoteInteractKeyLabel() + "  "
+                + Component.translatable("riftcompanion.emote.tag_interactive").getString()
+                + "   ·   Esc / R  "
+                + Component.translatable("riftcompanion.nav.close").getString();
+
+        RiftUiTextures.drawRoundedRect(g, colX, y, colW, 44, 2, t.bgCard());
+        RiftUiTextures.drawDot(g, colX + 10, y + 10, 5, dotColor);
+        g.text(font, Component.translatable(stKey), colX + 20, y + 8, t.textPrimary(), false);
+        int verW = font.width(verLine);
+        if (colX + colW - 10 - verW > colX + 120) {
+            g.text(font, verLine, colX + colW - 10 - verW, y + 8, t.textMuted(), false);
+        }
+        g.text(font, font.plainSubstrByWidth(keysLine, colW - 20), colX + 10, y + 25, t.textMuted(), false);
+
+        g.disableScissor();
+        ctx.drawDraggableScrollbar(g, "settings_scroll", islandX + islandW - 6, viewTop, viewH,
+                ctx.settingsScroll, maxScroll, contentH, mx, my, val -> ctx.settingsScroll = val);
     }
 
     private static int drawToggleRow(
@@ -152,27 +328,106 @@ final class SettingsPanel {
             int x,
             int y,
             int w,
+            int clipTop,
+            int clipBottom,
             String title,
             String desc,
             boolean checked,
-            int accent,
+            int mx,
+            int my,
             Runnable onToggle
     ) {
+        RiftTheme t = ctx.theme();
         Font font = ctx.font();
-        int rowH = 42;
-        RiftUiTextures.drawPanel(g, x, y, w, rowH, RiftUiTextures.BG_CARD, RiftUiTextures.BORDER_SUBTLE);
-        g.text(font, title, x + 10, y + 9, RiftUiTextures.TEXT_PRIMARY, false);
-        g.text(font, font.plainSubstrByWidth(desc, w - 62), x + 10, y + 22, RiftUiTextures.TEXT_MUTED, false);
+        int rowH = 32;
+        int cTop = Math.max(y, clipTop);
+        int cH = Math.min(y + rowH, clipBottom) - cTop;
+        boolean hov = !ctx.hasOpenOverlay() && cH > 0 && ctx.isInRect(mx, my, x, cTop, w, cH);
+        if (hov) {
+            RiftUiTextures.drawRoundedRect(g, x, y, w, rowH, 1, t.bgRowHover());
+        }
+        g.text(font, title, x + 8, y + 6, t.textPrimary(), false);
+        g.text(font, font.plainSubstrByWidth(desc, w - 58), x + 8, y + 18, t.textMuted(), false);
 
         int swW = 28;
         int swH = 14;
-        int swX = x + w - swW - 10;
+        int swX = x + w - swW - 8;
         int swY = y + (rowH - swH) / 2;
-        RiftUiTextures.drawSwitch(g, swX, swY, swW, swH, checked, accent);
-        ctx.dynamicHitRects.add(new HubContext.HitRect(x, y, w, rowH, () -> {
-            ctx.playClick();
-            onToggle.run();
-        }));
-        return y + rowH + 8;
+        RiftUiTextures.drawSwitch(g, swX, swY, swW, swH, checked);
+        if (cH > 0) {
+            ctx.dynamicHitRects.add(new HubContext.HitRect(x, cTop, w, cH, () -> {
+                ctx.playClick();
+                onToggle.run();
+            }));
+        }
+        return y + rowH + 2;
+    }
+
+    private static int drawSegmentedRow(
+            HubContext ctx,
+            GuiGraphicsExtractor g,
+            int x,
+            int y,
+            int w,
+            int clipTop,
+            int clipBottom,
+            String title,
+            String desc,
+            String[] values,
+            String[] labels,
+            String activeValue,
+            int mx,
+            int my,
+            java.util.function.Consumer<String> onSelect
+    ) {
+        RiftTheme t = ctx.theme();
+        Font font = ctx.font();
+        boolean overlayOpen = ctx.hasOpenOverlay();
+        int rowH = 38;
+        int cTop = Math.max(y, clipTop);
+        int cH = Math.min(y + rowH, clipBottom) - cTop;
+        boolean rowHov = !overlayOpen && cH > 0 && ctx.isInRect(mx, my, x, cTop, w, cH);
+        if (rowHov) {
+            RiftUiTextures.drawRoundedRect(g, x, y, w, rowH, 1, t.bgRowHover());
+        }
+
+        int[] widths = new int[values.length];
+        int trackW = 4;
+        for (int i = 0; i < values.length; i++) {
+            widths[i] = font.width(labels[i]) + 10;
+            trackW += widths[i];
+        }
+        int trackH = 18;
+        int trackX = x + w - trackW - 6;
+        int trackY = y + 4;
+
+        g.text(font, font.plainSubstrByWidth(title, Math.max(40, trackX - x - 14)), x + 8, y + 6, t.textPrimary(), false);
+        g.text(font, font.plainSubstrByWidth(desc, w - 16), x + 8, y + 24, t.textMuted(), false);
+
+        RiftUiTextures.drawRoundedRect(g, trackX, trackY, trackW, trackH, 1, t.bgRecessed());
+        int curX = trackX + 2;
+        for (int i = 0; i < values.length; i++) {
+            String val = values[i];
+            int sw = widths[i];
+            boolean active = val.equals(activeValue);
+            int sTop = Math.max(trackY + 2, clipTop);
+            int sH = Math.min(trackY + trackH - 2, clipBottom) - sTop;
+            boolean hov = !overlayOpen && sH > 0 && ctx.isInRect(mx, my, curX, sTop, sw, sH);
+            if (active) {
+                RiftUiTextures.drawRoundedRect(g, curX, trackY + 2, sw, trackH - 4, 1, t.bgSelected());
+            } else if (hov) {
+                RiftUiTextures.drawRoundedRect(g, curX, trackY + 2, sw, trackH - 4, 1, t.inkSubtle());
+            }
+            RiftUiTextures.drawTextCentered(g, font, labels[i], curX, trackY + 2, sw, trackH - 4,
+                    active ? t.textPrimary() : (hov ? t.textSecondary() : t.textMuted()));
+            if (sH > 0) {
+                ctx.dynamicHitRects.add(new HubContext.HitRect(curX, sTop, sw, sH, () -> {
+                    ctx.playClick();
+                    onSelect.accept(val);
+                }));
+            }
+            curX += sw;
+        }
+        return y + rowH + 4;
     }
 }

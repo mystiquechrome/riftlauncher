@@ -11,7 +11,11 @@ import {
   useCompanionMutations,
   useCompanionOverview,
 } from "@/features/panel/useCompanionStatus";
-import type { DirectMessage, PlayerProfile } from "@/features/players/types";
+import type {
+  DirectMessage,
+  PlayerProfile,
+  SocialNotification,
+} from "@/features/players/types";
 
 interface TitlebarNotificationCenterProps {
   searchOpen: boolean;
@@ -71,6 +75,7 @@ export function TitlebarNotificationCenter({
   const removeNotification = useLauncherStore((s) => s.removeNotification);
   const clearNotifications = useLauncherStore((s) => s.clearNotifications);
   const setPanelMode = useLauncherStore((s) => s.setPanelMode);
+  const setFeedPostId = useLauncherStore((s) => s.setFeedPostId);
 
   const updateStatus = useUpdaterStore((s) => s.status);
   const updateVersion = useUpdaterStore((s) => s.availableVersion);
@@ -86,6 +91,13 @@ export function TitlebarNotificationCenter({
 
   const players = useSocialStore((s) => s.players);
   const messages = useSocialStore((s) => s.messages);
+  const socialNotifications = useSocialStore((s) => s.notifications);
+  const unreadSocialEventsCount = useSocialStore(
+    (s) => s.unreadSocialNotifCount
+  );
+  const markSocialNotificationsRead = useSocialStore(
+    (s) => s.markSocialNotificationsRead
+  );
   const connectionStatus = useSocialStore((s) => s.connectionStatus);
   const connectionError = useSocialStore((s) => s.connectionError);
   const hasConnectedOnce = useSocialStore((s) => s.hasConnectedOnce);
@@ -234,7 +246,48 @@ export function TitlebarNotificationCenter({
   }, [unreadConversations, incomingRequests]);
 
   const totalUnreadCount =
-    unreadActivityCount + unreadSocialTotal + (outdatedCompanionCount > 0 ? 1 : 0);
+    unreadActivityCount +
+    unreadSocialTotal +
+    unreadSocialEventsCount +
+    (outdatedCompanionCount > 0 ? 1 : 0);
+
+  const socialNotifLabel = (kind: SocialNotification["kind"]) => {
+    switch (kind) {
+      case "post_like":
+        return t("notificationsPostLike");
+      case "comment":
+        return t("notificationsComment");
+      case "comment_reply":
+        return t("notificationsCommentReply");
+      case "comment_like":
+        return t("notificationsCommentLike");
+      case "mention":
+        return t("notificationsMention");
+      case "repost":
+        return t("notificationsRepost");
+      case "quote":
+        return t("notificationsQuote");
+      case "follow":
+        return t("notificationsFollow");
+    }
+  };
+
+  const handleOpenSocialNotif = (notif: SocialNotification) => {
+    if (!notif.read) {
+      markSocialNotificationsRead([notif.id]);
+    }
+    setNotificationCenterOpen(false);
+    if (notif.kind === "follow") {
+      setPanelMode("players");
+      openPlayerProfile(notif.actorId);
+    } else if (notif.postId) {
+      setPanelMode("feed");
+      setFeedPostId(notif.postId);
+    } else {
+      setPanelMode("players");
+      openPlayerProfile(notif.actorId);
+    }
+  };
 
   const isUpdaterVisibleInTitlebar =
     !updateDismissed &&
@@ -295,6 +348,7 @@ export function TitlebarNotificationCenter({
     isUpdaterVisibleInTitlebar ||
     unreadConversations.length > 0 ||
     incomingRequests.length > 0 ||
+    socialNotifications.length > 0 ||
     activityItems.length > 0;
 
   return (
@@ -471,7 +525,7 @@ export function TitlebarNotificationCenter({
             {hasAnyCenterContent ||
             outdatedCompanionCount > 0 ||
             showConnectionStatus ? (
-              <ScrollArea className="max-h-[320px]" contentClassName="space-y-2">
+              <ScrollArea className="max-h-[320px]" viewportClassName="pr-2" contentClassName="space-y-2" trackInset={8}>
                 {isUpdaterVisibleInTitlebar && updateVersion && (
                   <div className="flex items-center gap-2 rounded-xl bg-ink/5 px-2.5 py-2 text-[12px]">
                     <ArrowUpCircle size={16} className="shrink-0 text-tone-info" />
@@ -671,6 +725,72 @@ export function TitlebarNotificationCenter({
                         </div>
                       </button>
                     ))}
+                  </div>
+                )}
+
+                {/* Social activity notifications (likes, replies, mentions, reposts, follows) */}
+                {socialNotifications.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="px-1.5 flex items-center justify-between gap-2">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-(color:--text-muted)">
+                        {t("notificationsEvents")}
+                      </span>
+                      {unreadSocialEventsCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => markSocialNotificationsRead()}
+                          className="text-[10.5px] font-medium text-accent-text hover:underline cursor-pointer"
+                        >
+                          {t("notificationsMarkAllRead")}
+                        </button>
+                      )}
+                    </div>
+
+                    {socialNotifications.slice(0, 20).map((notif) => {
+                      const actor = playersById.get(notif.actorId);
+                      const actorName = actor?.username ?? notif.actorId;
+                      return (
+                        <button
+                          key={notif.id}
+                          type="button"
+                          onClick={() => handleOpenSocialNotif(notif)}
+                          className={`w-full rounded-[11px] px-2.5 py-2 flex items-start gap-2.5 text-left transition-colors cursor-pointer ${
+                            notif.read
+                              ? "hover:bg-ink/[0.04] border border-transparent"
+                              : "bg-accent/[0.07] hover:bg-accent/[0.12] border border-accent/20"
+                          }`}
+                        >
+                          <MiniPlayerAvatar
+                            avatarUrl={
+                              actor?.customAvatarData || actor?.skinHeadData
+                            }
+                            username={actorName}
+                            size={22}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11.5px] text-(color:--text-primary) truncate">
+                                <span className="font-semibold">{actorName}</span>{" "}
+                                <span className="text-(color:--text-secondary)">
+                                  {socialNotifLabel(notif.kind)}
+                                </span>
+                              </span>
+                              <span className="text-[10px] text-(color:--text-muted) shrink-0">
+                                {formatShortRelativeTime(notif.createdAt, lang)}
+                              </span>
+                            </div>
+                            {notif.excerpt && (
+                              <div className="text-[11px] text-(color:--text-muted) truncate mt-0.5">
+                                {notif.excerpt}
+                              </div>
+                            )}
+                          </div>
+                          {!notif.read && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-accent mt-2 shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
 

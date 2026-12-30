@@ -6,7 +6,8 @@
   "client": [
     "AvatarRendererMixin",
     "PlayerModelMixin",
-    "GuiGraphicsExtractorMixin"
+    "GuiGraphicsExtractorMixin",
+    "GameRendererBlurMixin"
   ],
   "injectors": {
     "defaultRequire": 1

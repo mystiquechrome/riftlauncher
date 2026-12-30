@@ -1,6 +1,7 @@
 package app.rift.companion.ipc;
 
 import app.rift.companion.RiftCompanionClient;
+import app.rift.companion.avatar.core.RemoteAssetCache;
 import app.rift.companion.state.CompanionState;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -44,6 +45,7 @@ public final class RiftIpcClient {
     private final CompanionState state;
     private final Consumer<ToastPayload> onToast;
     private final Runnable onConnectedCallback;
+    private volatile Consumer<JsonObject> onCompanionEvent;
 
     private final int port;
     private final String token;
@@ -88,6 +90,10 @@ public final class RiftIpcClient {
 
     public boolean isConnected() {
         return socket != null && state.getConnectionStatus() == CompanionState.ConnectionStatus.CONNECTED;
+    }
+
+    public void setCompanionEventHandler(Consumer<JsonObject> handler) {
+        this.onCompanionEvent = handler;
     }
 
     public void start() {
@@ -400,11 +406,151 @@ public final class RiftIpcClient {
         sendJson(msg);
     }
 
+    public void markSocialNotificationsRead(String notificationId) {
+        if (notificationId != null && !notificationId.isBlank()) {
+            state.markSocialNotificationReadLocally(notificationId);
+        } else {
+            state.markAllSocialNotificationsReadLocally();
+        }
+        openLauncherPage("mark_notifications_read", notificationId);
+    }
+
     public void requestInstallPack(String packId) {
         if (packId == null || packId.isBlank()) return;
         JsonObject msg = new JsonObject();
         msg.addProperty("type", "request_install_pack");
         msg.addProperty("pack_id", packId);
+        sendJson(msg);
+    }
+
+    // ==================== MULTIPLAYER AVATAR & EMOTE SYNC ====================
+
+    public void sendSubscribeNearbyUuids(List<String> uuids) {
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "subscribe_nearby_uuids");
+        JsonArray arr = new JsonArray();
+        if (uuids != null) {
+            for (String u : uuids) {
+                if (u != null && !u.isBlank()) arr.add(u);
+            }
+        }
+        msg.add("uuids", arr);
+        sendJson(msg);
+    }
+
+    public void sendAvatarLoadout(
+            String avatarId,
+            String avatarUrl,
+            String avatarSha256,
+            List<String> cosmeticIds,
+            List<RemoteAssetCache.SyncedAssetRef> remoteAssets,
+            Integer vanillaMaskBits
+    ) {
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "sync_avatar_loadout");
+        if (avatarId != null && !avatarId.isBlank()) msg.addProperty("avatar_id", avatarId);
+        if (avatarUrl != null && !avatarUrl.isBlank()) msg.addProperty("avatar_url", avatarUrl);
+        if (avatarSha256 != null && !avatarSha256.isBlank()) msg.addProperty("avatar_sha256", avatarSha256);
+
+        JsonArray cosArr = new JsonArray();
+        if (cosmeticIds != null) {
+            for (String cid : cosmeticIds) {
+                if (cid != null && !cid.isBlank()) cosArr.add(cid);
+            }
+        }
+        msg.add("cosmetic_ids", cosArr);
+
+        JsonArray assetsArr = new JsonArray();
+        if (remoteAssets != null) {
+            for (RemoteAssetCache.SyncedAssetRef ref : remoteAssets) {
+                if (ref == null || ref.modelUrl() == null || ref.modelUrl().isBlank()) continue;
+                JsonObject ro = new JsonObject();
+                ro.addProperty("id", ref.id());
+                ro.addProperty("kind", ref.kind());
+                ro.addProperty("slot", ref.slot());
+                ro.addProperty("name", ref.name());
+                ro.addProperty("modelUrl", ref.modelUrl());
+                if (ref.manifestUrl() != null && !ref.manifestUrl().isBlank()) {
+                    ro.addProperty("manifestUrl", ref.manifestUrl());
+                }
+                if (ref.sha256() != null && !ref.sha256().isBlank()) {
+                    ro.addProperty("sha256", ref.sha256());
+                }
+                assetsArr.add(ro);
+            }
+        }
+        msg.add("remote_assets", assetsArr);
+        if (vanillaMaskBits != null) {
+            msg.addProperty("vanilla_mask_bits", vanillaMaskBits);
+        }
+        sendJson(msg);
+    }
+
+    public void sendUploadAvatarAsset(
+            String assetId,
+            String name,
+            String kind,
+            String slot,
+            String sha256,
+            String modelJson,
+            String manifestJson
+    ) {
+        if (assetId == null || sha256 == null || modelJson == null || modelJson.isBlank()) return;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "upload_avatar_asset");
+        msg.addProperty("asset_id", assetId);
+        msg.addProperty("name", name != null ? name : "");
+        msg.addProperty("kind", kind != null ? kind : "cosmetic");
+        msg.addProperty("slot", slot != null ? slot : "other");
+        msg.addProperty("sha256", sha256);
+        msg.addProperty("model_json", modelJson);
+        if (manifestJson != null && !manifestJson.isBlank()) {
+            msg.addProperty("manifest_json", manifestJson);
+        }
+        sendJson(msg);
+    }
+
+    public void sendEmotePlay(
+            String emoteId,
+            List<String> tags,
+            boolean looping,
+            boolean syncPhase,
+            boolean interactive,
+            String interactLabel,
+            float interactDistance
+    ) {
+        if (emoteId == null || emoteId.isBlank()) return;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "play_emote");
+        msg.addProperty("emote_id", emoteId);
+        JsonArray tagArr = new JsonArray();
+        if (tags != null) {
+            for (String t : tags) {
+                if (t != null && !t.isBlank()) tagArr.add(t);
+            }
+        }
+        msg.add("tags", tagArr);
+        msg.addProperty("looping", looping);
+        msg.addProperty("sync_phase", syncPhase);
+        msg.addProperty("interactive", interactive);
+        if (interactLabel != null && !interactLabel.isBlank()) {
+            msg.addProperty("interact_label", interactLabel);
+        }
+        msg.addProperty("interact_distance", interactDistance);
+        sendJson(msg);
+    }
+
+    public void sendEmoteStop() {
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "stop_emote");
+        sendJson(msg);
+    }
+
+    public void sendEmoteInteract(String targetUuid) {
+        if (targetUuid == null || targetUuid.isBlank()) return;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "interact_emote");
+        msg.addProperty("target_uuid", targetUuid);
         sendJson(msg);
     }
 
@@ -437,18 +583,32 @@ public final class RiftIpcClient {
                 }
                 case "state_snapshot" -> state.updateSnapshot(parseSnapshot(obj));
                 case "toast" -> {
+                    ToastPayload payload = new ToastPayload(
+                            str(obj, "kind", "info"),
+                            str(obj, "title", "Rift"),
+                            str(obj, "body", ""),
+                            str(obj, "peer_id", ""),
+                            str(obj, "sender_username", ""),
+                            str(obj, "sender_uuid", "")
+                    );
+                    state.recordActivity(payload.kind(), payload.title(), payload.body(), payload.peerId());
                     if (onToast != null) {
-                        onToast.accept(new ToastPayload(
-                                str(obj, "kind", "info"),
-                                str(obj, "title", "Rift"),
-                                str(obj, "body", ""),
-                                str(obj, "peer_id", ""),
-                                str(obj, "sender_username", ""),
-                                str(obj, "sender_uuid", "")
-                        ));
+                        onToast.accept(payload);
                     }
                 }
                 case "error" -> RiftCompanionClient.LOGGER.warn("Rift IPC error: {}", str(obj, "message", "unknown"));
+                case "companion:players_state",
+                     "companion:loadout_updated",
+                     "companion:emote_started",
+                     "companion:emote_stopped",
+                     "companion:emote_pair_start",
+                     "companion:asset_uploaded",
+                     "accessories:updated" -> {
+                    Consumer<JsonObject> handler = this.onCompanionEvent;
+                    if (handler != null) {
+                        handler.accept(obj);
+                    }
+                }
                 default -> {
                     // ignore pong or unknown future messages
                 }
@@ -493,8 +653,10 @@ public final class RiftIpcClient {
     }
 
     private static CompanionState.Snapshot parseSnapshot(JsonObject root) {
-        int accentRgb = CompanionState.parseHexColor(str(root, "accent_color", "#cfe391"), 0xCFE391);
+        int accentRgb = CompanionState.parseHexColor(str(root, "accent_color", "#e6e6e6"), 0xE6E6E6);
         String language = str(root, "language", "ru");
+        String theme = str(root, "theme", "dark");
+        boolean windowTransparency = bool(root, "window_transparency", true);
         boolean socialConnected = bool(root, "social_connected", false);
 
         CompanionState.MeInfo me = CompanionState.MeInfo.empty("Player", "");
@@ -673,9 +835,31 @@ public final class RiftIpcClient {
             }
         }
 
+        List<CompanionState.SocialNotificationInfo> socialNotifications = new ArrayList<>();
+        if (root.has("social_notifications") && root.get("social_notifications").isJsonArray()) {
+            for (JsonElement el : root.getAsJsonArray("social_notifications")) {
+                if (!el.isJsonObject()) continue;
+                JsonObject sn = el.getAsJsonObject();
+                socialNotifications.add(new CompanionState.SocialNotificationInfo(
+                        str(sn, "id", ""),
+                        str(sn, "actor_id", ""),
+                        str(sn, "actor_name", "Player"),
+                        str(sn, "actor_uuid", ""),
+                        str(sn, "actor_avatar_url", ""),
+                        str(sn, "kind", "mention"),
+                        str(sn, "post_id", ""),
+                        str(sn, "excerpt", ""),
+                        bool(sn, "read", false),
+                        str(sn, "created_at", "")
+                ));
+            }
+        }
+
         return new CompanionState.Snapshot(
                 accentRgb,
                 language,
+                theme,
+                windowTransparency,
                 socialConnected,
                 me,
                 instance,
@@ -684,7 +868,8 @@ public final class RiftIpcClient {
                 List.copyOf(messages),
                 Map.copyOf(pinnedMessages),
                 List.copyOf(packs),
-                List.copyOf(posts)
+                List.copyOf(posts),
+                List.copyOf(socialNotifications)
         );
     }
 

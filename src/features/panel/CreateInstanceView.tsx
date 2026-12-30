@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
-  ArrowLeft,
   ArrowUpRight,
   ChevronRight,
   FileArchive,
@@ -13,7 +12,6 @@ import {
   Upload,
   X,
 } from "@/shared/ui/icons";
-import { BTN_PRIMARY, INPUT_BASE } from "@/shared/ui/ui";
 import { isTauriRuntime, riftApi } from "@/shared/api/rift";
 import { isLoaderCompatible } from "@/shared/i18n";
 import type {
@@ -43,14 +41,19 @@ import { CurseForgeMark } from "@/shared/ui/CurseForgeMark";
 import { AccentColorPicker } from "@/shared/ui/AccentColorPicker";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
+import { SolarCompanionIcon } from "@/shared/ui/SolarMenuIcons";
 import { ModpackCatalogView } from "@/features/panel/ModpackCatalogView";
 import { MrpackImportView } from "@/features/panel/MrpackImportView";
+import {
+  COMPANION_OVERVIEW_QUERY_KEY,
+  useCompanionOverview,
+} from "@/features/panel/useCompanionStatus";
+import { getPendingNavMotion, type ViewMotion } from "@/shared/viewTransition";
 
 interface CreateInstanceViewProps {
   versions: MinecraftVersionSummary[];
   isLoadingVersions: boolean;
   onRefreshVersions: () => Promise<void>;
-  canGoBack: boolean;
 }
 
 const LOADER_ITEMS: { value: ModLoader; label: string }[] = [
@@ -65,11 +68,9 @@ export function CreateInstanceView({
   versions,
   isLoadingVersions,
   onRefreshVersions,
-  canGoBack,
 }: CreateInstanceViewProps) {
   const { t, lang } = useT();
   const selectInstance = useLauncherStore((s) => s.selectInstance);
-  const setPanelMode = useLauncherStore((s) => s.setPanelMode);
   const openGameSettings = useLauncherStore((s) => s.openGameSettings);
   const pushToast = useLauncherStore((s) => s.pushToast);
 
@@ -83,6 +84,8 @@ export function CreateInstanceView({
   );
   const applyMcPreset =
     applyPresetOverride ?? (globalMcPreset?.defaultMode ?? "once") !== "off";
+  const { data: companionOverview } = useCompanionOverview();
+  const [installCompanion, setInstallCompanion] = useState(true);
   const draft = useLauncherStore((s) => s.createInstanceDraft);
   const updateDraft = useLauncherStore((s) => s.updateCreateInstanceDraft);
   const resetDraft = useLauncherStore((s) => s.resetCreateInstanceDraft);
@@ -248,16 +251,49 @@ export function CreateInstanceView({
       staleTime: 1000 * 60 * 15,
     });
 
+  const supportedCompanionMcVersions =
+    companionOverview?.supportedMcVersions ?? [];
+  const isCompanionCompatible =
+    loader === "fabric" &&
+    supportedCompanionMcVersions.some(
+      (v) => selectedVersion === v || selectedVersion.startsWith(`${v}.`)
+    );
+
   const mutation = useMutation({
     mutationFn: riftApi.createInstance,
     onSuccess: (created) => {
       queryClient.setQueryData<Instance[]>(["instances"], (old) =>
         old ? [created, ...old] : [created]
       );
+      const shouldInstallCompanion = isCompanionCompatible && installCompanion;
       resetDraft();
       selectInstance(created.id);
       void queryClient.invalidateQueries({ queryKey: ["instances"] });
+      void queryClient.invalidateQueries({
+        queryKey: COMPANION_OVERVIEW_QUERY_KEY,
+      });
       pushToast(`${t("createdToast")} ${created.name}`);
+      if (shouldInstallCompanion) {
+        void riftApi
+          .installOrUpdateCompanion(created.id)
+          .then((res) => {
+            void queryClient.invalidateQueries({
+              queryKey: ["instance-mods", created.id],
+            });
+            void queryClient.invalidateQueries({
+              queryKey: COMPANION_OVERVIEW_QUERY_KEY,
+            });
+            void queryClient.invalidateQueries({ queryKey: ["instances"] });
+            if (res.fabricApiError) {
+              pushToast(t("companionFapiWarnToast"), "error");
+            } else if (res.fabricApiInstalled) {
+              pushToast(t("companionInstalledWithFapiToast"));
+            } else {
+              pushToast(t("companionInstalledToast"));
+            }
+          })
+          .catch((err) => pushToast(err, "error"));
+      }
     },
     onError: (err) => pushToast(err, "error"),
   });
@@ -336,26 +372,74 @@ export function CreateInstanceView({
       }
     : {};
 
+  const stepSurfaceKey =
+    step === "modrinth" || step === "curseforge" ? "catalog" : step;
+  const stepDepth = step === "source" ? 0 : step === "import_mrpack" ? 2 : 1;
+  const pendingNav = getPendingNavMotion();
+  const prevStepNavRef = useRef<{
+    key: string;
+    depth: number;
+    navSeq: number;
+  }>({
+    key: stepSurfaceKey,
+    depth: stepDepth,
+    navSeq: pendingNav.seq,
+  });
+  const latchedStepMotionRef = useRef<{ key: string; motion: ViewMotion }>({
+    key: stepSurfaceKey,
+    motion: "none",
+  });
+
+  if (latchedStepMotionRef.current.key !== stepSurfaceKey) {
+    let motion: ViewMotion = "fade";
+    if (pendingNav.seq !== prevStepNavRef.current.navSeq) {
+      motion = pendingNav.dir;
+    } else if (stepDepth > prevStepNavRef.current.depth) {
+      motion = "drill-in";
+    } else if (stepDepth < prevStepNavRef.current.depth) {
+      motion = "drill-out";
+    }
+    latchedStepMotionRef.current = { key: stepSurfaceKey, motion };
+  }
+
+  useLayoutEffect(() => {
+    prevStepNavRef.current = {
+      key: stepSurfaceKey,
+      depth: stepDepth,
+      navSeq: pendingNav.seq,
+    };
+  });
+
+  const stepMotion = latchedStepMotionRef.current.motion;
+  const stepMotionAttr = stepMotion === "none" ? undefined : stepMotion;
+
   if (step === "modrinth" || step === "curseforge") {
     return (
-      <ModpackCatalogView
-        source={step}
-        onSourceChange={(next) => {
-          updateDraft({
-            step: next,
-            modpackSelectedHit: null,
-          });
-        }}
-        versions={versions}
-        onBack={handleBackToSource}
-        onOpenLocalImport={() => setStep("import_mrpack")}
-      />
+      <div key="catalog" data-view-motion={stepMotionAttr} className="h-full">
+        <ModpackCatalogView
+          source={step}
+          onSourceChange={(next) => {
+            updateDraft({
+              step: next,
+              modpackSelectedHit: null,
+            });
+          }}
+          versions={versions}
+          onBack={handleBackToSource}
+          onOpenLocalImport={() => setStep("import_mrpack")}
+        />
+      </div>
     );
   }
 
   if (step === "import_mrpack") {
     return (
-      <div {...dropHandlers} className="relative h-full">
+      <div
+        key="import_mrpack"
+        data-view-motion={stepMotionAttr}
+        {...dropHandlers}
+        className="relative h-full"
+      >
         {isDraggingMrpack && (
           <div className="pointer-events-none absolute inset-0 z-30 rounded-xl border-2 border-dashed border-(--border-strong) bg-(--bg-panel)/92 flex flex-col items-center justify-center gap-2 text-(color:--text-primary)">
             <FileArchive className="w-6 h-6" />
@@ -375,7 +459,12 @@ export function CreateInstanceView({
 
   if (step === "source") {
     return (
-      <div {...dropHandlers} className="relative h-full flex flex-col view-enter">
+      <div
+        key="source"
+        data-view-motion={stepMotionAttr}
+        {...dropHandlers}
+        className="relative h-full flex flex-col"
+      >
         {isDraggingMrpack && (
           <div className="pointer-events-none absolute inset-0 z-30 rounded-xl border-2 border-dashed border-(--border-strong) bg-(--bg-panel)/92 flex flex-col items-center justify-center gap-2 text-(color:--text-primary)">
             <FileArchive className="w-6 h-6" />
@@ -385,26 +474,13 @@ export function CreateInstanceView({
           </div>
         )}
 
-        {/* Minimal back button when returning to an existing instance */}
-        {canGoBack && (
-          <div className="shrink-0 pt-0.5">
-            <button
-              type="button"
-              onClick={() => setPanelMode("overview")}
-              title={t("back")}
-              aria-label={t("back")}
-              className="w-8 h-8 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
         {/* Centered source choice list */}
         <ScrollArea
-          className="flex-1 min-h-0"
+          className="flex-1 min-h-0 -mr-3"
+          viewportClassName="pr-3"
           contentClassName="items-center justify-center px-3 py-3"
-          trackInset={4}
+          trackInsetTop={6}
+          trackInsetBottom={10}
           fadeEdges
         >
           <div className="w-full max-w-[390px] space-y-4">
@@ -413,7 +489,7 @@ export function CreateInstanceView({
               <button
                 type="button"
                 onClick={() => setStep("custom")}
-                className="group w-full rounded-xl px-3.5 py-3 bg-ink/[0.03] hover:bg-ink/[0.07] border border-(--border-subtle) hover:border-(--border-default) flex items-center gap-3 text-left transition-colors cursor-pointer"
+                className="group w-full rounded-xl px-3.5 py-3 bg-ink/[0.03] hover:bg-ink/[0.065] flex items-center gap-3 text-left transition-colors cursor-pointer"
               >
                 <div className="w-9 h-9 rounded-xl bg-(--bg-control) group-hover:bg-(--bg-selected) flex items-center justify-center text-(color:--text-secondary) shrink-0 transition-colors">
                   <SlidersHorizontal className="w-4 h-4" />
@@ -433,7 +509,7 @@ export function CreateInstanceView({
               <button
                 type="button"
                 onClick={() => setStep("modrinth")}
-                className="group w-full rounded-xl px-3.5 py-3 bg-ink/[0.03] hover:bg-ink/[0.07] border border-(--border-subtle) hover:border-(--border-default) flex items-center gap-3 text-left transition-colors cursor-pointer"
+                className="group w-full rounded-xl px-3.5 py-3 bg-ink/[0.03] hover:bg-ink/[0.065] flex items-center gap-3 text-left transition-colors cursor-pointer"
               >
                 <div className="w-9 h-9 rounded-xl bg-[#1bd96a]/12 group-hover:bg-[#1bd96a]/18 flex items-center justify-center text-[#1bd96a] shrink-0 transition-colors">
                   <ModrinthMark className="w-4 h-4" />
@@ -453,7 +529,7 @@ export function CreateInstanceView({
               <button
                 type="button"
                 onClick={() => setStep("curseforge")}
-                className="group w-full rounded-xl px-3.5 py-3 bg-ink/[0.03] hover:bg-ink/[0.07] border border-(--border-subtle) hover:border-(--border-default) flex items-center gap-3 text-left transition-colors cursor-pointer"
+                className="group w-full rounded-xl px-3.5 py-3 bg-ink/[0.03] hover:bg-ink/[0.065] flex items-center gap-3 text-left transition-colors cursor-pointer"
               >
                 <div className="w-9 h-9 rounded-xl bg-[#f16436]/12 group-hover:bg-[#f16436]/18 flex items-center justify-center text-[#f16436] shrink-0 transition-colors">
                   <CurseForgeMark className="w-4 h-4" />
@@ -473,7 +549,7 @@ export function CreateInstanceView({
               <button
                 type="button"
                 onClick={() => setStep("import_mrpack")}
-                className="group w-full rounded-xl px-3.5 py-3 bg-ink/[0.03] hover:bg-ink/[0.07] border border-(--border-subtle) hover:border-(--border-default) flex items-center gap-3 text-left transition-colors cursor-pointer"
+                className="group w-full rounded-xl px-3.5 py-3 bg-ink/[0.03] hover:bg-ink/[0.065] flex items-center gap-3 text-left transition-colors cursor-pointer"
               >
                 <div className="w-9 h-9 rounded-xl bg-(--bg-control) group-hover:bg-(--bg-selected) flex items-center justify-center text-(color:--text-secondary) shrink-0 transition-colors">
                   <FileArchive className="w-4 h-4" />
@@ -503,22 +579,9 @@ export function CreateInstanceView({
   }
 
   return (
-    <div className="h-full flex flex-col">
-      {/* Minimal back button */}
-      <div className="shrink-0 pt-0.5">
-        <button
-          type="button"
-          onClick={handleBackToSource}
-          title={t("back")}
-          aria-label={t("back")}
-          className="w-8 h-8 rounded-xl bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer"
-        >
-          <ArrowLeft className="w-4 h-4" />
-        </button>
-      </div>
-
-      <ScrollArea className="flex-1 min-h-0" contentClassName="px-1 py-4">
-        <div className="mx-auto w-full max-w-[480px] view-enter">
+    <div key="custom" data-view-motion={stepMotionAttr} className="h-full flex flex-col">
+      <ScrollArea className="flex-1 min-h-0 -mr-3" viewportClassName="pr-3" contentClassName="px-1 py-4" trackInsetTop={6} trackInsetBottom={10}>
+        <div className="mx-auto w-full max-w-[480px]">
 
         <div className="mb-5 flex items-start gap-4">
           <div className="flex shrink-0 flex-col items-center gap-2.5">
@@ -528,9 +591,9 @@ export function CreateInstanceView({
                 onClick={() => fileInputRef.current?.click()}
                 aria-label={t("chooseIcon")}
                 title={t("chooseIcon")}
-                className="group relative block cursor-pointer overflow-hidden rounded-[20px] border border-(--border-subtle)"
+                className="group relative block cursor-pointer overflow-hidden rounded-[20px]"
               >
-                <InstanceAvatar instance={{ name: name.trim() || selectedVersion, loader, iconAccent, iconData }} size="xl" />
+                <InstanceAvatar instance={{ name: name.trim() || selectedVersion, loader, iconAccent, iconData }} size="xl" framed />
                 <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
                   <Upload className="size-5" />
                 </span>
@@ -541,7 +604,7 @@ export function CreateInstanceView({
                   onClick={() => setIconData(null)}
                   aria-label={t("removeImage")}
                   title={t("removeImage")}
-                  className="absolute -right-1 -top-1 flex size-5 cursor-pointer items-center justify-center rounded-full border border-(--border-strong) bg-(--bg-elevated) text-(color:--text-secondary) hover:text-(color:--text-primary)"
+                  className="absolute -right-1 -top-1 flex size-5 cursor-pointer items-center justify-center rounded-full bg-(--bg-elevated) text-(color:--text-secondary) hover:text-(color:--text-primary)"
                 >
                   <X className="size-3" />
                 </button>
@@ -567,7 +630,7 @@ export function CreateInstanceView({
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 placeholder={selectedVersion}
-                className={`mt-1.5 block w-full ${INPUT_BASE} text-[14px]`}
+                className="mt-1.5 block h-9 w-full rounded-xl bg-(--bg-recessed) hover:bg-ink/[0.05] focus:bg-ink/[0.06] px-3 text-[14px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors"
               />
             </label>
             {descriptionOpen || description ? (
@@ -578,7 +641,7 @@ export function CreateInstanceView({
                 onChange={(event) => setDescription(event.target.value)}
                 aria-label={t("instanceDescriptionHint")}
                 placeholder={t("descriptionPlaceholder")}
-                className="mt-2 block w-full resize-none rounded-xl border border-(--border-subtle) hover:border-(--border-default) focus:border-(--border-strong) bg-(--bg-recessed) px-3 py-2 text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors"
+                className="mt-2 block w-full resize-none rounded-xl bg-(--bg-recessed) hover:bg-ink/[0.05] focus:bg-ink/[0.06] px-3 py-2 text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors"
               />
             ) : (
               <button
@@ -592,7 +655,7 @@ export function CreateInstanceView({
           </div>
         </div>
 
-        <div className="divide-y divide-(--border-subtle) overflow-hidden rounded-xl border border-(--border-default) bg-(--bg-control)">
+        <div className="flex flex-col gap-1 rounded-xl bg-transparent">
           <MinecraftVersionPicker
             versions={versions}
             selected={selectedVersionMeta}
@@ -648,7 +711,7 @@ export function CreateInstanceView({
         </div>
 
         {/* Minecraft global preset toggle */}
-        <div className="mt-3 rounded-xl border border-(--border-default) bg-(--bg-control) px-3.5 py-2.5 flex items-center justify-between gap-3">
+        <div className="mt-2 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <SlidersHorizontal className="size-4 text-accent-text/80 shrink-0" />
             <div className="min-w-0">
@@ -689,12 +752,59 @@ export function CreateInstanceView({
           </div>
         </div>
 
-        <div className="mt-5 flex justify-end">
+        {/* Built-in Rift Companion mod toggle */}
+        {supportedCompanionMcVersions.length > 0 && (
+          <div
+            className={`mt-1 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 transition-opacity ${
+              isCompanionCompatible ? "opacity-100" : "opacity-55"
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <SolarCompanionIcon
+                active={isCompanionCompatible && installCompanion}
+                size={16}
+                className={`shrink-0 ${
+                  isCompanionCompatible
+                    ? "text-accent-text/85"
+                    : "text-(color:--text-muted)"
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[12.5px] font-medium text-(color:--text-primary) truncate">
+                    {t("companionCreateToggleTitle")}
+                  </span>
+                  {companionOverview?.bundledVersion && (
+                    <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent-text text-[10px] font-mono tabular-nums leading-none shrink-0">
+                      v{companionOverview.bundledVersion}
+                    </span>
+                  )}
+                </div>
+                <div className="text-[11px] text-(color:--text-muted) truncate mt-0.5">
+                  {isCompanionCompatible
+                    ? t("companionCreateToggleDesc")
+                    : `${t("companionCreateOnlyHint")} ${supportedCompanionMcVersions.join(", ")}`}
+                </div>
+              </div>
+            </div>
+
+            <div className="shrink-0">
+              <Switch
+                checked={isCompanionCompatible && installCompanion}
+                disabled={!isCompanionCompatible}
+                onChange={(checked) => setInstallCompanion(checked)}
+                ariaLabel={t("companionCreateToggleTitle")}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="mt-6 flex justify-center">
           <button
             type="button"
             onClick={handleCreate}
             disabled={mutation.isPending || !selectedVersionMeta}
-            className={BTN_PRIMARY}
+            className="h-9 px-5 rounded-xl bg-transparent hover:bg-ink/[0.08] active:bg-ink/[0.12] text-(color:--text-secondary) hover:text-(color:--text-primary) text-[13px] leading-none font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
           >
             {mutation.isPending ? t("creating") : t("createCustomInstance")}
           </button>

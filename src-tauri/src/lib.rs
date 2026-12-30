@@ -467,6 +467,16 @@ pub fn run() {
             commands::update_all_outdated_companions,
             commands::remove_companion,
             commands::read_clipboard_images,
+            commands::asr_get_status,
+            commands::asr_download_models,
+            commands::asr_delete_models,
+            commands::asr_transcribe_pcm,
+            commands::asr_transcribe_pcm_raw,
+            commands::asr_stream_start,
+            commands::asr_stream_push,
+            commands::asr_stream_push_raw,
+            commands::asr_stream_finish,
+            commands::asr_stream_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Rift");

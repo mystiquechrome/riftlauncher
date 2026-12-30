@@ -14,7 +14,9 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -40,6 +42,9 @@ public final class RiftHubScreen extends Screen {
     private boolean wardrobeStagePanning = false;
     private double wardrobeDragLastX = 0.0;
     private double wardrobeDragLastY = 0.0;
+    private Boolean lastAppliedLightTheme = null;
+    private record StyledBox(EditBox box, String hintKey) {}
+    private final List<StyledBox> styledBoxes = new ArrayList<>();
 
     private final Consumer<String> wardrobeReloadListener = this::onWardrobeReloaded;
 
@@ -166,9 +171,6 @@ public final class RiftHubScreen extends Screen {
                     && ctx.socialMode == HubContext.SocialMode.CHAT
                     && ctx.selectedPeerId != null;
             ctx.chatInputBox.visible = canChat;
-            if (ctx.sendButton != null) {
-                ctx.sendButton.visible = canChat;
-            }
         }
     }
 
@@ -273,14 +275,16 @@ public final class RiftHubScreen extends Screen {
         ctx.winX = (ctx.vWidth - ctx.winW) / 2;
         ctx.winY = (ctx.vHeight - ctx.winH) / 2;
 
-        ctx.islandY = ctx.winY + HubContext.OUTER_PAD;
-        ctx.islandH = ctx.winH - HubContext.OUTER_PAD * 2;
+        ctx.islandY = ctx.winY + HubContext.TITLEBAR_H;
+        ctx.islandH = ctx.winH - HubContext.TITLEBAR_H - HubContext.OUTER_PAD;
 
         ctx.railX = ctx.winX + HubContext.OUTER_PAD;
         ctx.sidebarX = ctx.railX + HubContext.RAIL_W + HubContext.ISLAND_GAP;
         ctx.sidebarW = Math.min(HubContext.SIDEBAR_W, Math.max(124, ctx.winW / 4));
         ctx.mainX = ctx.sidebarX + ctx.sidebarW + HubContext.ISLAND_GAP;
         ctx.mainW = (ctx.winX + ctx.winW - HubContext.OUTER_PAD) - ctx.mainX;
+        ctx.settingsMainX = ctx.sidebarX;
+        ctx.settingsMainW = (ctx.winX + ctx.winW - HubContext.OUTER_PAD) - ctx.sidebarX;
 
         // Variant 3 Wardrobe two-island geometry right of the 36px Rail (324px Catalog + 236px Stage at 620w)
         int wardrobeTotalW = (ctx.winX + ctx.winW - HubContext.OUTER_PAD) - ctx.sidebarX;
@@ -301,7 +305,11 @@ public final class RiftHubScreen extends Screen {
     }
 
     void stepScale(int delta) {
-        int nextP = Math.clamp(ctx.currentPhysicalScale + delta, ctx.minPhysicalScale, ctx.maxPhysicalScale);
+        setPhysicalScale(ctx.currentPhysicalScale + delta);
+    }
+
+    void setPhysicalScale(int targetScale) {
+        int nextP = Math.clamp(targetScale, ctx.minPhysicalScale, ctx.maxPhysicalScale);
         if (ctx.config.setScaleOffset(nextP - ctx.defaultPhysicalScale)) {
             computeVirtualGeometry();
             rebuildCurrentSection();
@@ -337,15 +345,35 @@ public final class RiftHubScreen extends Screen {
         ctx.wallEditPostBox = null;
         ctx.wallCommentBox = null;
         ctx.profileBioBox = null;
-        ctx.sendButton = null;
+        ctx.titlebarSearchBox = null;
+        this.styledBoxes.clear();
+        this.lastAppliedLightTheme = null;
         this.wardrobeStageDragging = false;
         this.wardrobeStagePanning = false;
         ctx.wardrobeStageInteracting = false;
 
+        boolean light = ctx.isLightTheme();
+        RiftUiTextures.setThemeState(light, ctx.isWindowTransparent());
+
+        // Shared Titlebar Quick Search box (rendered ABOVE search dim overlay)
+        ctx.titlebarSearchBox = createBorderlessInput(
+                0, 0, 180,
+                "riftcompanion.titlebar.search_placeholder",
+                ctx.titlebarSearchQuery,
+                64
+        );
+        ctx.titlebarSearchBox.visible = ctx.titlebarSearchOpen;
+        ctx.titlebarSearchBox.setResponder(val -> {
+            ctx.titlebarSearchQuery = val;
+            ctx.titlebarSearchSelectedIdx = 0;
+            ctx.titlebarSearchScroll = 0;
+        });
+        this.addWidget(ctx.titlebarSearchBox);
+
         // Shared popover friend-picker search box (added as non-renderable widget so it draws ABOVE the popover)
         ctx.pickerSearchBox = createBorderlessInput(
                 0, 0, 140,
-                Component.translatable("riftcompanion.shots.filter_friends"),
+                "riftcompanion.shots.filter_friends",
                 ctx.shareFriendQuery,
                 32
         );
@@ -359,7 +387,7 @@ public final class RiftHubScreen extends Screen {
         // Shared Profile Editor bio input (drawn ABOVE modal)
         ctx.profileBioBox = createBorderlessInput(
                 0, 0, 200,
-                Component.translatable("riftcompanion.profile.bio_hint"),
+                "riftcompanion.profile.bio_hint",
                 ctx.editBioDraft,
                 180
         );
@@ -374,77 +402,147 @@ public final class RiftHubScreen extends Screen {
             case MODPACK -> initModpackWidgets();
             case SETTINGS -> {}
         }
+        applyThemeToEditBoxes(RiftUiTextures.theme());
+        this.lastAppliedLightTheme = light;
     }
 
-    private EditBox createBorderlessInput(int x, int y, int w, Component hint, String initialValue, int maxLength) {
-        EditBox box = new EditBox(this.font, x, y, w, 12, hint);
+    private static final class FlatEditBox extends EditBox {
+        private final Font boxFont;
+        private Component flatHint;
+        private boolean editable = true;
+
+        FlatEditBox(Font font, int x, int y, int width, int height, Component message) {
+            super(font, x, y, width, height, message);
+            this.boxFont = font;
+            setBordered(false);
+            setTextShadow(false);
+        }
+
+        @Override
+        public void setEditable(boolean editable) {
+            this.editable = editable;
+            super.setEditable(editable);
+        }
+
+        @Override
+        public void setHint(Component hint) {
+            // Vanilla EditBox renders hints via the 5-arg text() overload, which forces shadow=true.
+            this.flatHint = hint;
+        }
+
+        @Override
+        public void extractWidgetRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
+            if (!this.isVisible()) return;
+            super.extractWidgetRenderState(g, mx, my, delta);
+            if (this.flatHint != null && this.getValue().isEmpty() && !this.isFocused()) {
+                RiftTheme t = RiftUiTextures.theme();
+                int color = this.editable ? t.textMuted() : t.textSubtle();
+                g.text(this.boxFont, this.flatHint, this.getX(), this.getY(), color, false);
+            }
+        }
+    }
+
+    private EditBox createBorderlessInput(int x, int y, int w, String hintKey, String initialValue, int maxLength) {
+        Component hint = Component.translatable(hintKey);
+        EditBox box = new FlatEditBox(this.font, x, y, w, 12, hint);
         box.setBordered(false);
         box.setTextShadow(false);
-        box.setTextColor(RiftUiTextures.TEXT_PRIMARY);
-        box.setHint(hint);
         box.setMaxLength(maxLength);
         box.setValue(initialValue);
+        styledBoxes.add(new StyledBox(box, hintKey));
         return box;
+    }
+
+    void setInputHintKey(EditBox box, String hintKey) {
+        if (box == null || hintKey == null) return;
+        RiftTheme t = RiftUiTextures.theme();
+        box.setHint(Component.translatable(hintKey).withStyle(Style.EMPTY.withColor(t.textMuted() & 0xFFFFFF)));
+        for (int i = 0; i < styledBoxes.size(); i++) {
+            if (styledBoxes.get(i).box() == box) {
+                styledBoxes.set(i, new StyledBox(box, hintKey));
+                return;
+            }
+        }
+    }
+
+    private void applyThemeToEditBoxes(RiftTheme t) {
+        int textCol = t.textPrimary();
+        int mutedCol = t.textMuted();
+        int hintRgb = mutedCol & 0xFFFFFF;
+        for (StyledBox sb : styledBoxes) {
+            EditBox box = sb.box();
+            box.setTextColor(textCol);
+            box.setTextColorUneditable(mutedCol);
+            box.setHint(Component.translatable(sb.hintKey()).withStyle(Style.EMPTY.withColor(hintRgb)));
+        }
     }
 
     private void initSocialWidgets() {
         ensureValidSelectedPeer();
 
-        int pad = 8;
+        int pad = 7;
         ctx.searchBoxX = ctx.sidebarX + pad;
-        ctx.searchBoxY = ctx.islandY + 69;
+        ctx.searchBoxY = ctx.islandY + 8;
         ctx.searchBoxW = ctx.sidebarW - pad * 2;
-        ctx.searchBoxH = 21;
+        ctx.searchBoxH = 22;
 
         ctx.searchBox = createBorderlessInput(
-                ctx.searchBoxX + 20,
+                ctx.searchBoxX + 18,
                 RiftUiTextures.centerTextY(ctx.searchBoxY, ctx.searchBoxH),
-                ctx.searchBoxW - 26,
-                Component.translatable("riftcompanion.chats.search"),
+                Math.max(24, ctx.searchBoxW - 38),
+                "riftcompanion.chats.search",
                 ctx.friendSearchQuery,
                 48
         );
+        ctx.searchBox.visible = ctx.sidebarSearchOpen;
         ctx.searchBox.setResponder(val -> {
             ctx.friendSearchQuery = val;
             ctx.friendsScroll = 0;
         });
         this.addRenderableWidget(ctx.searchBox);
 
-        if (ctx.socialMode == HubContext.SocialMode.DISCOVER) {
+        if (ctx.socialMode == HubContext.SocialMode.FRIENDS || ctx.socialMode == HubContext.SocialMode.DISCOVER) {
             ctx.discoverBoxX = ctx.mainX + 12;
-            ctx.discoverBoxY = ctx.islandY + HubContext.HEADER_H + 8;
+            ctx.discoverBoxY = ctx.islandY + HubContext.HEADER_H + 6;
             ctx.discoverBoxW = ctx.mainW - 24;
             ctx.discoverBoxH = 23;
 
+            boolean isDiscover = ctx.socialMode == HubContext.SocialMode.DISCOVER;
             ctx.discoverBox = createBorderlessInput(
-                    ctx.discoverBoxX + 22,
+                    ctx.discoverBoxX + 20,
                     RiftUiTextures.centerTextY(ctx.discoverBoxY, ctx.discoverBoxH),
-                    ctx.discoverBoxW - 30,
-                    Component.translatable("riftcompanion.discover.placeholder"),
+                    ctx.discoverBoxW - 28,
+                    isDiscover ? "riftcompanion.discover.placeholder" : "riftcompanion.friends.search_placeholder",
                     ctx.discoverSearchQuery,
                     48
             );
             ctx.discoverBox.setResponder(val -> {
                 ctx.discoverSearchQuery = val;
                 ctx.discoverScroll = 0;
-                long now = System.currentTimeMillis();
-                if (now - ctx.lastDiscoverSearchMs > 180L) {
-                    ctx.lastDiscoverSearchMs = now;
-                    ctx.ipc.searchPlayers(val);
+                if (ctx.socialMode == HubContext.SocialMode.DISCOVER) {
+                    long now = System.currentTimeMillis();
+                    if (now - ctx.lastDiscoverSearchMs > 180L) {
+                        ctx.lastDiscoverSearchMs = now;
+                        ctx.ipc.searchPlayers(val);
+                    }
                 }
             });
             this.addRenderableWidget(ctx.discoverBox);
-            this.setFocused(ctx.discoverBox);
+            if (isDiscover) {
+                this.setFocused(ctx.discoverBox);
+            }
             return;
         }
 
-        int sendW = 48;
-        int attachW = 23;
-        int emojiW = 23;
-        ctx.chatBoxX = ctx.mainX + 10 + attachW + 5;
-        ctx.chatBoxH = 23;
-        ctx.chatBoxY = ctx.islandY + ctx.islandH - HubContext.FOOTER_H + (HubContext.FOOTER_H - ctx.chatBoxH) / 2;
-        ctx.chatBoxW = Math.max(70, ctx.mainW - attachW - emojiW - sendW - 35);
+        int pillX = ctx.mainX + 10;
+        int pillW = ctx.mainW - 20;
+        int pillH = 25;
+        int pillY = ctx.islandY + ctx.islandH - 9 - pillH;
+        // Inside unified capsule: [19px clip] [input] [19px smile] [19px send]
+        ctx.chatBoxX = pillX;
+        ctx.chatBoxY = pillY;
+        ctx.chatBoxW = pillW;
+        ctx.chatBoxH = pillH;
 
         String initialDraft = ctx.editingMessageId != null
                 ? ctx.chatDraft
@@ -452,10 +550,10 @@ public final class RiftHubScreen extends Screen {
         ctx.chatDraft = initialDraft;
 
         ctx.chatInputBox = createBorderlessInput(
-                ctx.chatBoxX + 7,
-                ctx.chatBoxY + (ctx.chatBoxH - RiftUiTextures.FONT_CAP_H) / 2,
-                ctx.chatBoxW - 14,
-                Component.translatable("riftcompanion.chats.input_hint"),
+                pillX + 26,
+                RiftUiTextures.centerTextY(pillY, pillH),
+                Math.max(48, pillW - 76),
+                "riftcompanion.chats.input_hint",
                 initialDraft,
                 500
         );
@@ -466,16 +564,13 @@ public final class RiftHubScreen extends Screen {
                 else ctx.chatDraftsByPeer.put(ctx.selectedPeerId, val);
                 notifyTypingChanged(!val.isBlank());
             }
-            if (ctx.sendButton != null) {
-                ctx.sendButton.active = !val.isBlank();
-            }
         });
 
         ctx.chatSearchBox = createBorderlessInput(
                 ctx.mainX + 28,
                 ctx.islandY + 13,
                 110,
-                Component.translatable("riftcompanion.chats.search_in_chat"),
+                "riftcompanion.chats.search_in_chat",
                 ctx.chatSearchQuery,
                 64
         );
@@ -495,7 +590,7 @@ public final class RiftHubScreen extends Screen {
                 ctx.mainX + 16,
                 ctx.islandY + 120,
                 Math.max(80, ctx.mainW - 40),
-                Component.translatable("riftcompanion.profile.wall_hint"),
+                "riftcompanion.profile.wall_hint",
                 ctx.wallPostDraft,
                 400
         );
@@ -506,7 +601,7 @@ public final class RiftHubScreen extends Screen {
                 ctx.mainX + 16,
                 ctx.islandY + 160,
                 Math.max(80, ctx.mainW - 40),
-                Component.translatable("riftcompanion.chats.edit"),
+                "riftcompanion.chats.edit",
                 ctx.editPostDraft,
                 400
         );
@@ -517,31 +612,18 @@ public final class RiftHubScreen extends Screen {
                 ctx.mainX + 18,
                 ctx.islandY + 200,
                 Math.max(80, ctx.mainW - 60),
-                Component.translatable("riftcompanion.profile.comment_hint"),
+                "riftcompanion.profile.comment_hint",
                 ctx.commentDraft,
                 260
         );
         ctx.wallCommentBox.visible = false;
         ctx.wallCommentBox.setResponder(val -> ctx.commentDraft = val);
 
-        ctx.sendButton = new RiftFlatButton(
-                ctx.chatBoxX + ctx.chatBoxW + 5 + emojiW + 5,
-                ctx.chatBoxY,
-                sendW,
-                ctx.chatBoxH,
-                Component.translatable("riftcompanion.chats.send"),
-                RiftFlatButton.Variant.PRIMARY,
-                ctx.state::getAccentArgb,
-                this::submitChatMessage
-        );
-        ctx.sendButton.active = !ctx.chatDraft.isBlank();
-
         this.addRenderableWidget(ctx.chatInputBox);
         this.addRenderableWidget(ctx.chatSearchBox);
         this.addRenderableWidget(ctx.wallPostBox);
         this.addRenderableWidget(ctx.wallEditPostBox);
         this.addRenderableWidget(ctx.wallCommentBox);
-        this.addRenderableWidget(ctx.sendButton);
         updateChatWidgetVisibility();
 
         if (ctx.selectedPeerId != null && ctx.socialMode == HubContext.SocialMode.CHAT) {
@@ -555,7 +637,7 @@ public final class RiftHubScreen extends Screen {
     private void initWardrobeWidgets() {
         ctx.wardrobeSearchBox = createBorderlessInput(
                 0, 0, 0,
-                Component.translatable("riftcompanion.wardrobe.search_hint"),
+                "riftcompanion.wardrobe.search_hint",
                 ctx.wardrobeSearchQuery,
                 48
         );
@@ -577,7 +659,7 @@ public final class RiftHubScreen extends Screen {
                 ctx.captionBoxX + 7,
                 RiftUiTextures.centerTextY(ctx.captionBoxY, ctx.captionBoxH),
                 ctx.captionBoxW - 14,
-                Component.translatable("riftcompanion.shots.caption_hint"),
+                "riftcompanion.shots.caption_hint",
                 ctx.shotCaptionDraft,
                 200
         );
@@ -596,7 +678,7 @@ public final class RiftHubScreen extends Screen {
                 ctx.modBoxX + 20,
                 RiftUiTextures.centerTextY(ctx.modBoxY, ctx.modBoxH),
                 ctx.modBoxW - 26,
-                Component.translatable("riftcompanion.pack.search_mods"),
+                "riftcompanion.pack.search_mods",
                 ctx.modFilterQuery,
                 64
         );
@@ -641,6 +723,7 @@ public final class RiftHubScreen extends Screen {
         ctx.activeCommentParentId = null;
         ctx.activeCommentReplyToId = null;
         ctx.activeCommentReplyAuthor = null;
+        ctx.wallPostComposerOpen = false;
         ctx.chatScroll = 0;
         ctx.profileScroll = 0;
         ctx.chatPinnedToBottom = true;
@@ -654,13 +737,24 @@ public final class RiftHubScreen extends Screen {
         }
     }
 
+    void openFriendsMode() {
+        clearTypingIfNeeded();
+        ctx.closePopovers();
+        ctx.activeSection = Section.SOCIAL;
+        ctx.socialMode = HubContext.SocialMode.FRIENDS;
+        ctx.discoverSearchQuery = "";
+        ctx.discoverScroll = 0;
+        rebuildCurrentSection();
+    }
+
     void openDiscoverMode() {
         clearTypingIfNeeded();
         ctx.closePopovers();
         ctx.activeSection = Section.SOCIAL;
         ctx.socialMode = HubContext.SocialMode.DISCOVER;
+        ctx.discoverSearchQuery = "";
         ctx.discoverScroll = 0;
-        ctx.ipc.searchPlayers(ctx.discoverSearchQuery);
+        ctx.ipc.searchPlayers("");
         rebuildCurrentSection();
     }
 
@@ -671,6 +765,7 @@ public final class RiftHubScreen extends Screen {
         ctx.socialMode = HubContext.SocialMode.MY_PROFILE;
         ctx.profileTab = HubContext.ProfileTab.WALL;
         ctx.profileFriendsExpanded = false;
+        ctx.wallPostComposerOpen = false;
         ctx.editingPostId = null;
         ctx.editPostDraft = "";
         ctx.activeCommentPostId = null;
@@ -681,7 +776,7 @@ public final class RiftHubScreen extends Screen {
         rebuildCurrentSection();
     }
 
-    private void submitChatMessage() {
+    void submitChatMessage() {
         if (ctx.selectedPeerId == null || ctx.chatInputBox == null) return;
         String text = ctx.chatInputBox.getValue().trim();
         if (text.isEmpty()) return;
@@ -693,9 +788,6 @@ public final class RiftHubScreen extends Screen {
             String savedDraft = ctx.chatDraftsByPeer.getOrDefault(ctx.selectedPeerId, "");
             ctx.chatDraft = savedDraft;
             ctx.chatInputBox.setValue(savedDraft);
-            if (ctx.sendButton != null) {
-                ctx.sendButton.active = !savedDraft.isBlank();
-            }
             return;
         }
 
@@ -704,9 +796,6 @@ public final class RiftHubScreen extends Screen {
         ctx.chatDraftsByPeer.remove(ctx.selectedPeerId);
         ctx.replyToMessageId = null;
         ctx.chatInputBox.setValue("");
-        if (ctx.sendButton != null) {
-            ctx.sendButton.active = false;
-        }
         ctx.chatPinnedToBottom = true;
         clearTypingIfNeeded();
     }
@@ -735,20 +824,67 @@ public final class RiftHubScreen extends Screen {
 
     // ==================== MAIN RENDER PASS ====================
 
+    public boolean isTransparentBlurActive() {
+        return ctx.isWindowTransparent();
+    }
+
     @Override
     public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+        boolean light = ctx.isLightTheme();
+        boolean transparent = ctx.isWindowTransparent();
+        RiftUiTextures.setThemeState(light, transparent);
         if (this.minecraft != null && this.minecraft.level != null) {
-            this.extractBlurredBackground(g);
+            if (transparent) {
+                g.blurBeforeThisStratum();
+            } else {
+                this.extractBlurredBackground(g);
+            }
         } else {
             this.extractPanorama(g, partialTick);
-            this.extractBlurredBackground(g);
+            if (transparent) {
+                g.blurBeforeThisStratum();
+            } else {
+                this.extractBlurredBackground(g);
+            }
         }
-        g.fill(0, 0, this.width, this.height, RiftUiTextures.BG_BACKDROP_DIM);
+        int dim = RiftUiTextures.theme().backdropDim();
+        if (!transparent) {
+            g.fill(0, 0, this.width, this.height, dim);
+            return;
+        }
+        // When window transparency is enabled, dim only outside the Hub window so
+        // Minecraft's live blurred world shines cleanly through the translucent frosted canvas.
+        g.pose().pushMatrix();
+        g.pose().scale(ctx.uiScaleFactor, ctx.uiScaleFactor);
+        int vw = ctx.vWidth + 4;
+        int vh = ctx.vHeight + 4;
+        int x1 = ctx.winX;
+        int y1 = ctx.winY;
+        int x2 = ctx.winX + ctx.winW;
+        int y2 = ctx.winY + ctx.winH;
+        g.fill(0, 0, vw, y1, dim);
+        g.fill(0, y2, vw, vh, dim);
+        g.fill(0, y1, x1, y2, dim);
+        g.fill(x2, y1, vw, y2, dim);
+        // Match the 2px rounded window corners cleanly
+        RiftUiTextures.drawCornerNotches(g, x1, y1, ctx.winW, ctx.winH, 2, dim);
+        g.pose().popMatrix();
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int rawMouseX, int rawMouseY, float partialTick) {
+        boolean light = ctx.isLightTheme();
+        boolean transparent = ctx.isWindowTransparent();
+        RiftUiTextures.setThemeState(light, transparent);
+        RiftTheme t = RiftUiTextures.theme();
+        if (this.lastAppliedLightTheme == null || this.lastAppliedLightTheme != light) {
+            this.lastAppliedLightTheme = light;
+            applyThemeToEditBoxes(t);
+        }
+        ctx.syncNavHistory();
+
         ctx.dynamicHitRects.clear();
+        ctx.sidebarFriendTargets.clear();
         ctx.chatMessageTargets.clear();
         ctx.popoverHitRects.clear();
         ctx.modalHitRects.clear();
@@ -761,21 +897,22 @@ public final class RiftHubScreen extends Screen {
         g.pose().pushMatrix();
         g.pose().scale(ctx.uiScaleFactor, ctx.uiScaleFactor);
 
-        // 1. Outer graphite canvas & 3 crisp square islands
-        RiftUiTextures.drawWindowShadow(g, ctx.winX, ctx.winY, ctx.winW, ctx.winH);
-        RiftUiTextures.drawPanel(g, ctx.winX, ctx.winY, ctx.winW, ctx.winH, RiftUiTextures.BG_CANVAS, RiftUiTextures.BORDER_DEFAULT);
+        // 1. Outer graphite/frosted-glass canvas & floating pixel-rounded islands (borderless like Rift Launcher)
+        RiftUiTextures.drawOuterWindowShadow(g, ctx.winX, ctx.winY, ctx.winW, ctx.winH);
+        RiftUiTextures.drawRoundedRect(g, ctx.winX, ctx.winY, ctx.winW, ctx.winH, 2, RiftUiTextures.canvasBg());
 
-        RiftUiTextures.drawPanel(g, ctx.railX, ctx.islandY, HubContext.RAIL_W, ctx.islandH, RiftUiTextures.BG_PANEL, RiftUiTextures.BORDER_SUBTLE);
         if (ctx.activeSection == Section.WARDROBE) {
-            RiftUiTextures.drawPanel(g, ctx.wardrobeCatalogX, ctx.islandY, ctx.wardrobeCatalogW, ctx.islandH, RiftUiTextures.BG_PANEL, RiftUiTextures.BORDER_SUBTLE);
-            RiftUiTextures.drawPanel(g, ctx.wardrobeRightX, ctx.islandY, ctx.wardrobeRightW, ctx.islandH, RiftUiTextures.BG_PANEL, RiftUiTextures.BORDER_SUBTLE);
+            RiftUiTextures.drawIsland(g, ctx.wardrobeRightX, ctx.islandY, ctx.wardrobeRightW, ctx.islandH);
+        } else if (ctx.activeSection == Section.SETTINGS) {
+            RiftUiTextures.drawIsland(g, ctx.settingsMainX, ctx.islandY, ctx.settingsMainW, ctx.islandH);
         } else {
-            RiftUiTextures.drawPanel(g, ctx.sidebarX, ctx.islandY, ctx.sidebarW, ctx.islandH, RiftUiTextures.BG_PANEL, RiftUiTextures.BORDER_SUBTLE);
-            RiftUiTextures.drawPanel(g, ctx.mainX, ctx.islandY, ctx.mainW, ctx.islandH, RiftUiTextures.BG_PANEL, RiftUiTextures.BORDER_SUBTLE);
+            RiftUiTextures.drawIsland(g, ctx.sidebarX, ctx.islandY, ctx.sidebarW, ctx.islandH);
+            RiftUiTextures.drawIsland(g, ctx.mainX, ctx.islandY, ctx.mainW, ctx.islandH);
         }
 
-        // 2. Left NavRail
+        // 2. Left NavRail & Top Titlebar (both directly on canvas)
         renderNavRail(g, mx, my);
+        HubTitlebar.renderBar(ctx, g, mx, my);
 
         // 3. Active Section Panel
         switch (ctx.activeSection) {
@@ -796,16 +933,17 @@ public final class RiftHubScreen extends Screen {
         }
         if (ctx.chatMessageTargets.isEmpty()) ctx.chatMessageHover = null;
 
-        // 4. Native scaled widgets (EditBoxes, Send button)
+        // 4. Native scaled widgets (EditBoxes)
         super.extractRenderState(g, mx, my, partialTick);
 
-        // 5. Transient Floating HUD (Notice or Zoom pill)
-        renderFloatingHud(g, mx, my);
-
-        // 6. Floating Popovers & Modals
+        // 5. Titlebar overlays (Quick Search palette / Notification Center) & other Popovers/Modals
+        HubTitlebar.renderPopovers(ctx, g, mx, my);
         HubOverlays.renderPopoversAndModals(ctx, g, mx, my);
 
-        // 7. Friend Picker search box & Profile Editor bio box render ABOVE popovers/modals
+        // 6. Overlay EditBoxes rendered ABOVE popovers/modals
+        if (ctx.titlebarSearchOpen && ctx.titlebarSearchBox != null && ctx.titlebarSearchBox.visible) {
+            ctx.titlebarSearchBox.extractRenderState(g, mx, my, partialTick);
+        }
         if (ctx.shareFriendPickerOpen && ctx.pickerSearchBox != null && ctx.pickerSearchBox.visible) {
             ctx.pickerSearchBox.extractRenderState(g, mx, my, partialTick);
         }
@@ -815,13 +953,14 @@ public final class RiftHubScreen extends Screen {
 
         g.pose().popMatrix();
 
-        // 8. Tooltip in raw screen coords
+        // 7. Tooltip in raw screen coords
         if (ctx.pendingTooltip != null) {
             g.setTooltipForNextFrame(this.font, ctx.pendingTooltip, rawMouseX, rawMouseY);
         }
     }
 
     private void renderNavRail(GuiGraphicsExtractor g, int mx, int my) {
+        RiftTheme t = ctx.theme();
         int btnSize = 27;
         int bx = ctx.railX + (HubContext.RAIL_W - btnSize) / 2;
         int by = ctx.islandY + 6;
@@ -851,16 +990,16 @@ public final class RiftHubScreen extends Screen {
         String username = ctx.resolveOwnUsername(me);
         UUID uuid = ctx.resolveOwnUuid(me, username);
         boolean avHover = !ctx.hasOpenOverlay() && ctx.isInRect(mx, my, bx, avY, btnSize, btnSize);
-        int avBg = ctx.statusPopoverOpen ? RiftUiTextures.BG_SELECTED : (avHover ? RiftUiTextures.BG_CONTROL_HOV : RiftUiTextures.BG_CONTROL);
-        int avBorder = ctx.statusPopoverOpen
-                ? RiftUiTextures.withAlpha(ctx.state.getAccentArgb(), 0xCC)
-                : (avHover ? RiftUiTextures.BORDER_DEFAULT : RiftUiTextures.BORDER_SUBTLE);
-        RiftUiTextures.drawPanel(g, bx, avY, btnSize, btnSize, avBg, avBorder);
+        int avBg = ctx.statusPopoverOpen ? t.bgRailActive() : (avHover ? t.bgRailHover() : 0);
+        if (avBg != 0) {
+            RiftUiTextures.drawRoundedRect(g, bx, avY, btnSize, btnSize, 1, avBg);
+        }
 
         if (this.minecraft != null) {
-            int headSize = 20;
+            int headSize = 21;
+            int cutout = RiftUiTextures.canvasBg();
             RiftUiTextures.drawPlayerHead(g, this.minecraft, uuid, username,
-                    bx + (btnSize - headSize) / 2, avY + (btnSize - headSize) / 2, headSize, me.presence(), avBg);
+                    bx + (btnSize - headSize) / 2, avY + (btnSize - headSize) / 2, headSize, me.presence(), cutout);
         }
         if (avHover && !ctx.statusPopoverOpen) {
             ctx.pendingTooltip = Component.literal(username + " · " + Component.translatable(RiftUiTextures.presenceKey(me.presence())).getString());
@@ -885,34 +1024,30 @@ public final class RiftHubScreen extends Screen {
             int mx,
             int my
     ) {
+        RiftTheme t = ctx.theme();
         boolean selected = ctx.activeSection == section;
         boolean hovered = !ctx.hasOpenOverlay() && ctx.isInRect(mx, my, x, y, size, size);
-        int accent = ctx.state.getAccentArgb();
 
         if (selected) {
-            RiftUiTextures.drawRect(g, x, y, size, size, accent);
-        } else {
-            int bg = hovered ? RiftUiTextures.BG_CONTROL_HOV : RiftUiTextures.BG_CONTROL;
-            int border = hovered ? RiftUiTextures.BORDER_DEFAULT : RiftUiTextures.BORDER_SUBTLE;
-            RiftUiTextures.drawPanel(g, x, y, size, size, bg, border);
+            RiftUiTextures.drawRoundedRect(g, x, y, size, size, 1, t.bgRailActive());
+        } else if (hovered) {
+            RiftUiTextures.drawRoundedRect(g, x, y, size, size, 1, t.bgRailHover());
         }
 
-        int iconColor = selected
-                ? RiftUiTextures.contrastText(accent)
-                : (hovered ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_MUTED);
+        int iconColor = (selected || hovered) ? t.textPrimary() : t.textSecondary();
         int iconSize = 14;
         int iconOffset = (size - iconSize) / 2;
         RiftIcons.draw(g, icon, x + iconOffset, y + iconOffset, iconSize, iconColor);
 
         if (badgeCount > 0) {
             String countStr = badgeCount > 9 ? "9+" : String.valueOf(badgeCount);
-            int bw = Math.max(13, this.font.width(countStr) + 4);
+            int bw = Math.max(12, this.font.width(countStr) + 4);
             int bh = 11;
             int bx = x + size - bw + 3;
-            int by = y - 3;
-            RiftUiTextures.drawRect(g, bx - 1, by - 1, bw + 2, bh + 2, RiftUiTextures.BG_PANEL);
-            RiftUiTextures.drawRect(g, bx, by, bw, bh, accent);
-            RiftUiTextures.drawTextCentered(g, this.font, countStr, bx, by, bw, bh, RiftUiTextures.contrastText(accent));
+            int by = y - 2;
+            RiftUiTextures.drawRoundedRect(g, bx - 1, by - 1, bw + 2, bh + 2, 1, RiftUiTextures.canvasBg());
+            RiftUiTextures.drawRoundedRect(g, bx, by, bw, bh, 1, t.toneInfo());
+            RiftUiTextures.drawTextCentered(g, this.font, countStr, bx, by, bw, bh, t.onInfo());
         }
 
         if (hovered) ctx.pendingTooltip = tooltip;
@@ -920,73 +1055,6 @@ public final class RiftHubScreen extends Screen {
         ctx.dynamicHitRects.add(new HubContext.HitRect(x, y, size, size, () -> {
             ctx.playClick();
             switchSection(section);
-        }));
-    }
-
-    private void renderFloatingHud(GuiGraphicsExtractor g, int mx, int my) {
-        long now = System.currentTimeMillis();
-        boolean showNotice = ctx.inlineNotice != null && now < ctx.inlineNoticeUntilMs;
-        boolean showZoom = !showNotice && (now < ctx.zoomHudUntilMs || ctx.zoomHudHovered);
-        if (!showNotice && !showZoom) {
-            ctx.zoomHudHovered = false;
-            return;
-        }
-
-        int accent = ctx.state.getAccentArgb();
-        int centerX = ctx.winX + ctx.winW / 2;
-        int hudY = ctx.winY + 12;
-
-        if (showNotice) {
-            int nw = this.font.width(ctx.inlineNotice) + 20;
-            int nh = 19;
-            int nx = centerX - nw / 2;
-            RiftUiTextures.drawWindowShadow(g, nx, hudY, nw, nh);
-            RiftUiTextures.drawPanel(g, nx, hudY, nw, nh, RiftUiTextures.BG_ELEVATED, RiftUiTextures.withAlpha(accent, 0x99));
-            RiftUiTextures.drawDot(g, nx + 7, hudY + (nh - 5) / 2, 5, accent);
-            RiftUiTextures.drawTextCenteredY(g, this.font, ctx.inlineNotice, nx + 16, hudY, nh, RiftUiTextures.TEXT_PRIMARY);
-            return;
-        }
-
-        String label = formatScaleLabel();
-        int lblW = Math.max(27, this.font.width(label) + 12);
-        int hudW = 17 + lblW + 17 + 8;
-        int hudH = 21;
-        int hudX = centerX - hudW / 2;
-
-        ctx.zoomHudHovered = ctx.isInRect(mx, my, hudX - 4, hudY - 2, hudW + 8, hudH + 4);
-        RiftUiTextures.drawWindowShadow(g, hudX, hudY, hudW, hudH);
-        RiftUiTextures.drawPanel(g, hudX, hudY, hudW, hudH, RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_STRONG);
-
-        int mX = hudX + 3;
-        int btnY = hudY + 2;
-        boolean canOut = ctx.currentPhysicalScale > ctx.minPhysicalScale;
-        boolean mHov = canOut && ctx.isInRect(mx, my, mX, btnY, 17, 17);
-        if (mHov) RiftUiTextures.drawRect(g, mX, btnY, 17, 17, RiftUiTextures.BG_SELECTED);
-        RiftIcons.drawCentered(g, RiftIcons.Icon.MINUS, mX, btnY, 17, 17,
-                !canOut ? RiftUiTextures.TEXT_SUBTLE : (mHov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY));
-        ctx.dynamicHitRects.add(new HubContext.HitRect(mX, btnY, 17, 17, () -> {
-            ctx.playClick();
-            stepScale(-1);
-        }));
-
-        int pX = mX + 18;
-        boolean pHov = ctx.isInRect(mx, my, pX, btnY, lblW, 17);
-        if (pHov) RiftUiTextures.drawRect(g, pX, btnY, lblW, 17, RiftUiTextures.BG_SELECTED);
-        RiftUiTextures.drawTextCentered(g, this.font, label, pX, btnY, lblW, 17, RiftUiTextures.TEXT_PRIMARY);
-        ctx.dynamicHitRects.add(new HubContext.HitRect(pX, btnY, lblW, 17, () -> {
-            ctx.playClick();
-            resetScale();
-        }));
-
-        int plX = pX + lblW + 1;
-        boolean canIn = ctx.currentPhysicalScale < ctx.maxPhysicalScale;
-        boolean plHov = canIn && ctx.isInRect(mx, my, plX, btnY, 17, 17);
-        if (plHov) RiftUiTextures.drawRect(g, plX, btnY, 17, 17, RiftUiTextures.BG_SELECTED);
-        RiftIcons.drawCentered(g, RiftIcons.Icon.PLUS, plX, btnY, 17, 17,
-                !canIn ? RiftUiTextures.TEXT_SUBTLE : (plHov ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY));
-        ctx.dynamicHitRects.add(new HubContext.HitRect(plX, btnY, 17, 17, () -> {
-            ctx.playClick();
-            stepScale(1);
         }));
     }
 
@@ -1032,8 +1100,19 @@ public final class RiftHubScreen extends Screen {
             }
         }
 
-        if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT && ChatMessageActions.rightClick(ctx, vx, vy)) {
-            return true;
+        if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
+            if (ChatMessageActions.rightClick(ctx, vx, vy)) {
+                return true;
+            }
+            if (ctx.activeSection == Section.SOCIAL && !ctx.hasOpenOverlay()) {
+                for (int i = ctx.sidebarFriendTargets.size() - 1; i >= 0; i--) {
+                    HubContext.SidebarFriendTarget target = ctx.sidebarFriendTargets.get(i);
+                    if (target.contains(vx, vy)) {
+                        ctx.openFriendMenu(target.peerId(), (int) vx + 148, (int) vy, true);
+                        return true;
+                    }
+                }
+            }
         }
 
         // 2. Draggable Scrollbar hit check (works both inside popovers and main panels)
@@ -1060,6 +1139,28 @@ public final class RiftHubScreen extends Screen {
 
         // 3. Open Popovers intercept clicks
         if (ctx.hasOpenPopover() && isLeft) {
+            if (ctx.titlebarSearchOpen
+                    && vx >= ctx.titlebarSearchBoxX && vx < ctx.titlebarSearchBoxX + ctx.titlebarSearchBoxW
+                    && vy >= ctx.titlebarSearchBoxY && vy < ctx.titlebarSearchBoxY + ctx.titlebarSearchBoxH) {
+                if (vx >= ctx.titlebarSearchCloseX && vx < ctx.titlebarSearchCloseX + ctx.titlebarSearchCloseW
+                        && vy >= ctx.titlebarSearchCloseY && vy < ctx.titlebarSearchCloseY + ctx.titlebarSearchCloseH) {
+                    ctx.playClick();
+                    HubTitlebar.closeSearch(ctx);
+                    return true;
+                }
+                if (ctx.titlebarSearchBox != null) {
+                    this.setFocused(ctx.titlebarSearchBox);
+                    ctx.titlebarSearchBox.mouseClicked(vEvent, isDoubleClick);
+                }
+                return true;
+            }
+            if (ctx.notificationsPopoverOpen
+                    && vx >= ctx.bellBtnX && vx < ctx.bellBtnX + ctx.bellBtnW
+                    && vy >= ctx.bellBtnY && vy < ctx.bellBtnY + ctx.bellBtnH) {
+                ctx.playClick();
+                ctx.notificationsPopoverOpen = false;
+                return true;
+            }
             if (vx >= ctx.popoverX && vx < ctx.popoverX + ctx.popoverW && vy >= ctx.popoverY && vy < ctx.popoverY + ctx.popoverH) {
                 if (ctx.shareFriendPickerOpen && ctx.pickerSearchBox != null
                         && vx >= ctx.pickerSearchBoxX && vx < ctx.pickerSearchBoxX + ctx.pickerSearchBoxW
@@ -1082,16 +1183,33 @@ public final class RiftHubScreen extends Screen {
             }
         }
 
+        // 3b. Titlebar Zoom Slider drag start
+        if (isLeft && ctx.zoomTrackW > 0 && !ctx.hasOpenOverlay()
+                && vx >= ctx.zoomTrackX - 4 && vx <= ctx.zoomTrackX + ctx.zoomTrackW + 4
+                && vy >= ctx.zoomTrackY && vy <= ctx.zoomTrackY + ctx.zoomTrackH) {
+            double clickRatio = Math.clamp((vx - ctx.zoomTrackX) / Math.max(1.0, ctx.zoomTrackW), 0.0, 1.0);
+            ctx.zoomSliderDragging = true;
+            ctx.zoomDragStartRawX = event.x();
+            ctx.zoomDragStartRatio = clickRatio;
+            ctx.zoomDragRawTrackW = Math.max(20.0, ctx.zoomTrackW * ctx.uiScaleFactor);
+            int span = Math.max(1, ctx.maxPhysicalScale - ctx.minPhysicalScale);
+            int targetScale = ctx.minPhysicalScale + (int) Math.round(clickRatio * span);
+            setPhysicalScale(targetScale);
+            return true;
+        }
+
         // 4. Recessed input box hit containers -> focus borderless EditBox
         if (isLeft) {
-            if (ctx.activeSection == Section.SOCIAL && ctx.searchBox != null
-                    && vx >= ctx.searchBoxX && vx < ctx.searchBoxX + ctx.searchBoxW
+            if (ctx.activeSection == Section.SOCIAL && ctx.sidebarSearchOpen && ctx.searchBox != null && ctx.searchBox.visible
+                    && vx >= ctx.searchBoxX && vx < ctx.searchBoxX + ctx.searchBoxW - 18
                     && vy >= ctx.searchBoxY && vy < ctx.searchBoxY + ctx.searchBoxH) {
                 this.setFocused(ctx.searchBox);
                 ctx.searchBox.mouseClicked(vEvent, isDoubleClick);
                 return true;
             }
-            if (ctx.activeSection == Section.SOCIAL && ctx.socialMode == HubContext.SocialMode.DISCOVER && ctx.discoverBox != null
+            if (ctx.activeSection == Section.SOCIAL
+                    && (ctx.socialMode == HubContext.SocialMode.FRIENDS || ctx.socialMode == HubContext.SocialMode.DISCOVER)
+                    && ctx.discoverBox != null
                     && vx >= ctx.discoverBoxX && vx < ctx.discoverBoxX + ctx.discoverBoxW
                     && vy >= ctx.discoverBoxY && vy < ctx.discoverBoxY + ctx.discoverBoxH) {
                 this.setFocused(ctx.discoverBox);
@@ -1215,6 +1333,15 @@ public final class RiftHubScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (ctx.zoomSliderDragging) {
+            double ratio = Math.clamp(
+                    ctx.zoomDragStartRatio + (event.x() - ctx.zoomDragStartRawX) / Math.max(1.0, ctx.zoomDragRawTrackW),
+                    0.0, 1.0);
+            int span = Math.max(1, ctx.maxPhysicalScale - ctx.minPhysicalScale);
+            int targetScale = ctx.minPhysicalScale + (int) Math.round(ratio * span);
+            setPhysicalScale(targetScale);
+            return true;
+        }
         if (ctx.draggingScrollbarId != null) {
             double vy = event.y() / ctx.uiScaleFactor;
             for (HubContext.ScrollBarTrack track : ctx.scrollTracks) {
@@ -1249,6 +1376,11 @@ public final class RiftHubScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        if (ctx.zoomSliderDragging) {
+            ctx.zoomSliderDragging = false;
+            ctx.flashZoomHud();
+            return true;
+        }
         if (ctx.draggingScrollbarId != null) {
             ctx.draggingScrollbarId = null;
             return true;
@@ -1276,6 +1408,18 @@ public final class RiftHubScreen extends Screen {
         if (ctx.chatMessageMenu != null) ctx.closePopovers();
 
         // Scroll inside open popovers first
+        if (ctx.titlebarSearchOpen
+                && vx >= ctx.popoverX && vx < ctx.popoverX + ctx.popoverW
+                && vy >= ctx.popoverY && vy < ctx.popoverY + ctx.popoverH) {
+            ctx.titlebarSearchScroll = Math.max(0, ctx.titlebarSearchScroll + delta);
+            return true;
+        }
+        if (ctx.notificationsPopoverOpen
+                && vx >= ctx.popoverX && vx < ctx.popoverX + ctx.popoverW
+                && vy >= ctx.popoverY && vy < ctx.popoverY + ctx.popoverH) {
+            ctx.notificationsScroll = Math.max(0, ctx.notificationsScroll + delta);
+            return true;
+        }
         if (ctx.shareFriendPickerOpen
                 && vx >= ctx.popoverX && vx < ctx.popoverX + ctx.popoverW
                 && vy >= ctx.popoverY && vy < ctx.popoverY + ctx.popoverH) {
@@ -1308,10 +1452,10 @@ public final class RiftHubScreen extends Screen {
                         ctx.chatScroll = Math.clamp(ctx.chatScroll + delta, 0, ctx.chatMaxScroll);
                         ctx.chatPinnedToBottom = (ctx.chatMaxScroll - ctx.chatScroll) <= 6;
                     }
-                } else if (ctx.socialMode == HubContext.SocialMode.DISCOVER) {
+                } else if (ctx.socialMode == HubContext.SocialMode.FRIENDS || ctx.socialMode == HubContext.SocialMode.DISCOVER) {
                     ctx.discoverScroll = Math.max(0, ctx.discoverScroll + delta);
                 } else {
-                    ctx.profileScroll = Math.max(0, ctx.profileScroll + delta);
+                    ctx.profileScroll = Math.clamp(ctx.profileScroll + delta, 0, ctx.profileMaxScroll);
                 }
                 return true;
             }
@@ -1335,6 +1479,9 @@ public final class RiftHubScreen extends Screen {
         } else if (ctx.activeSection == Section.SCREENSHOTS && vx >= ctx.mainX && vx < ctx.mainX + ctx.mainW) {
             ctx.shotsScroll = Math.max(0, ctx.shotsScroll + delta);
             return true;
+        } else if (ctx.activeSection == Section.SETTINGS && vx >= ctx.settingsMainX && vx < ctx.settingsMainX + ctx.settingsMainW) {
+            ctx.settingsScroll = Math.max(0, ctx.settingsScroll + delta);
+            return true;
         }
         return super.mouseScrolled(vx, vy, scrollX, scrollY);
     }
@@ -1343,8 +1490,34 @@ public final class RiftHubScreen extends Screen {
     public boolean keyPressed(KeyEvent event) {
         int key = event.key();
 
-        // Independent Rift UI Zoom shortcuts + Cmd/Ctrl+F in-chat search
+        // Titlebar shortcuts: Cmd/Ctrl+K quick search, Cmd+[/] or Alt+Left/Right history, Zoom & Cmd/Ctrl+F
+        if (event.hasAltDown() && !event.hasControlDown() && !event.hasControlDownWithQuirk()) {
+            if (key == InputConstants.KEY_LEFT && ctx.goHistory(-1)) {
+                ctx.playClick();
+                return true;
+            }
+            if (key == InputConstants.KEY_RIGHT && ctx.goHistory(1)) {
+                ctx.playClick();
+                return true;
+            }
+        }
         if ((event.hasControlDownWithQuirk() || event.hasControlDown()) && !event.hasAltDown()) {
+            if (key == InputConstants.KEY_K) {
+                if (ctx.titlebarSearchOpen) {
+                    HubTitlebar.closeSearch(ctx);
+                } else {
+                    HubTitlebar.openSearch(ctx);
+                }
+                return true;
+            }
+            if (key == InputConstants.KEY_LBRACKET && ctx.goHistory(-1)) {
+                ctx.playClick();
+                return true;
+            }
+            if (key == InputConstants.KEY_RBRACKET && ctx.goHistory(1)) {
+                ctx.playClick();
+                return true;
+            }
             if (key == InputConstants.KEY_F
                     && ctx.activeSection == Section.SOCIAL
                     && ctx.socialMode == HubContext.SocialMode.CHAT
@@ -1370,7 +1543,29 @@ public final class RiftHubScreen extends Screen {
 
         // Confirm dialog keyboard support (Esc / Enter)
         if (ctx.confirmDialog != null) {
+            // Titlebar Quick Search keyboard navigation
+        if (ctx.titlebarSearchOpen) {
             if (event.isEscape()) {
+                HubTitlebar.closeSearch(ctx);
+                return true;
+            }
+            if (key == InputConstants.KEY_UP) {
+                HubTitlebar.moveSearchSelection(ctx, -1);
+                return true;
+            }
+            if (key == InputConstants.KEY_DOWN) {
+                HubTitlebar.moveSearchSelection(ctx, 1);
+                return true;
+            }
+            if (key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) {
+                ctx.playClick();
+                HubTitlebar.executeSelectedSearch(ctx);
+                return true;
+            }
+            return super.keyPressed(event);
+        }
+
+        if (event.isEscape()) {
                 ctx.confirmDialog = null;
                 return true;
             }
@@ -1385,7 +1580,29 @@ public final class RiftHubScreen extends Screen {
 
         // Profile Editor modal shortcuts (Esc / Enter)
         if (ctx.profileEditorOpen) {
+            // Titlebar Quick Search keyboard navigation
+        if (ctx.titlebarSearchOpen) {
             if (event.isEscape()) {
+                HubTitlebar.closeSearch(ctx);
+                return true;
+            }
+            if (key == InputConstants.KEY_UP) {
+                HubTitlebar.moveSearchSelection(ctx, -1);
+                return true;
+            }
+            if (key == InputConstants.KEY_DOWN) {
+                HubTitlebar.moveSearchSelection(ctx, 1);
+                return true;
+            }
+            if (key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) {
+                ctx.playClick();
+                HubTitlebar.executeSelectedSearch(ctx);
+                return true;
+            }
+            return super.keyPressed(event);
+        }
+
+        if (event.isEscape()) {
                 ctx.profileEditorOpen = false;
                 syncProfileEditorWidget();
                 return true;
@@ -1397,6 +1614,28 @@ public final class RiftHubScreen extends Screen {
                     ctx.ipc.updateMyProfile(ctx.editBioDraft.trim(), ctx.editBannerPreset, ctx.editPresenceDraft);
                     ctx.showNotice(Component.translatable("riftcompanion.profile.saved_notice").getString());
                 }
+                return true;
+            }
+            return super.keyPressed(event);
+        }
+
+        // Titlebar Quick Search keyboard navigation
+        if (ctx.titlebarSearchOpen) {
+            if (event.isEscape()) {
+                HubTitlebar.closeSearch(ctx);
+                return true;
+            }
+            if (key == InputConstants.KEY_UP) {
+                HubTitlebar.moveSearchSelection(ctx, -1);
+                return true;
+            }
+            if (key == InputConstants.KEY_DOWN) {
+                HubTitlebar.moveSearchSelection(ctx, 1);
+                return true;
+            }
+            if (key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) {
+                ctx.playClick();
+                HubTitlebar.executeSelectedSearch(ctx);
                 return true;
             }
             return super.keyPressed(event);
@@ -1433,8 +1672,27 @@ public final class RiftHubScreen extends Screen {
                 updateCaptionWidgetVisibility();
                 return true;
             }
+            if (ctx.activeSection == Section.SOCIAL && ctx.sidebarSearchOpen) {
+                ctx.sidebarSearchOpen = false;
+                ctx.friendSearchQuery = "";
+                ctx.friendsScroll = 0;
+                if (ctx.searchBox != null) {
+                    ctx.searchBox.setValue("");
+                    ctx.searchBox.visible = false;
+                    if (this.getFocused() == ctx.searchBox) this.setFocused(null);
+                }
+                return true;
+            }
             if (ctx.activeSection == Section.SOCIAL
                     && (ctx.socialMode == HubContext.SocialMode.MY_PROFILE || ctx.socialMode == HubContext.SocialMode.FRIEND_PROFILE)) {
+                if (ctx.wallPostComposerOpen) {
+                    ctx.wallPostComposerOpen = false;
+                    if (ctx.wallPostBox != null) {
+                        ctx.wallPostBox.visible = false;
+                        if (this.getFocused() == ctx.wallPostBox) this.setFocused(null);
+                    }
+                    return true;
+                }
                 if (ctx.editingPostId != null) {
                     ctx.editingPostId = null;
                     ctx.editPostDraft = "";
@@ -1455,7 +1713,8 @@ public final class RiftHubScreen extends Screen {
             }
         }
 
-        boolean editingText = (ctx.searchBox != null && ctx.searchBox.isFocused())
+        boolean editingText = (ctx.titlebarSearchBox != null && ctx.titlebarSearchBox.isFocused())
+                || (ctx.searchBox != null && ctx.searchBox.isFocused())
                 || (ctx.discoverBox != null && ctx.discoverBox.isFocused())
                 || (ctx.chatInputBox != null && ctx.chatInputBox.isFocused())
                 || (ctx.chatSearchBox != null && ctx.chatSearchBox.isFocused())

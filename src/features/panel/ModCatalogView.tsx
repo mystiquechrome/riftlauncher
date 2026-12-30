@@ -74,10 +74,6 @@ import {
   segmentTabClass,
 } from "@/shared/ui/ui";
 import {
-  CURSEFORGE_API_KEY_QUERY_KEY,
-  CurseForgeApiKeySetup,
-} from "@/features/panel/CurseForgeApiKeySetup";
-import {
   CatalogCategoryFilter,
   CatalogFilterLayout,
   CatalogFiltersButton,
@@ -355,14 +351,6 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
   const isCurseForge = catalogSource === "curseforge";
   const isPackKind = catalogKind !== "mod";
   const activeCategories = CATEGORIES_BY_KIND[catalogKind];
-
-  const { data: cfKeyStatus } = useQuery({
-    queryKey: CURSEFORGE_API_KEY_QUERY_KEY,
-    queryFn: riftApi.getCurseForgeApiKeyStatus,
-    enabled: isCurseForge,
-    staleTime: 60_000,
-  });
-  const cfReady = !isCurseForge || Boolean(cfKeyStatus?.configured);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const sortMenuRef = useRef<HTMLDivElement>(null);
@@ -787,7 +775,6 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
       sort,
     ],
     queryFn: () => executeCatalogSearch(0),
-    enabled: cfReady,
     staleTime: 1000 * 60 * 3,
     retry: 1,
   });
@@ -815,7 +802,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
   const canLoadMore = allHits.length < totalHits;
 
   const handleLoadMore = async () => {
-    if (loadingMore || !canLoadMore || !cfReady) return;
+    if (loadingMore || !canLoadMore) return;
     const requestedScope = searchScopeRef.current;
     setLoadingMore(true);
     try {
@@ -841,7 +828,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
       isCurseForge
         ? riftApi.getCurseForgeProject(selectedHit!.projectId)
         : riftApi.getModrinthProject(selectedHit!.projectId),
-    enabled: Boolean(selectedHit) && cfReady,
+    enabled: Boolean(selectedHit),
     staleTime: 1000 * 60 * 10,
   });
 
@@ -881,7 +868,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
             detailFilterVersion ? instance.mcVersion : null
           );
     },
-    enabled: Boolean(selectedHit) && cfReady,
+    enabled: Boolean(selectedHit),
     staleTime: 1000 * 60 * 5,
   });
 
@@ -1320,10 +1307,8 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
         </div>
       )}
 
-      {/* CURSEFORGE API KEY SETUP OR DETAIL SUB-VIEW */}
-      {isCurseForge && cfKeyStatus && !cfKeyStatus.configured ? (
-        <CurseForgeApiKeySetup />
-      ) : resolvingTarget ? (
+      {/* DETAIL SUB-VIEW */}
+      {resolvingTarget ? (
         <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 text-[12.5px] text-(color:--text-muted) view-enter">
           <Loader2 className="w-5 h-5 animate-spin text-(color:--text-muted)" />
           <span>{t("catalogLoading")}</span>
@@ -1626,7 +1611,7 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
               />
             }
           >
-            <ScrollArea className="flex-1 min-h-0" viewportClassName="pr-2.5" trackInset={5} fadeEdges>
+            <ScrollArea className="flex-1 min-h-0" viewportClassName="pr-3.5" trackInsetTop={6} trackInsetBottom={10} fadeEdges>
               {isSearching ? (
                 <div className="py-3 space-y-2 animate-pulse">
                   {[1, 2, 3, 4, 5, 6].map((n) => (
@@ -1890,6 +1875,26 @@ function ModrinthCatalogView({ instance, catalogKind }: ModCatalogViewProps & {
                 >
                   <MenuIcon.Package className="text-(color:--text-muted)" />
                   <span>{t("details")}</span>
+                </button>
+
+                <button
+                  role="menuitem"
+                  type="button"
+                  onClick={() => {
+                    setCatalogContextMenu(null);
+                    void (async () => {
+                      try {
+                        await navigator.clipboard.writeText(hit.title);
+                        pushToast(t("copied"));
+                      } catch {
+                        pushToast(t("failedToCopy"), "error");
+                      }
+                    })();
+                  }}
+                  className={MENU_ITEM}
+                >
+                  <MenuIcon.Copy className="text-(color:--text-muted)" />
+                  <span>{t("copyName")}</span>
                 </button>
 
                 <button

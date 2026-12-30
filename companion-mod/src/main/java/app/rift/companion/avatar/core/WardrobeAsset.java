@@ -22,6 +22,7 @@ public final class WardrobeAsset {
     private final String slot;
     private final BbModel model;
     private final AvatarManifest manifest;
+    private final AnimationGraph resolvedGraph;
     private final VanillaPartMask defaultVanillaMask;
     private final boolean builtIn;
     private final Path sourceFile;
@@ -43,9 +44,17 @@ public final class WardrobeAsset {
         this.id = id;
         this.displayName = displayName;
         this.kind = kind;
-        this.slot = slot;
+        // A single PetRoot group opts a raw Blockbench project into the floating pet
+        // preset. Explicit sidecars always win, including for downloaded cosmetics.
+        boolean usePetPreset = kind == Kind.COSMETIC && (manifest == null || manifest == AvatarManifest.EMPTY)
+                && model != null && model.roots().size() == 1
+                && "PetRoot".equalsIgnoreCase(model.roots().getFirst().name());
+        this.slot = usePetPreset ? "pet" : slot;
         this.model = model;
-        this.manifest = manifest != null ? manifest : AvatarManifest.EMPTY;
+        this.manifest = usePetPreset ? BuiltInPresets.PET_MANIFEST
+                : (manifest != null ? manifest : AvatarManifest.EMPTY);
+        AnimationGraph rawGraph = this.manifest.animationGraph() != null ? this.manifest.animationGraph() : AnimationGraph.EMPTY;
+        this.resolvedGraph = rawGraph.resolveForModel(model);
         this.defaultVanillaMask = computeDefaultVanillaMask(kind, model, this.manifest);
         this.builtIn = builtIn;
         this.sourceFile = sourceFile;
@@ -57,8 +66,10 @@ public final class WardrobeAsset {
     public String displayName() { return displayName; }
     public Kind kind() { return kind; }
     public String slot() { return slot; }
+    public boolean isPet() { return kind == Kind.COSMETIC && "pet".equalsIgnoreCase(slot); }
     public BbModel model() { return model; }
     public AvatarManifest manifest() { return manifest; }
+    public AnimationGraph resolvedGraph() { return resolvedGraph; }
     public VanillaPartMask defaultVanillaMask() { return defaultVanillaMask; }
     public boolean builtIn() { return builtIn; }
     public Path sourceFile() { return sourceFile; }

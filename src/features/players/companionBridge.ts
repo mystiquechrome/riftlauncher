@@ -4,8 +4,19 @@ import { listen } from "@tauri-apps/api/event";
 import { isTauriRuntime, riftApi } from "@/shared/api/rift";
 import { useLauncherStore } from "@/app/store";
 import { resolveBannerColor } from "@/features/players/demoArt";
-import { resolveRiftMediaUrl } from "@/features/players/backendApi";
-import { useSocialStore } from "@/features/players/socialStore";
+import {
+  resolveRiftMediaUrl,
+  riftBackendApi,
+  type LiveAvatarLoadout,
+  type SyncedRemoteAsset,
+  type WsServerEvent,
+} from "@/features/players/backendApi";
+import {
+  sendCompanionWsMessage,
+  subscribeCompanionEvents,
+  subscribeCompanionWsOpen,
+  useSocialStore,
+} from "@/features/players/socialStore";
 import type { Account, InstalledMod, Instance } from "@/shared/types";
 import type { PlayerPresence } from "@/features/players/types";
 
@@ -61,7 +72,39 @@ type CompanionClientMessage =
   | { type: "toggle_comment_like"; post_id: string; comment_id: string }
   | { type: "toggle_pack_like"; pack_id: string }
   | { type: "open_launcher_page"; section: string; target_id?: string | null }
-  | { type: "request_install_pack"; pack_id: string };
+  | { type: "request_install_pack"; pack_id: string }
+  | { type: "subscribe_nearby_uuids"; uuids: string[] }
+  | {
+      type: "sync_avatar_loadout";
+      avatar_id?: string | null;
+      avatar_url?: string | null;
+      avatar_sha256?: string | null;
+      cosmetic_ids?: string[];
+      remote_assets?: SyncedRemoteAsset[];
+      vanilla_mask_bits?: number | null;
+    }
+  | {
+      type: "upload_avatar_asset";
+      asset_id: string;
+      name: string;
+      kind: string;
+      slot: string;
+      sha256: string;
+      model_json: string;
+      manifest_json?: string | null;
+    }
+  | {
+      type: "play_emote";
+      emote_id: string;
+      tags?: string[];
+      looping?: boolean;
+      sync_phase?: boolean;
+      interactive?: boolean;
+      interact_label?: string | null;
+      interact_distance?: number;
+    }
+  | { type: "stop_emote" }
+  | { type: "interact_emote"; target_uuid: string };
 
 type CompanionBridgeEvent =
   | {
@@ -121,6 +164,11 @@ export function useCompanionBridge(
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
   const seenIncomingRequestIdsRef = useRef<Set<string>>(new Set());
   const initializedMessagesRef = useRef(false);
+  const lastSubscribedUuidsRef = useRef<string[]>([]);
+  const lastLoadoutPayloadRef = useRef<Record<string, unknown> | null>(null);
+  const uploadedBundlesByShaRef = useRef<
+    Map<string, { modelUrl: string; manifestUrl: string | null }>
+  >(new Map());
   const instancesRef = useRef(instances);
   const activeAccountRef = useRef(activeAccount);
 
@@ -382,10 +430,30 @@ export function useCompanionBridge(
           10
       ) / 10;
 
+      const socialNotifications = (social.notifications ?? [])
+        .slice(0, 25)
+        .map((n) => {
+          const actor = resolveAuthorMeta(n.actorId);
+          return {
+            id: n.id,
+            actor_id: n.actorId,
+            actor_name: actor.name,
+            actor_uuid: actor.uuid,
+            actor_avatar_url: actor.avatar,
+            kind: n.kind,
+            post_id: n.postId ?? null,
+            excerpt: n.excerpt ?? null,
+            read: Boolean(n.read),
+            created_at: n.createdAt,
+          };
+        });
+
       return JSON.stringify({
         type: "state_snapshot",
         // Older Companion builds default to lime when this field is absent.
         accent_color: "#e6e6e6",
+        theme: launcher.resolvedTheme,
+        window_transparency: launcher.windowTransparency,
         language: launcher.language,
         social_connected: social.connectionStatus === "connected",
         me: {
@@ -428,6 +496,7 @@ export function useCompanionBridge(
         pinned_messages: social.pinnedMessageByPeer,
         packs,
         posts: wallPosts,
+        social_notifications: socialNotifications,
       });
     };
 
@@ -562,6 +631,64 @@ export function useCompanionBridge(
     const unsubLauncher = useLauncherStore.subscribe(() => {
       if (connectedIdsRef.current.size > 0) {
         schedulePush();
+      }
+    });
+
+    const resolveLoadoutUrls = (loadout: LiveAvatarLoadout): LiveAvatarLoadout => ({
+      ...loadout,
+      avatarUrl: loadout.avatarUrl
+        ? resolveRiftMediaUrl(loadout.avatarUrl)
+        : loadout.avatarUrl,
+      remoteAssets: (loadout.remoteAssets ?? []).map((a) => ({
+        ...a,
+        modelUrl: resolveRiftMediaUrl(a.modelUrl),
+        manifestUrl: a.manifestUrl ? resolveRiftMediaUrl(a.manifestUrl) : null,
+      })),
+    });
+
+    const forwardWsEventToMod = (event: WsServerEvent) => {
+      if (connectedIdsRef.current.size === 0) return;
+      let normalized: WsServerEvent = event;
+      if (event.type === "companion:players_state") {
+        normalized = {
+          ...event,
+          payload: {
+            ...event.payload,
+            players: event.payload.players.map((p) => ({
+              ...p,
+              loadout: p.loadout ? resolveLoadoutUrls(p.loadout) : null,
+            })),
+          },
+        };
+      } else if (event.type === "companion:loadout_updated") {
+        normalized = {
+          ...event,
+          payload: {
+            ...event.payload,
+            loadout: resolveLoadoutUrls(event.payload.loadout),
+          },
+        };
+      }
+      void invoke("companion_send_toast", {
+        instanceId: null,
+        toastJson: JSON.stringify(normalized),
+      }).catch(() => {});
+    };
+
+    const unsubCompanionEvents = subscribeCompanionEvents(forwardWsEventToMod);
+
+    const unsubCompanionWsOpen = subscribeCompanionWsOpen(() => {
+      if (connectedIdsRef.current.size === 0) return;
+      if (lastLoadoutPayloadRef.current) {
+        sendCompanionWsMessage(
+          "companion:loadout_update",
+          lastLoadoutPayloadRef.current
+        );
+      }
+      if (lastSubscribedUuidsRef.current.length > 0) {
+        sendCompanionWsMessage("companion:subscribe_uuids", {
+          uuids: lastSubscribedUuidsRef.current,
+        });
       }
     });
 
@@ -768,7 +895,13 @@ export function useCompanionBridge(
               break;
             }
             case "open_launcher_page": {
-              if (msg.section === "skins") {
+              if (msg.section === "mark_notifications_read") {
+                if (msg.target_id) {
+                  social.markSocialNotificationsRead([msg.target_id]);
+                } else {
+                  social.markSocialNotificationsRead();
+                }
+              } else if (msg.section === "skins") {
                 launcher.setPanelMode("skins");
               } else if (msg.section === "screenshots") {
                 launcher.setPanelMode("screenshots");
@@ -788,6 +921,101 @@ export function useCompanionBridge(
             case "request_install_pack": {
               launcher.setPanelMode("players");
               social.openPackDetail(msg.pack_id);
+              break;
+            }
+            case "subscribe_nearby_uuids": {
+              const uuids = Array.isArray(msg.uuids) ? msg.uuids.slice(0, 256) : [];
+              lastSubscribedUuidsRef.current = uuids;
+              sendCompanionWsMessage("companion:subscribe_uuids", { uuids });
+              break;
+            }
+            case "sync_avatar_loadout": {
+              const wsPayload: Record<string, unknown> = {
+                avatarId: msg.avatar_id ?? null,
+                avatarUrl: msg.avatar_url ?? null,
+                avatarSha256: msg.avatar_sha256 ?? null,
+                cosmeticIds: msg.cosmetic_ids ?? [],
+                remoteAssets: msg.remote_assets ?? [],
+                vanillaMaskBits: msg.vanilla_mask_bits ?? null,
+              };
+              lastLoadoutPayloadRef.current = wsPayload;
+              sendCompanionWsMessage("companion:loadout_update", wsPayload);
+              break;
+            }
+            case "upload_avatar_asset": {
+              const token = social.authToken;
+              if (!token || !msg.sha256 || !msg.model_json) break;
+              const cached = uploadedBundlesByShaRef.current.get(msg.sha256);
+              if (cached) {
+                void invoke("companion_send_toast", {
+                  instanceId: payload.instance_id,
+                  toastJson: JSON.stringify({
+                    type: "companion:asset_uploaded",
+                    payload: {
+                      assetId: msg.asset_id,
+                      sha256: msg.sha256,
+                      modelUrl: cached.modelUrl,
+                      manifestUrl: cached.manifestUrl,
+                    },
+                  }),
+                }).catch(() => {});
+                break;
+              }
+              void riftBackendApi
+                .uploadCompanionAvatarBundle(
+                  token,
+                  msg.model_json,
+                  msg.manifest_json ?? null
+                )
+                .then((res) => {
+                  const fullModelUrl = resolveRiftMediaUrl(res.modelUrl);
+                  const fullManifestUrl = res.manifestUrl
+                    ? resolveRiftMediaUrl(res.manifestUrl)
+                    : null;
+                  uploadedBundlesByShaRef.current.set(msg.sha256, {
+                    modelUrl: fullModelUrl,
+                    manifestUrl: fullManifestUrl,
+                  });
+                  void invoke("companion_send_toast", {
+                    instanceId: payload.instance_id,
+                    toastJson: JSON.stringify({
+                      type: "companion:asset_uploaded",
+                      payload: {
+                        assetId: msg.asset_id,
+                        sha256: res.sha256 || msg.sha256,
+                        modelUrl: fullModelUrl,
+                        manifestUrl: fullManifestUrl,
+                      },
+                    }),
+                  }).catch(() => {});
+                })
+                .catch(() => {
+                  // Offline or S3 unconfigured — built-in presets & emotes still sync over WS
+                });
+              break;
+            }
+            case "play_emote": {
+              if (!msg.emote_id) break;
+              sendCompanionWsMessage("companion:emote_play", {
+                emoteId: msg.emote_id,
+                tags: msg.tags ?? [],
+                looping: Boolean(msg.looping),
+                syncPhase: Boolean(msg.sync_phase),
+                interactive: Boolean(msg.interactive),
+                interactLabel: msg.interact_label ?? null,
+                interactDistance: msg.interact_distance ?? 1.35,
+              });
+              break;
+            }
+            case "stop_emote": {
+              sendCompanionWsMessage("companion:emote_stop", {});
+              break;
+            }
+            case "interact_emote": {
+              if (!msg.target_uuid) break;
+              sendCompanionWsMessage("companion:emote_interact", {
+                targetUuid: msg.target_uuid,
+              });
               break;
             }
           }
@@ -811,6 +1039,8 @@ export function useCompanionBridge(
       if (pushTimer !== null) window.clearTimeout(pushTimer);
       unsubSocial();
       unsubLauncher();
+      unsubCompanionEvents();
+      unsubCompanionWsOpen();
       void unlistenPromise.then((fn) => fn());
     };
   }, []);

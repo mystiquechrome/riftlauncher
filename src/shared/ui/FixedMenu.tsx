@@ -7,7 +7,7 @@ type MenuOrigin =
   | {
       anchorRef: RefObject<HTMLElement | null>;
       point?: never;
-      align?: "left" | "right";
+      align?: "left" | "right" | "center";
       preferAbove?: boolean;
     };
 
@@ -55,9 +55,18 @@ export function FixedMenu({
       const height = menu.offsetHeight;
       let left = x ?? margin;
       let top = y ?? margin;
+      let originX = left;
+      let originY = top;
       if (anchor) {
         const rect = getFixedAnchorRect(anchor);
-        left = align === "right" ? rect.right - width : rect.left;
+        originX = rect.left + rect.width / 2;
+        originY = rect.top + rect.height / 2;
+        left =
+          align === "right"
+            ? rect.right - width
+            : align === "center"
+              ? rect.left + (rect.width - width) / 2
+              : rect.left;
         const below = viewport.height - rect.bottom - gap - margin;
         const above = rect.top - gap - margin;
         const openAbove = preferAbove
@@ -67,8 +76,14 @@ export function FixedMenu({
           ? rect.top - gap - height
           : rect.bottom + gap;
       }
-      menu.style.left = `${fit(left, width, viewport.width)}px`;
-      menu.style.top = `${fit(top, height, viewport.height)}px`;
+      left = fit(left, width, viewport.width);
+      top = fit(top, height, viewport.height);
+      menu.style.left = `${left}px`;
+      menu.style.top = `${top}px`;
+      // Grow from the trigger even if the menu flips above it or hits a window edge.
+      const ox = Math.max(0, Math.min(width, originX - left));
+      const oy = Math.max(0, Math.min(height, originY - top));
+      menu.style.transformOrigin = `${ox}px ${oy}px`;
     };
 
     position();

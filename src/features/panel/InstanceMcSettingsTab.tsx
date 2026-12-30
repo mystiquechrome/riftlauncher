@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight,
+  Check,
+  ChevronUp,
   Download,
   RefreshCw,
   SlidersHorizontal,
@@ -18,17 +21,30 @@ import type {
 import { useLauncherStore, useT } from "@/app/store";
 import { MinecraftSettingsEditor } from "@/features/panel/MinecraftSettingsEditor";
 import { serializeInstanceMcOptionsWrite } from "@/features/panel/instanceMcOptionsWriteQueue";
-import { SEGMENT_TRACK, SURFACE_CARD, segmentTabClass } from "@/shared/ui/ui";
+import { FixedMenu } from "@/shared/ui/FixedMenu";
+import { MENU_ITEM } from "@/shared/ui/ui";
 
 interface InstanceMcSettingsTabProps {
   instance: Instance;
+  displayName?: string;
+  titleId?: string;
+  onClose?: () => void;
 }
 
-export function InstanceMcSettingsTab({ instance }: InstanceMcSettingsTabProps) {
+export function InstanceMcSettingsTab({
+  instance,
+  displayName,
+  titleId,
+  onClose,
+}: InstanceMcSettingsTabProps) {
   const { t } = useT();
   const openGameSettings = useLauncherStore((s) => s.openGameSettings);
   const pushToast = useLauncherStore((s) => s.pushToast);
   const queryClient = useQueryClient();
+
+  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
+  const presetBtnRef = useRef<HTMLButtonElement>(null);
+  const presetMenuRef = useRef<HTMLDivElement>(null);
 
   const { data: globalPreset } = useQuery({
     queryKey: ["global-mc-options"],
@@ -128,6 +144,42 @@ export function InstanceMcSettingsTab({ instance }: InstanceMcSettingsTabProps) 
     };
   }, [flushUpdates]);
 
+  // Close preset popover on outside pointerdown or Escape (window capture beats modal Escape)
+  useEffect(() => {
+    if (!presetMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        presetBtnRef.current?.contains(target) ||
+        presetMenuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setPresetMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        setPresetMenuOpen(false);
+        presetBtnRef.current?.focus();
+      }
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [presetMenuOpen]);
+
+  const flushNow = useCallback(() => {
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    void flushUpdates();
+  }, [flushUpdates]);
+
   const modeMutation = useMutation({
     mutationFn: (mode: McOptionsMode) =>
       serializeInstanceMcOptionsWrite(instance.id, () =>
@@ -189,10 +241,9 @@ export function InstanceMcSettingsTab({ instance }: InstanceMcSettingsTabProps) 
       queryClient.setQueryData<InstanceMcOptionsState>(
         ["instance-mc-options", instance.id],
         (prev) => {
-          const baseOptions =
-            isManagedByGlobal
-              ? { ...(prev?.options ?? {}), ...globalOptions }
-              : { ...(prev?.options ?? {}) };
+          const baseOptions = isManagedByGlobal
+            ? { ...(prev?.options ?? {}), ...globalOptions }
+            : { ...(prev?.options ?? {}) };
           baseOptions[key] = value;
           return {
             instanceId: instance.id,
@@ -205,7 +256,6 @@ export function InstanceMcSettingsTab({ instance }: InstanceMcSettingsTabProps) 
       );
 
       if (isManagedByGlobal) {
-        // Persist all currently synced global keys alongside the user's custom edit
         pendingUpdatesRef.current = {
           ...globalOptions,
           ...pendingUpdatesRef.current,
@@ -273,24 +323,28 @@ export function InstanceMcSettingsTab({ instance }: InstanceMcSettingsTabProps) 
   const modeChoices: Array<{
     id: McOptionsMode;
     label: string;
+    shortLabel: string;
     desc: string;
     icon: typeof RefreshCw;
   }> = [
     {
       id: "sync",
       label: t("mcSettingsModeSync"),
+      shortLabel: t("mcSettingsModeSyncShort"),
       desc: t("mcSettingsModeSyncDesc"),
       icon: RefreshCw,
     },
     {
       id: "once",
       label: t("mcSettingsModeOnce"),
+      shortLabel: t("mcSettingsModeOnceShort"),
       desc: t("mcSettingsModeOnceDesc"),
       icon: Sparkles,
     },
     {
       id: "off",
       label: t("mcSettingsModeOff"),
+      shortLabel: t("mcSettingsModeOffShort"),
       desc: t("mcSettingsModeOffDesc"),
       icon: SlidersHorizontal,
     },
@@ -301,136 +355,181 @@ export function InstanceMcSettingsTab({ instance }: InstanceMcSettingsTabProps) 
 
   const instanceOptionsCount = Object.keys(currentOptions).length;
 
-  const modeControlCard = (
-    <div className={`${SURFACE_CARD} p-3 space-y-2.5 shrink-0`}>
-      <div
-        data-smooth-reflow="flex"
-        className="flex flex-col items-center gap-2.5 @[1000px]:flex-row @[1000px]:items-center @[1000px]:justify-between"
-      >
-        {/* 3-way segmented mode selector */}
-        <div className={`${SEGMENT_TRACK} flex-wrap justify-center max-w-full`}>
-          {modeChoices.map((choice) => {
-            const Icon = choice.icon;
-            const active = currentMode === choice.id;
-            return (
-              <button
-                key={choice.id}
-                type="button"
-                disabled={modeMutation.isPending}
-                title={choice.label}
-                onClick={() => {
-                  if (choice.id !== currentMode) {
-                    if (flushTimerRef.current !== null) {
-                      window.clearTimeout(flushTimerRef.current);
-                      flushTimerRef.current = null;
-                    }
-                    void flushUpdates();
-                    modeMutation.mutate(choice.id);
-                  }
-                }}
-                className={`${segmentTabClass(active)} disabled:opacity-50`}
-              >
-                <Icon
-                  className={`w-3 h-3 shrink-0 ${
-                    active ? "text-accent-text" : "opacity-60"
-                  }`}
-                />
-                <span>{choice.label}</span>
-              </button>
-            );
-          })}
+  const presetFooterTrigger = (
+    <button
+      ref={presetBtnRef}
+      type="button"
+      onClick={() => setPresetMenuOpen((v) => !v)}
+      aria-expanded={presetMenuOpen}
+      aria-haspopup="dialog"
+      className={`w-full px-2.5 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+        presetMenuOpen
+          ? "bg-(--bg-selected) border-(--border-default)"
+          : "bg-(--bg-control) hover:bg-(--bg-selected) border-(--border-subtle) hover:border-(--border-default)"
+      }`}
+    >
+      <div className="min-w-0">
+        <div className="text-[10.5px] leading-none text-(color:--text-muted)">
+          {t("mcSettingsPresetLabel")}
         </div>
-
-        {/* Quick preset actions */}
-        <div className="flex flex-wrap items-center justify-center @[1000px]:justify-end gap-1.5">
-          {globalCount > 0 && currentMode !== "sync" && (
-            <button
-              type="button"
-              disabled={applyGlobalNowMutation.isPending}
-              onClick={() => {
-                if (flushTimerRef.current !== null) {
-                  window.clearTimeout(flushTimerRef.current);
-                  flushTimerRef.current = null;
-                }
-                void flushUpdates();
-                applyGlobalNowMutation.mutate();
-              }}
-              className="h-7 px-2.5 rounded-lg bg-accent/15 hover:bg-accent/25 border border-accent/30 text-[11.5px] font-medium text-accent-text flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <Download className="w-3 h-3" />
-              <span>
-                {currentMode === "once"
-                  ? t("mcSettingsReapplyPreset")
-                  : t("mcSettingsApplyNow")}
-              </span>
-            </button>
-          )}
-
-          {fileExists && instanceOptionsCount > 0 && (
-            <button
-              type="button"
-              disabled={saveToGlobalMutation.isPending}
-              onClick={() => {
-                if (flushTimerRef.current !== null) {
-                  window.clearTimeout(flushTimerRef.current);
-                  flushTimerRef.current = null;
-                }
-                void flushUpdates();
-                saveToGlobalMutation.mutate();
-              }}
-              className="h-7 px-2.5 rounded-lg bg-ink/[0.045] hover:bg-ink/[0.095] border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <Upload className="w-3 h-3" />
-              <span>{t("mcSettingsSaveToGlobal")}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={openGameSettings}
-            className="h-7 pl-2.5 pr-2 rounded-lg bg-ink/[0.045] hover:bg-ink/[0.095] border border-(--border-subtle) text-[11.5px] leading-none text-(color:--text-secondary) hover:text-(color:--text-primary) inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
-          >
-            <span>{t("mcSettingsEditGlobal")}</span>
-            {globalCount > 0 && (
-              <span className="font-mono text-[10.5px] text-accent-text/90">
-                ({globalCount})
-              </span>
-            )}
-            <ArrowUpRight className="w-3 h-3 opacity-65 shrink-0" />
-          </button>
-        </div>
-      </div>
-
-      <div
-        data-smooth-reflow="flex"
-        className="flex flex-col items-center text-center @[1000px]:flex-row @[1000px]:items-center @[1000px]:justify-between @[1000px]:text-left gap-2 text-[11px] text-(color:--text-muted) leading-snug"
-      >
-        <span>{activeModeMeta.desc}</span>
-        {currentMode === "sync" && globalCount > 0 && (
-          <span className="hidden @[600px]:inline-flex items-center gap-1.5 text-accent-text/85 shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-tone-success" />
-            <span>
-              {globalCount} {t("mcSettingsSidebarCount")}
+        <div className="mt-1 flex items-center gap-1.5 min-w-0 text-[12px] font-medium text-(color:--text-primary)">
+          <span
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+              currentMode === "sync"
+                ? "bg-tone-success"
+                : currentMode === "once"
+                  ? "bg-accent-text"
+                  : "bg-ink/30"
+            }`}
+          />
+          <span className="truncate">{activeModeMeta.shortLabel}</span>
+          {currentMode === "sync" && globalCount > 0 && (
+            <span className="text-[10.5px] font-mono tabular-nums text-(color:--text-muted) shrink-0">
+              {globalCount}
             </span>
-          </span>
-        )}
+          )}
+        </div>
       </div>
-    </div>
+
+      <ChevronUp
+        className={`w-3.5 h-3.5 text-(color:--text-muted) shrink-0 transition-transform ${
+          presetMenuOpen ? "rotate-180" : ""
+        }`}
+      />
+    </button>
   );
 
   return (
     <div className="h-full flex flex-col min-h-0">
-      {/* Per-instance Minecraft settings & keybinds editor */}
       <MinecraftSettingsEditor
         scope="instance"
         options={currentOptions}
         globalPresetOptions={globalOptions}
         instanceMode={currentMode}
         fileExists={fileExists}
-        topSlot={modeControlCard}
+        sidebarTitle={t("mcSettingsTabGame")}
+        titleId={titleId}
+        contextLabel={displayName ?? instance.name}
+        sidebarFooter={presetFooterTrigger}
+        onClose={onClose}
         onSetOption={handleSetOption}
         onRemoveOption={handleRemoveOption}
       />
+
+      {presetMenuOpen &&
+        createPortal(
+          <FixedMenu
+            ref={presetMenuRef}
+            anchorRef={presetBtnRef}
+            align="left"
+            preferAbove
+            role="dialog"
+            className="z-[60] w-[280px] p-1.5 space-y-1.5"
+          >
+            <div className="space-y-0.5">
+              {modeChoices.map((choice) => {
+                const Icon = choice.icon;
+                const active = currentMode === choice.id;
+                return (
+                  <button
+                    key={choice.id}
+                    type="button"
+                    disabled={modeMutation.isPending}
+                    onClick={() => {
+                      setPresetMenuOpen(false);
+                      if (choice.id !== currentMode) {
+                        flushNow();
+                        modeMutation.mutate(choice.id);
+                      }
+                    }}
+                    className={`w-full px-2.5 py-2 rounded-lg text-left flex items-start gap-2.5 transition-colors cursor-pointer disabled:opacity-50 ${
+                      active
+                        ? "bg-(--bg-selected) text-(color:--text-primary)"
+                        : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
+                    }`}
+                  >
+                    <Icon
+                      className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
+                        active ? "text-accent-text" : "opacity-60"
+                      }`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12.5px] font-medium leading-tight">
+                          {choice.label}
+                        </span>
+                        {active && (
+                          <Check className="w-3.5 h-3.5 text-accent-text shrink-0" />
+                        )}
+                      </div>
+                      <div className="text-[11px] text-(color:--text-muted) leading-snug mt-0.5">
+                        {choice.desc}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="border-t border-(--border-subtle) pt-1 space-y-0.5">
+              {globalCount > 0 && currentMode !== "sync" && (
+                <button
+                  type="button"
+                  disabled={applyGlobalNowMutation.isPending}
+                  onClick={() => {
+                    setPresetMenuOpen(false);
+                    flushNow();
+                    applyGlobalNowMutation.mutate();
+                  }}
+                  className={MENU_ITEM}
+                >
+                  <Download className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
+                  <span className="truncate">
+                    {currentMode === "once"
+                      ? t("mcSettingsReapplyPreset")
+                      : t("mcSettingsApplyNow")}
+                  </span>
+                </button>
+              )}
+
+              {fileExists && instanceOptionsCount > 0 && (
+                <button
+                  type="button"
+                  disabled={saveToGlobalMutation.isPending}
+                  onClick={() => {
+                    setPresetMenuOpen(false);
+                    flushNow();
+                    saveToGlobalMutation.mutate();
+                  }}
+                  className={MENU_ITEM}
+                >
+                  <Upload className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
+                  <span className="truncate">{t("mcSettingsSaveToGlobal")}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPresetMenuOpen(false);
+                  openGameSettings();
+                }}
+                className={MENU_ITEM}
+              >
+                <ArrowUpRight className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
+                <span className="truncate flex-1">
+                  {t("mcSettingsEditGlobal")}
+                </span>
+                {globalCount > 0 && (
+                  <span className="font-mono text-[11px] text-(color:--text-muted) tabular-nums shrink-0">
+                    {globalCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          </FixedMenu>,
+          document.body
+        )}
     </div>
   );
 }

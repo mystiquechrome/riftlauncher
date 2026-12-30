@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,6 +10,7 @@ import {
   type DragEvent,
   type MouseEvent,
 } from "react";
+import { DIALOG_EXIT_MS, prefersReducedMotion } from "@/shared/motion";
 import { createPortal } from "react-dom";
 import { useLauncherStore, useT } from "@/app/store";
 import { getCssZoomFactor } from "@/shared/zoom";
@@ -44,6 +46,7 @@ import { processUploadedImage } from "@/features/players/demoArt";
 import type {
   MediaVideo,
   SharedModpack,
+  WallPost,
   WallPostImage,
 } from "@/features/players/types";
 import {
@@ -55,7 +58,6 @@ import {
 import type { WallPostText } from "@/features/players/wallPostText";
 
 const MAX_POST_IMAGES = 4;
-const EXIT_DURATION_MS = 215;
 const ATTACHMENT_EXIT_MS = 240;
 
 interface StagedImage extends WallPostImage {
@@ -74,7 +76,7 @@ const EMOJI_PICKER_LIST = [
   "⚔️", "⛏️", "💎", "🛡️", "🏹", "🧱", "🌲", "📦",
 ];
 
-type ComposerPhase = "closed" | "entering" | "open" | "closing" | "publishing";
+type ComposerPhase = "closed" | "open" | "closing" | "publishing";
 type ActivePopover = "attach" | "packs" | "emoji" | null;
 
 export interface WallPostComposerPayload {
@@ -83,6 +85,7 @@ export interface WallPostComposerPayload {
   images: WallPostImage[];
   videos: MediaVideo[];
   attachedPackId: string | null;
+  repostOfId?: string | null;
 }
 
 interface WallPostComposerProps {
@@ -96,13 +99,7 @@ interface WallPostComposerProps {
   packs: SharedModpack[];
   authToken: string | null;
   isMac: boolean;
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
+  quotedPost?: WallPost | null;
 }
 
 function formatFileSizeMb(bytes: number): string {
@@ -250,6 +247,7 @@ export function WallPostComposer({
   packs,
   authToken,
   isMac,
+  quotedPost = null,
 }: WallPostComposerProps) {
   const { t, lang } = useT();
   const pushToast = useLauncherStore((s) => s.pushToast);
@@ -288,8 +286,6 @@ export function WallPostComposer({
   const closingReasonRef = useRef<"cancel" | "publish">("cancel");
   const pendingResetAfterPublishRef = useRef(false);
   const exitTimerRef = useRef<number | null>(null);
-  const enterRaf1Ref = useRef<number | null>(null);
-  const enterRaf2Ref = useRef<number | null>(null);
 
   const activeImages = useMemo(
     () => postImages.filter((img) => !img.removing),
@@ -331,14 +327,6 @@ export function WallPostComposer({
       window.clearTimeout(exitTimerRef.current);
       exitTimerRef.current = null;
     }
-    if (enterRaf1Ref.current !== null) {
-      window.cancelAnimationFrame(enterRaf1Ref.current);
-      enterRaf1Ref.current = null;
-    }
-    if (enterRaf2Ref.current !== null) {
-      window.cancelAnimationFrame(enterRaf2Ref.current);
-      enterRaf2Ref.current = null;
-    }
     if (caretScrollRafRef.current !== null) {
       window.cancelAnimationFrame(caretScrollRafRef.current);
       caretScrollRafRef.current = null;
@@ -354,7 +342,7 @@ export function WallPostComposer({
   );
 
   // Reset cleanly when switching profiles
-  useEffect(() => {
+  useLayoutEffect(() => {
     cancelAnimationTimers();
     closingReasonRef.current = "cancel";
     setDragOver(false);
@@ -376,8 +364,7 @@ export function WallPostComposer({
     onDraftChange?.(hasDraft);
   }, [hasDraft, onDraftChange]);
 
-  // Drive silky mount / open / exit transitions
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open) {
       cancelAnimationTimers();
       if (pendingResetAfterPublishRef.current) {
@@ -388,24 +375,7 @@ export function WallPostComposer({
       setDragOver(false);
       dragDepthRef.current = 0;
 
-      if (prefersReducedMotion()) {
-        setPhase("open");
-        enterRaf1Ref.current = window.requestAnimationFrame(() => {
-          enterRaf1Ref.current = null;
-          editorRef.current?.focusEnd();
-        });
-        return;
-      }
-
-      setPhase("entering");
-      enterRaf1Ref.current = window.requestAnimationFrame(() => {
-        enterRaf1Ref.current = null;
-        editorRef.current?.focusEnd();
-        enterRaf2Ref.current = window.requestAnimationFrame(() => {
-          enterRaf2Ref.current = null;
-          setPhase("open");
-        });
-      });
+      setPhase("open");
       return;
     }
 
@@ -419,12 +389,16 @@ export function WallPostComposer({
     });
   }, [open, cancelAnimationTimers, clearDraft]);
 
+  useLayoutEffect(() => {
+    if (phase === "open") editorRef.current?.focusEnd();
+  }, [phase]);
+
   useEffect(() => {
     if (phase !== "closing" && phase !== "publishing") return;
     if (exitTimerRef.current !== null) {
       window.clearTimeout(exitTimerRef.current);
     }
-    const delay = prefersReducedMotion() ? 0 : EXIT_DURATION_MS;
+    const delay = prefersReducedMotion() ? 0 : DIALOG_EXIT_MS;
     exitTimerRef.current = window.setTimeout(() => {
       exitTimerRef.current = null;
       if (pendingResetAfterPublishRef.current) {
@@ -839,7 +813,8 @@ export function WallPostComposer({
       postDraft.text.trim() ||
         activeImages.length > 0 ||
         activeVideos.length > 0 ||
-        postPackId
+        postPackId ||
+        quotedPost
     );
 
   const handlePublish = () => {
@@ -858,6 +833,7 @@ export function WallPostComposer({
         sizeBytes,
       })),
       attachedPackId: postPackId,
+      repostOfId: quotedPost?.id ?? null,
     });
     onClose();
   };
@@ -1175,6 +1151,24 @@ export function WallPostComposer({
                     )}
                   </div>
                 </div>
+
+                {/* Quoted post preview */}
+                {quotedPost && (
+                  <div className="mt-2.5 rounded-xl bg-(--bg-recessed)/80 border border-(--border-subtle) px-3 py-2 text-left">
+                    <div className="text-[11px] font-medium text-(color:--text-muted)">
+                      {t("postQuoteTitle")}
+                    </div>
+                    {quotedPost.text.trim() ? (
+                      <p className="mt-1 text-[12.5px] leading-snug text-(color:--text-primary)/90 line-clamp-3 break-words">
+                        {quotedPost.text}
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-[12px] text-(color:--text-muted)">
+                        {t("playersWallSharedPost")}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {/* Staged modpack card */}
                 <div
@@ -1519,9 +1513,9 @@ export function WallPostComposer({
           ) : (
             <ScrollArea
               className="max-h-[212px]"
-              viewportClassName="max-h-[212px]"
+              viewportClassName="max-h-[212px] pr-2"
               contentClassName="space-y-0.5"
-              trackInset={3}
+              trackInset={6}
             >
               {attachablePacks.map((pack) => {
                 const selected = postPackId === pack.id;

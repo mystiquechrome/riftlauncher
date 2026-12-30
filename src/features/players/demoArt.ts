@@ -4,7 +4,22 @@
  * crisp pixelated aesthetics and zero broken image links.
  */
 
-import { buildBannerGradient } from "@/shared/color";
+import { useEffect, useState } from "react";
+import {
+  buildBannerGradient,
+  extractAvatarPaletteFromImage,
+  getCachedAvatarPalette,
+  normalizeHexColor,
+  type AvatarColorPair,
+} from "@/shared/color";
+import {
+  findInstanceBannerPreset,
+  INSTANCE_BANNER_PRESETS,
+  resolveAdaptiveBannerGradient,
+  resolveInstanceBannerPresetGradient,
+  type InstanceBannerPreset,
+} from "@/shared/ui/instanceBanner";
+import type { ResolvedTheme } from "@/shared/types";
 
 function toSvgDataUrl(svg: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.trim())}`;
@@ -406,101 +421,199 @@ export function buildColorAvatarUrl(color: string, username: string): string {
 </svg>`);
 }
 
-export interface BannerPresetOption {
-  id: string;
-  labelEn: string;
-  labelRu: string;
-  color: string;
-}
+export type BannerPresetOption = InstanceBannerPreset;
 
 export const DEFAULT_BANNER_PRESET = "auto";
 
-export const BANNER_PRESETS: BannerPresetOption[] = [
-  {
-    id: "forest",
-    labelEn: "pine",
-    labelRu: "хвоя",
-    color: "#3d6b4f",
-  },
-  {
-    id: "skyforge",
-    labelEn: "ocean",
-    labelRu: "океан",
-    color: "#336699",
-  },
-  {
-    id: "amethyst",
-    labelEn: "amethyst",
-    labelRu: "аметист",
-    color: "#634ea3",
-  },
-  {
-    id: "cherry",
-    labelEn: "berry",
-    labelRu: "ягода",
-    color: "#9c4a74",
-  },
-  {
-    id: "brass",
-    labelEn: "amber",
-    labelRu: "янтарь",
-    color: "#a86234",
-  },
-  {
-    id: "slate",
-    labelEn: "graphite",
-    labelRu: "графит",
-    color: "#3f444f",
-  },
-];
+export const BANNER_PRESETS: readonly BannerPresetOption[] =
+  INSTANCE_BANNER_PRESETS;
 
-const LEGACY_BANNER_COLORS: Record<string, string> = {
-  lantern: "#a87934",
+const LEGACY_BANNER_COLOR_FALLBACKS: Record<string, string> = {
+  cherry: "#b05b84",
+  slate: "#545d6e",
 };
 
+const DEFAULT_PROFILE_PALETTE: AvatarColorPair = {
+  primary: BANNER_PRESETS[0].color,
+  secondary: null,
+};
+
+function normalizeProfileImageUrl(
+  url: string | null | undefined
+): string | null {
+  if (!url) return null;
+  if (url.startsWith("http://textures.minecraft.net/")) {
+    return `https://${url.slice("http://".length)}`;
+  }
+  return url;
+}
+
+function toAvatarPalette(
+  accentOrPalette: string | AvatarColorPair | null | undefined
+): AvatarColorPair {
+  if (!accentOrPalette) return DEFAULT_PROFILE_PALETTE;
+  if (typeof accentOrPalette === "string") {
+    const norm = normalizeHexColor(accentOrPalette);
+    return norm
+      ? { primary: norm, secondary: null }
+      : DEFAULT_PROFILE_PALETTE;
+  }
+  const normPrimary = normalizeHexColor(accentOrPalette.primary);
+  if (!normPrimary) return DEFAULT_PROFILE_PALETTE;
+  const normSecondary = accentOrPalette.secondary
+    ? normalizeHexColor(accentOrPalette.secondary)
+    : null;
+  return { primary: normPrimary, secondary: normSecondary };
+}
+
 /**
- * Returns true when the banner should derive its gradient from the player's skin accent.
- * Legacy untouched DB default ("pine") is also treated as auto skin accent.
+ * Returns true when the banner should derive its gradient from the player's avatar/skin.
+ * Legacy untouched DB default ("pine") is also treated as auto accent.
  */
 export function isAutoBannerPreset(bannerPreset: string | undefined): boolean {
   if (!bannerPreset) return true;
   const trimmed = bannerPreset.trim().toLowerCase();
-  return trimmed === "" || trimmed === "auto" || trimmed === "skin" || trimmed === "pine";
+  return (
+    trimmed === "" ||
+    trimmed === "auto" ||
+    trimmed === "skin" ||
+    trimmed === "pine"
+  );
+}
+
+export function findProfileBannerPreset(
+  bannerPreset: string | undefined
+): BannerPresetOption | null {
+  if (!bannerPreset || isAutoBannerPreset(bannerPreset)) return null;
+  return findInstanceBannerPreset(bannerPreset);
 }
 
 export function resolveBannerColor(
   bannerPreset: string | undefined,
-  skinAccentColor?: string | null
+  accentOrPalette?: string | AvatarColorPair | null
 ): string {
+  const palette = toAvatarPalette(accentOrPalette);
   if (isAutoBannerPreset(bannerPreset)) {
-    return skinAccentColor || BANNER_PRESETS[0].color;
+    return palette.primary;
   }
-  const trimmed = bannerPreset!.trim();
-  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
-    return trimmed.toLowerCase();
-  }
-  const preset = BANNER_PRESETS.find((b) => b.id === trimmed);
+  const trimmed = bannerPreset!.trim().toLowerCase();
+  const preset = findInstanceBannerPreset(trimmed);
   if (preset) return preset.color;
-  if (LEGACY_BANNER_COLORS[trimmed]) return LEGACY_BANNER_COLORS[trimmed];
-  return skinAccentColor || BANNER_PRESETS[0].color;
+  if (LEGACY_BANNER_COLOR_FALLBACKS[trimmed]) {
+    return LEGACY_BANNER_COLOR_FALLBACKS[trimmed];
+  }
+  return normalizeHexColor(trimmed) ?? palette.primary;
 }
 
 export function resolveBannerBackground(
   bannerPreset: string | undefined,
-  skinAccentColor?: string | null
+  accentOrPalette?: string | AvatarColorPair | null,
+  theme: ResolvedTheme = "dark"
 ): string {
-  return buildBannerGradient(resolveBannerColor(bannerPreset, skinAccentColor));
+  const palette = toAvatarPalette(accentOrPalette);
+  if (isAutoBannerPreset(bannerPreset)) {
+    return resolveAdaptiveBannerGradient(palette, theme);
+  }
+  const trimmed = bannerPreset!.trim().toLowerCase();
+  const preset = findInstanceBannerPreset(trimmed);
+  if (preset) {
+    return resolveInstanceBannerPresetGradient(preset, theme);
+  }
+  const customHex =
+    LEGACY_BANNER_COLOR_FALLBACKS[trimmed] ??
+    normalizeHexColor(trimmed) ??
+    palette.primary;
+  return buildBannerGradient(customHex, { theme });
 }
 
 export function isCustomBannerColor(bannerPreset: string | undefined): boolean {
   if (!bannerPreset || isAutoBannerPreset(bannerPreset)) return false;
-  const trimmed = bannerPreset.trim();
-  return (
-    /^#[0-9a-fA-F]{6}$/.test(trimmed) &&
-    !BANNER_PRESETS.some(
-      (b) => b.color.toLowerCase() === trimmed.toLowerCase()
-    )
+  const trimmed = bannerPreset.trim().toLowerCase();
+  if (findInstanceBannerPreset(trimmed)) return false;
+  return Boolean(
+    normalizeHexColor(trimmed) || LEGACY_BANNER_COLOR_FALLBACKS[trimmed]
   );
+}
+
+/**
+ * Extracts a live 1–2 color palette from the player's displayed avatar (falling back to
+ * their Minecraft skin or an explicit monogram color) with synchronous cache lookup.
+ */
+export function useProfileAvatarPalette(options: {
+  avatarSrc?: string | null;
+  skinSrc?: string | null;
+  overrideColor?: string | null;
+  enabled?: boolean;
+}): AvatarColorPair {
+  const enabled = options.enabled ?? true;
+  const overrideHex = options.overrideColor
+    ? normalizeHexColor(options.overrideColor)
+    : null;
+  const primaryUrl = normalizeProfileImageUrl(options.avatarSrc);
+  const fallbackUrl = normalizeProfileImageUrl(options.skinSrc);
+  const targetUrl = primaryUrl ?? fallbackUrl;
+
+  const [extracted, setExtracted] = useState<{
+    key: string;
+    palette: AvatarColorPair | null;
+  } | null>(() => {
+    if (!enabled || overrideHex || !targetUrl) return null;
+    const cached = getCachedAvatarPalette(targetUrl);
+    return cached !== undefined ? { key: targetUrl, palette: cached } : null;
+  });
+
+  useEffect(() => {
+    if (!enabled || overrideHex) return;
+    const requestKey = `${primaryUrl ?? ""}|${fallbackUrl ?? ""}`;
+    if (!targetUrl) return;
+
+    const cachedPrimary = primaryUrl
+      ? getCachedAvatarPalette(primaryUrl)
+      : undefined;
+    if (cachedPrimary) {
+      setExtracted({ key: requestKey, palette: cachedPrimary });
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      let palette: AvatarColorPair | null = null;
+      if (primaryUrl) {
+        palette = await extractAvatarPaletteFromImage(primaryUrl);
+      }
+      if (!palette && fallbackUrl && fallbackUrl !== primaryUrl) {
+        palette = await extractAvatarPaletteFromImage(fallbackUrl);
+      }
+      if (!cancelled) {
+        setExtracted({ key: requestKey, palette });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, overrideHex, primaryUrl, fallbackUrl, targetUrl]);
+
+  if (overrideHex) {
+    return { primary: overrideHex, secondary: null };
+  }
+  if (!enabled || !targetUrl) {
+    return DEFAULT_PROFILE_PALETTE;
+  }
+
+  const cachedSync = getCachedAvatarPalette(targetUrl);
+  if (cachedSync) {
+    return cachedSync;
+  }
+  const requestKey = `${primaryUrl ?? ""}|${fallbackUrl ?? ""}`;
+  if (extracted && (extracted.key === requestKey || extracted.key === targetUrl)) {
+    return extracted.palette ?? DEFAULT_PROFILE_PALETTE;
+  }
+  if (primaryUrl && fallbackUrl) {
+    const cachedFallback = getCachedAvatarPalette(fallbackUrl);
+    if (cachedFallback) return cachedFallback;
+  }
+  return DEFAULT_PROFILE_PALETTE;
 }
 
 /** Stylized voxel-inspired demo screenshots for wall posts (openable in ImageLightbox). */

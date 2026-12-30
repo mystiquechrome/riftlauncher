@@ -95,7 +95,7 @@ export function CatalogFilterLayout({
         }`}
       >
         <div className="h-full w-[216px] border-r border-(--border-default) bg-(--bg-elevated)/95 backdrop-blur-md p-3 @min-[700px]:w-[202px] @min-[700px]:border-(--border-subtle) @min-[700px]:bg-transparent @min-[700px]:backdrop-blur-none @min-[700px]:pl-0 @min-[700px]:pt-2.5 @min-[700px]:pb-1">
-          <ScrollArea className="h-full" viewportClassName="pr-2" trackInset={2} fadeEdges>
+          <ScrollArea className="h-full" viewportClassName="pr-2.5" trackInset={6} fadeEdges>
             {sidebar}
           </ScrollArea>
         </div>

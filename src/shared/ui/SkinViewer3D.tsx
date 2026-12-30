@@ -1,7 +1,8 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { SkinVariant } from "@/shared/types";
+import { advanceSkinMotion, type SkinViewerPose } from "./skinMotion";
 
-export type SkinViewerPose = "idle" | "walk" | "spin";
+export type { SkinViewerPose } from "./skinMotion";
 
 export interface SkinViewerCamera {
   zoomBy: (factor: number) => void;
@@ -562,6 +563,8 @@ export function SkinViewer3D({
     showOuterLayer,
     isLegacy: false,
     hasCape: false,
+    walkWeight: 0,
+    elapsed: 0,
     yaw: DEFAULT_YAW,
     pitch: DEFAULT_PITCH,
     targetYaw: DEFAULT_YAW,
@@ -698,12 +701,15 @@ export function SkinViewer3D({
     };
 
     let raf = 0;
-    const startTime = performance.now();
+    let lastFrame = performance.now();
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
     const render = (now: number) => {
       raf = requestAnimationFrame(render);
       const ctx = glCtxRef.current;
-      if (!ctx?.hasSkin) return;
+      const dt = (now - lastFrame) / 1000;
+      lastFrame = now;
+      if (!ctx?.hasSkin || document.hidden) return;
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const width = Math.max(1, Math.floor(canvas.clientWidth * dpr));
@@ -723,16 +729,9 @@ export function SkinViewer3D({
         ctx.rigLegacy = st.isLegacy;
       }
 
-      const t = (now - startTime) / 1000;
-      if (st.pose === "spin" && !dragRef.current) {
-        st.targetYaw += 0.011;
-      }
-
-      st.yaw += (st.targetYaw - st.yaw) * 0.14;
-      st.pitch += (st.targetPitch - st.pitch) * 0.14;
-      st.zoom += (st.targetZoom - st.zoom) * 0.14;
-      st.panX += (st.targetPanX - st.panX) * 0.25;
-      st.panY += (st.targetPanY - st.panY) * 0.25;
+      const reduced = reducedMotion.matches;
+      advanceSkinMotion(st, dt, dragRef.current !== null, reduced);
+      const t = reduced && st.pose !== "walk" ? 0 : st.elapsed;
 
       gl.viewport(0, 0, width, height);
       gl.clearColor(0, 0, 0, 0);
@@ -759,11 +758,11 @@ export function SkinViewer3D({
       const root = mat4Translate(0, -16.1, 0);
 
       // Pose animations
-      const isWalk = st.pose === "walk";
-      const walkSwing = isWalk ? Math.sin(t * 4.2) * 0.62 : 0;
+      const walk = st.walkWeight;
+      const walkSwing = Math.sin(t * 4.2) * 0.62 * walk;
       const idleBreath = Math.sin(t * 2.1) * 0.04;
-      const headYaw = isWalk ? Math.sin(t * 2.1) * 0.08 : Math.sin(t * 1.1) * 0.07;
-      const headPitch = isWalk ? 0.03 : Math.sin(t * 1.7) * 0.03;
+      const headYaw = Math.sin(t * 1.1) * 0.07 * (1 - walk) + Math.sin(t * 2.1) * 0.08 * walk;
+      const headPitch = Math.sin(t * 1.7) * 0.03 * (1 - walk) + 0.03 * walk;
       const armOffsetX = st.variant === "slim" ? 5.5 : 6;
 
       // Head (neck pivot at y = 24)
@@ -824,7 +823,8 @@ export function SkinViewer3D({
 
       // Optional Cape (positive X rotation tilts bottom of cape backward away from legs)
       if (st.hasCape) {
-        const capeSway = (isWalk ? 0.34 : 0.12) + Math.sin(t * (isWalk ? 4.2 : 1.8)) * (isWalk ? 0.08 : 0.03);
+        const capeSway = (0.12 + Math.sin(t * 1.8) * 0.03) * (1 - walk)
+          + (0.34 + Math.sin(t * 4.2) * 0.08) * walk;
         const capeModel = mat4Multiply(
           root,
           mat4Multiply(mat4Translate(0, 23.6, -2.2), mat4RotateX(capeSway))

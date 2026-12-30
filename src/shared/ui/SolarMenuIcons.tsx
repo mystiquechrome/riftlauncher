@@ -17,6 +17,8 @@ import { CameraIcon as CameraBoldDuotone } from "@solar-icons/react/bold-duotone
 import { CameraIcon as CameraLinear } from "@solar-icons/react/linear/camera";
 import { UsersGroupRoundedIcon as UsersBoldDuotone } from "@solar-icons/react/bold-duotone/users-group-rounded";
 import { UsersGroupRoundedIcon as UsersLinear } from "@solar-icons/react/linear/users-group-rounded";
+import { FeedIcon as FeedBoldDuotone } from "@solar-icons/react/bold-duotone/feed";
+import { FeedIcon as FeedLinear } from "@solar-icons/react/linear/feed";
 import { SettingsIcon as SettingsBoldDuotone } from "@solar-icons/react/bold-duotone/settings";
 import { SettingsIcon as SettingsLinear } from "@solar-icons/react/linear/settings";
 import { UserRoundedIcon as UserBoldDuotone } from "@solar-icons/react/bold-duotone/user-rounded";
@@ -83,6 +85,7 @@ export const SolarPlayersIcon = makeDualSolarIcon(
   UsersBoldDuotone,
   UsersLinear
 );
+export const SolarFeedIcon = makeDualSolarIcon(FeedBoldDuotone, FeedLinear);
 export const SolarSettingsIcon = makeDualSolarIcon(
   SettingsBoldDuotone,
   SettingsLinear

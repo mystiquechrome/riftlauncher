@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod asr;
 pub mod companion;
 pub mod content;
 pub mod curseforge;
@@ -19,6 +20,7 @@ pub mod storage;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use asr::AsrManager;
 use error::RiftResult;
 use ipc::CompanionIpcServer;
 use launcher::LaunchManager;
@@ -34,6 +36,7 @@ pub struct RiftCore {
     pub launcher: Arc<LaunchManager>,
     pub modpack_imports: Arc<ModpackImportManager>,
     pub ipc: Arc<CompanionIpcServer>,
+    pub asr: Arc<AsrManager>,
 }
 
 impl RiftCore {
@@ -48,6 +51,7 @@ impl RiftCore {
         let launcher = Arc::new(LaunchManager::new());
         let modpack_imports = Arc::new(ModpackImportManager::new());
         let ipc = Arc::new(CompanionIpcServer::new());
+        let asr = Arc::new(AsrManager::new(paths.asr_dir.clone()));
 
         Ok(Self {
             default_data_dir,
@@ -57,6 +61,7 @@ impl RiftCore {
             launcher,
             modpack_imports,
             ipc,
+            asr,
         })
     }
 }

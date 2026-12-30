@@ -2,12 +2,6 @@ export type ModLoader = "vanilla" | "fabric" | "neoforge" | "forge" | "quilt";
 
 export type CatalogSource = "modrinth" | "curseforge";
 
-export interface CurseForgeApiKeyStatus {
-  configured: boolean;
-  source: "saved" | "env" | "builtin" | "none" | string;
-  hasSavedKey: boolean;
-}
-
 export type McOptionsMode = "sync" | "once" | "off";
 
 export type AccountKind = "offline" | "microsoft";

@@ -198,6 +198,7 @@ pub struct AppPaths {
     pub libraries_dir: PathBuf,
     pub cache_dir: PathBuf,
     pub skins_dir: PathBuf,
+    pub asr_dir: PathBuf,
 }
 
 impl AppPaths {
@@ -211,6 +212,7 @@ impl AppPaths {
             libraries_dir: root.join("meta").join("libraries"),
             cache_dir: root.join("cache"),
             skins_dir: root.join("skins"),
+            asr_dir: root.join("models").join("tinyasr"),
             root,
         };
 
@@ -228,6 +230,7 @@ impl AppPaths {
             &self.libraries_dir,
             &self.cache_dir,
             &self.skins_dir,
+            &self.asr_dir,
         ] {
             std::fs::create_dir_all(dir)?;
         }

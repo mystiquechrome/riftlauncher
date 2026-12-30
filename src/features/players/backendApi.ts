@@ -1,18 +1,20 @@
 import type {
   DirectMessage,
   MediaVideo,
+  MediaVoice,
   MyProfileSettings,
   PackVisibility,
   PlayerPresence,
   PlayerProfile,
+  ReportTargetType,
   SharedModItem,
   SharedModpack,
+  SocialNotification,
   WallComment,
   WallCursor,
-  WallDrawingStroke,
-  WallPosition,
   WallPost,
   WallPostImage,
+  WallPostSourceKind,
 } from "@/features/players/types";
 
 export const MAX_MEDIA_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
@@ -77,6 +79,54 @@ export interface EquippedAccessory {
   updatedAt: string;
 }
 
+export interface SyncedRemoteAsset {
+  id: string;
+  kind: string;
+  slot: string;
+  name: string;
+  modelUrl: string;
+  manifestUrl?: string | null;
+  sha256: string;
+}
+
+export interface LiveAvatarLoadout {
+  playerId: string;
+  uuid: string;
+  avatarId?: string | null;
+  avatarUrl?: string | null;
+  avatarSha256?: string | null;
+  cosmeticIds: string[];
+  remoteAssets: SyncedRemoteAsset[];
+  vanillaMaskBits?: number | null;
+  updatedAtMs: number;
+}
+
+export interface LiveEmoteState {
+  playerId: string;
+  uuid: string;
+  emoteId: string;
+  tags: string[];
+  startedAtMs: number;
+  looping: boolean;
+  syncPhase: boolean;
+  interactive: boolean;
+  interactLabel?: string | null;
+  interactDistance: number;
+  waitingForPartner: boolean;
+  partnerUuid?: string | null;
+  pairSessionId?: string | null;
+  pairRole?: string | null;
+  pairStartAtMs?: number | null;
+  pairSeed?: number | null;
+}
+
+export interface CompanionPlayerState {
+  uuid: string;
+  playerId: string;
+  loadout?: LiveAvatarLoadout | null;
+  emote?: LiveEmoteState | null;
+}
+
 export interface MeSummary {
   id: string;
   username: string;
@@ -97,10 +147,14 @@ export interface BootstrapResponse {
   players: PlayerProfile[];
   packs: SharedModpack[];
   posts: WallPost[];
-  wallDrawings?: Record<string, WallDrawingStroke[]>;
   messages: DirectMessage[];
   pinnedMessageByPeer: Record<string, string>;
   equippedAccessories: EquippedAccessory[];
+  notifications?: SocialNotification[];
+  unreadNotificationsCount?: number;
+  bookmarkedPostIds?: string[];
+  hiddenAuthorIds?: string[];
+  blockedUserIds?: string[];
 }
 
 export type WsServerEvent =
@@ -146,13 +200,53 @@ export type WsServerEvent =
         equipped: EquippedAccessory[];
       };
     }
+  | {
+      type: "companion:players_state";
+      payload: {
+        serverTimeMs: number;
+        players: CompanionPlayerState[];
+      };
+    }
+  | {
+      type: "companion:loadout_updated";
+      payload: {
+        playerId: string;
+        uuid: string;
+        loadout: LiveAvatarLoadout;
+      };
+    }
+  | {
+      type: "companion:emote_started";
+      payload: {
+        playerId: string;
+        uuid: string;
+        emote: LiveEmoteState;
+        serverTimeMs: number;
+      };
+    }
+  | {
+      type: "companion:emote_stopped";
+      payload: {
+        playerId: string;
+        uuid: string;
+        pairSessionId?: string | null;
+      };
+    }
+  | {
+      type: "companion:emote_pair_start";
+      payload: {
+        sessionId: string;
+        emoteId: string;
+        initiatorUuid: string;
+        partnerUuid: string;
+        startAtMs: number;
+        seed: number;
+        distance: number;
+        serverTimeMs: number;
+      };
+    }
   | { type: "pack:shared"; payload: SharedModpack }
   | { type: "post:created"; payload: WallPost }
-  | { type: "post:moved"; payload: { postId: string; position: WallPosition | null } }
-  | {
-      type: "wall:drawing_updated";
-      payload: { playerId: string; strokes: WallDrawingStroke[] };
-    }
   | {
       type: "post:updated";
       payload: {
@@ -193,6 +287,32 @@ export type WsServerEvent =
   | {
       type: "comment:deleted";
       payload: { postId: string; commentId: string };
+    }
+  | {
+      type: "post:pinned";
+      payload: { postId: string; wallOwnerId: string; pinned: boolean };
+    }
+  | {
+      type: "post:reposted";
+      payload: {
+        postId: string;
+        repostCount: number;
+        actorId: string;
+        reposted: boolean;
+      };
+    }
+  | {
+      type: "follow:updated";
+      payload: {
+        playerId: string;
+        followersCount: number;
+        following: boolean;
+      };
+    }
+  | { type: "notification:new"; payload: SocialNotification }
+  | {
+      type: "notification:read";
+      payload: { notificationIds?: string[] | null };
     }
   | { type: "pong"; payload: Record<string, never> };
 
@@ -365,6 +485,8 @@ export const riftBackendApi = {
       imageData?: string | null;
       videoUrl?: string | null;
       videoMeta?: MediaVideo | null;
+      voiceUrl?: string | null;
+      voiceMeta?: MediaVoice | null;
     }
   ) =>
     apiRequest<DirectMessage>(
@@ -424,6 +546,8 @@ export const riftBackendApi = {
       allowedFriendIds?: string[];
       modCount: number;
       mods: SharedModItem[];
+      resourcepacks?: SharedModItem[];
+      shaderpacks?: SharedModItem[];
     }
   ) =>
     apiRequest<SharedModpack>(
@@ -454,7 +578,12 @@ export const riftBackendApi = {
     token: string,
     packId: string,
     changelog: string,
-    alsoPostToWall: boolean
+    alsoPostToWall: boolean,
+    content?: {
+      mods?: SharedModItem[];
+      resourcepacks?: SharedModItem[];
+      shaderpacks?: SharedModItem[];
+    }
   ) =>
     apiRequest<{
       revision: string;
@@ -464,7 +593,11 @@ export const riftBackendApi = {
       `/api/v1/packs/${encodeURIComponent(packId)}/revision`,
       {
         method: "POST",
-        body: JSON.stringify({ changelog, alsoPostToWall }),
+        body: JSON.stringify({
+          changelog,
+          alsoPostToWall,
+          ...(content ?? {}),
+        }),
       },
       token
     ),
@@ -480,6 +613,152 @@ export const riftBackendApi = {
     apiRequest<{ likedByMe: boolean; likes: number }>(
       `/api/v1/packs/${encodeURIComponent(packId)}/like`,
       { method: "POST" },
+      token
+    ),
+
+  listFeedPosts: (
+    token: string,
+    input: {
+      before?: WallCursor | null;
+      limit?: number;
+      scope?: "all" | "friends" | "following";
+      tag?: string | null;
+    },
+    signal?: AbortSignal
+  ) => {
+    const params = new URLSearchParams();
+    if (input.limit) params.set("limit", String(input.limit));
+    if (input.scope && input.scope !== "all") params.set("scope", input.scope);
+    if (input.tag) params.set("tag", input.tag);
+    if (input.before) {
+      params.set("beforeCreatedAt", input.before.createdAt);
+      params.set("beforeId", input.before.id);
+    }
+    const qs = params.toString();
+    return apiRequest<{
+      posts: WallPost[];
+      hasMore: boolean;
+      players?: PlayerProfile[];
+    }>(
+      `/api/v1/feed${qs ? `?${qs}` : ""}`,
+      { method: "GET", signal },
+      token
+    );
+  },
+
+  getPostById: (token: string, postId: string) =>
+    apiRequest<WallPost>(
+      `/api/v1/posts/${encodeURIComponent(postId)}`,
+      { method: "GET" },
+      token
+    ),
+
+  togglePostPin: (token: string, postId: string) =>
+    apiRequest<{ pinned: boolean }>(
+      `/api/v1/posts/${encodeURIComponent(postId)}/pin`,
+      { method: "POST" },
+      token
+    ),
+
+  togglePostRepost: (token: string, postId: string) =>
+    apiRequest<{
+      repostedByMe: boolean;
+      repostCount: number;
+      post?: WallPost | null;
+    }>(
+      `/api/v1/posts/${encodeURIComponent(postId)}/repost`,
+      { method: "POST" },
+      token
+    ),
+
+  togglePostBookmark: (token: string, postId: string) =>
+    apiRequest<{ bookmarkedByMe: boolean }>(
+      `/api/v1/posts/${encodeURIComponent(postId)}/bookmark`,
+      { method: "POST" },
+      token
+    ),
+
+  listBookmarkedPosts: (token: string) =>
+    apiRequest<WallPost[]>("/api/v1/bookmarks", { method: "GET" }, token),
+
+  listLikedPosts: (token: string, playerId: string) =>
+    apiRequest<WallPost[]>(
+      `/api/v1/players/${encodeURIComponent(playerId)}/liked-posts`,
+      { method: "GET" },
+      token
+    ),
+
+  followPlayer: (token: string, playerId: string) =>
+    apiRequest<{ isFollowing: boolean; followersCount: number }>(
+      `/api/v1/players/${encodeURIComponent(playerId)}/follow`,
+      { method: "POST" },
+      token
+    ),
+
+  unfollowPlayer: (token: string, playerId: string) =>
+    apiRequest<{ isFollowing: boolean; followersCount: number }>(
+      `/api/v1/players/${encodeURIComponent(playerId)}/follow`,
+      { method: "DELETE" },
+      token
+    ),
+
+  listNotifications: (token: string, limit = 60) =>
+    apiRequest<{ notifications: SocialNotification[]; unreadCount: number }>(
+      `/api/v1/notifications?limit=${limit}`,
+      { method: "GET" },
+      token
+    ),
+
+  markNotificationsRead: (token: string, notificationIds?: string[]) =>
+    apiRequest<{ ok: boolean }>(
+      "/api/v1/notifications/read",
+      {
+        method: "POST",
+        body: JSON.stringify({ notificationIds: notificationIds ?? null }),
+      },
+      token
+    ),
+
+  hideAuthor: (token: string, playerId: string) =>
+    apiRequest<{ isHidden: boolean }>(
+      `/api/v1/players/${encodeURIComponent(playerId)}/hide`,
+      { method: "POST" },
+      token
+    ),
+
+  unhideAuthor: (token: string, playerId: string) =>
+    apiRequest<{ isHidden: boolean }>(
+      `/api/v1/players/${encodeURIComponent(playerId)}/hide`,
+      { method: "DELETE" },
+      token
+    ),
+
+  blockPlayer: (token: string, playerId: string) =>
+    apiRequest<{ isBlocked: boolean }>(
+      `/api/v1/players/${encodeURIComponent(playerId)}/block`,
+      { method: "POST" },
+      token
+    ),
+
+  unblockPlayer: (token: string, playerId: string) =>
+    apiRequest<{ isBlocked: boolean }>(
+      `/api/v1/players/${encodeURIComponent(playerId)}/block`,
+      { method: "DELETE" },
+      token
+    ),
+
+  createReport: (
+    token: string,
+    input: {
+      targetType: ReportTargetType;
+      targetId: string;
+      reason: string;
+      details?: string;
+    }
+  ) =>
+    apiRequest<{ ok: boolean; id: string }>(
+      "/api/v1/reports",
+      { method: "POST", body: JSON.stringify(input) },
       token
     ),
 
@@ -509,6 +788,8 @@ export const riftBackendApi = {
       videos?: MediaVideo[];
       attachedPackId?: string | null;
       wallOwnerId?: string | null;
+      repostOfId?: string | null;
+      sourceKind?: WallPostSourceKind | null;
     }
   ) =>
     apiRequest<WallPost>(
@@ -542,27 +823,6 @@ export const riftBackendApi = {
           ...(videos !== undefined ? { videos } : {}),
         }),
       },
-      token
-    ),
-
-  moveWallPost: (token: string, postId: string, position: WallPosition | null) =>
-    apiRequest<{ ok: boolean }>(
-      `/api/v1/posts/${encodeURIComponent(postId)}/position`,
-      { method: "PATCH", body: JSON.stringify(position) },
-      token
-    ),
-
-  updateMyWallDrawing: (token: string, strokes: WallDrawingStroke[]) =>
-    apiRequest<{ ok: boolean }>(
-      "/api/v1/me/wall-drawing",
-      { method: "PUT", body: JSON.stringify({ strokes }) },
-      token
-    ),
-
-  getPlayerWallDrawing: (token: string, playerId: string) =>
-    apiRequest<{ strokes: WallDrawingStroke[] }>(
-      `/api/v1/players/${encodeURIComponent(playerId)}/wall-drawing`,
-      { method: "GET" },
       token
     ),
 
@@ -728,4 +988,34 @@ export const riftBackendApi = {
       { method: "PUT", body: JSON.stringify({ slots }) },
       token
     ),
+
+  uploadCompanionAvatarBundle: (
+    token: string,
+    modelJson: string,
+    manifestJson?: string | null
+  ) => {
+    const form = new FormData();
+    form.append(
+      "model",
+      new Blob([modelJson], { type: "application/json" }),
+      "model.bbmodel"
+    );
+    if (manifestJson && manifestJson.trim()) {
+      form.append(
+        "manifest",
+        new Blob([manifestJson], { type: "application/json" }),
+        "avatar.json"
+      );
+    }
+    return apiRequest<{
+      sha256: string;
+      modelUrl: string;
+      manifestUrl?: string | null;
+      sizeBytes: number;
+    }>(
+      "/api/v1/companion/avatar-bundle",
+      { method: "POST", body: form },
+      token
+    );
+  },
 };

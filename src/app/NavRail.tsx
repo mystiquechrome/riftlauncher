@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { AccountSwitcher } from "@/app/AccountSwitcher";
 import {
+  SolarFeedIcon,
   SolarInstancesIcon,
   SolarPlayersIcon,
   SolarScreenshotsIcon,
@@ -54,10 +55,12 @@ export function NavRail({
   const { t } = useT();
   const sessions = useLauncherStore((s) => s.sessions);
   const setPanelMode = useLauncherStore((s) => s.setPanelMode);
+  const bumpFeedScrollTop = useLauncherStore((s) => s.bumpFeedScrollTop);
   const toggleProfileSettings = useLauncherStore(
     (s) => s.toggleProfileSettings
   );
   const socialNotifCount = useSocialStore(selectSocialNotificationCount);
+  const feedHasUnread = useSocialStore((s) => s.feedHasUnread);
   const draggingInstance = useInstanceDragStore((s) => s.draggingInstance);
   const dragHoverTarget = useInstanceDragStore((s) => s.hoverTarget);
   const railRef = useRef<HTMLElement>(null);
@@ -70,6 +73,7 @@ export function NavRail({
   const inSkins = effectiveMode === "skins";
   const inScreenshots = effectiveMode === "screenshots";
   const inPlayers = effectiveMode === "players";
+  const inFeed = effectiveMode === "feed";
   const inSettings = effectiveMode === "profile_settings" || effectiveMode === "game_settings";
   const hasRunningSession = Object.keys(sessions).length > 0;
 
@@ -98,7 +102,7 @@ export function NavRail({
       className="w-[50px] shrink-0 h-full py-[7px] flex flex-col items-center justify-between gap-2"
     >
       {/* Top primary sections */}
-      <div className="-my-1 flex min-h-0 w-full flex-col items-center gap-1.5 overflow-y-auto py-1 [scrollbar-width:none]">
+      <div className="-my-1 flex min-h-0 w-full flex-col items-center gap-1.5 overflow-y-auto py-1 rift-scroll-viewport">
         <button
           type="button"
           data-drop-target="nav-instances"
@@ -170,6 +174,27 @@ export function NavRail({
                 {socialNotifCount > 9 ? "9+" : socialNotifCount}
               </span>
             )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setAccountMenuOpen(false);
+            if (inFeed) {
+              bumpFeedScrollTop();
+            } else {
+              setPanelMode("feed");
+            }
+          }}
+          title={t("navFeed")}
+          aria-label={t("navFeed")}
+          aria-current={inFeed ? "page" : undefined}
+          className={navBtnClass(inFeed)}
+        >
+          <SolarFeedIcon active={inFeed} size={18} />
+          {feedHasUnread && !inFeed && (
+            <span className="w-2 h-2 rounded-full bg-accent ring-2 ring-(color:--bg-panel) absolute -top-0.5 -right-0.5" />
+          )}
         </button>
       </div>
 

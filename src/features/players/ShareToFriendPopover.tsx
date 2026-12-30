@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Loader2, Search, Send, X } from "@/shared/ui/icons";
-import { riftApi } from "@/shared/api/rift";
 import type { Instance } from "@/shared/types";
 import { useLauncherStore, useT } from "@/app/store";
 import { PlayerAvatar, PRESENCE } from "@/features/players/PlayerAvatar";
 import { useSocialStore } from "@/features/players/socialStore";
+import { collectLocalPackContent } from "@/features/players/sharedPackSync";
 import {
   BTN_PRIMARY,
   INPUT_SM,
@@ -32,6 +32,7 @@ interface ShareToFriendModalProps {
   localInstance?: Instance | null;
   forwardMessage?: ForwardMessagePayload | null;
   title: string;
+  navigateToChat?: boolean;
   onClose: () => void;
 }
 
@@ -41,6 +42,7 @@ export function ShareToFriendModal({
   localInstance,
   forwardMessage,
   title,
+  navigateToChat = true,
   onClose,
 }: ShareToFriendModalProps) {
   const { t, lang } = useT();
@@ -104,23 +106,17 @@ export function ShareToFriendModal({
       } else {
         setSending(true);
         try {
-          let modNames: Array<{ name: string; version: string; slug?: string }> =
-            [];
-          try {
-            const mods = await riftApi.listInstanceMods(localInstance.id);
-            modNames = mods.map((m) => ({
-              name: m.displayName,
-              version: m.version ?? "1.0",
-              slug: m.projectId ?? undefined,
-            }));
-          } catch {
-            modNames = [];
-          }
+          const content = await collectLocalPackContent(localInstance.id);
           const published = await publishLocalInstanceAsync(
             localInstance,
-            modNames.length,
-            modNames,
-            "private"
+            content.mods.length,
+            content.mods,
+            "private",
+            undefined,
+            {
+              resourcepacks: content.resourcepacks,
+              shaderpacks: content.shaderpacks,
+            }
           );
           resolvedPackId = published.id;
         } catch (err) {
@@ -166,7 +162,7 @@ export function ShareToFriendModal({
         : `${resolvedPackId ? t("playersChatSentPackToast") : t("playersChatSentPostToast")} ${names}`
     );
     onClose();
-    if (pickedFriends.length === 1) {
+    if (navigateToChat && pickedFriends.length === 1) {
       openPlayerChat(pickedFriends[0].id);
     }
   };

@@ -16,29 +16,36 @@ import {
   ExternalLink,
   Loader2,
   Minus,
+  MoreHorizontal,
   Package,
   Play,
   Plus,
-  Power,
   RefreshCw,
+  ToggleLeft,
+  ToggleRight,
   Square,
   Trash2,
   Upload,
+  ViewCompact,
+  ViewGrid,
+  ViewHero,
+  ViewList,
   WifiOff,
   X,
 } from "@/shared/ui/icons";
 import { ContentEmptyState } from "@/shared/ui/ContentEmptyState";
-import { resolveInstanceBanner } from "@/shared/ui/instanceBanner";
+import {
+  resolveInstanceBanner,
+  useInstanceAvatarPalette,
+  type ResolvedInstanceBanner,
+} from "@/shared/ui/instanceBanner";
 import {
   WALL_POST_TEXT_LAYOUT,
   sanitizeWallPostHtml,
 } from "@/features/players/wallPostText";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
 import {
-  BTN_DANGER,
   BTN_DANGER_SM,
-  BTN_PLAY,
-  BTN_SECONDARY,
   BTN_SECONDARY_SM,
   MENU_ITEM,
   MENU_ITEM_DANGER,
@@ -66,9 +73,12 @@ import {
 } from "@/shared/i18n";
 import type {
   InstalledMod,
+  InstalledResourcePack,
+  InstalledShaderPack,
   Instance,
   ModUpdateInfo,
   ModUpdateTarget,
+  WorldSummary,
 } from "@/shared/types";
 import {
   getLastLaunchOptions,
@@ -87,6 +97,7 @@ import { Switch } from "@/shared/ui/Switch";
 import { formatElapsed } from "@/shared/time";
 import { useConfirmShortcuts } from "@/shared/useConfirmShortcuts";
 import {
+  getCssZoomFactor,
   getFixedPoint,
   isZoomTransitionActive,
   subscribeZoomSettled,
@@ -95,6 +106,11 @@ import { toggleContentSelection } from "@/features/panel/contentSelection";
 import {
   InstalledPacksTab,
   WorldsTab,
+  type ContentFilter,
+  type ModsViewMode,
+  type PacksViewMode,
+  type ShadersViewMode,
+  type WorldsViewMode,
 } from "@/features/panel/InstanceContentTabs";
 import {
   ConfirmMorphButton,
@@ -103,16 +119,24 @@ import {
 } from "@/shared/ui/ConfirmMorphButton";
 import {
   COMPANION_OVERVIEW_QUERY_KEY,
+  dismissCompanionInstallPrompt,
   formatCompanionVersionDiff,
+  isCompanionInstallPromptDismissed,
   useCompanionMutations,
   useInstanceCompanionStatus,
 } from "@/features/panel/useCompanionStatus";
+import { useSlidingIndicator } from "@/shared/ui/useSlidingIndicator";
+import { getPendingNavMotion, type ViewMotion } from "@/shared/viewTransition";
+
+const EMPTY_MODS: InstalledMod[] = [];
+const EMPTY_RESOURCEPACKS: InstalledResourcePack[] = [];
+const EMPTY_SHADERPACKS: InstalledShaderPack[] = [];
+const EMPTY_WORLDS: WorldSummary[] = [];
 
 interface InstanceOverviewProps {
   instance: Instance;
+  instanceMotion?: ViewMotion;
 }
-
-type ModFilter = "all" | "enabled" | "disabled";
 
 const CONTENT_SECTION_CONFIG = {
   resourcepacks: {
@@ -136,28 +160,79 @@ const CONTENT_SECTION_CONFIG = {
 } as const;
 
 const OVERVIEW_BUTTON_SIZE = 32;
-const OVERVIEW_TOOL_SIZE = 28;
 const OVERVIEW_GAP = 3;
 const ACTION_GROUP_SPACING = 8 + 2 * OVERVIEW_GAP; // margin between groups plus both inset edges
 const OVERVIEW_STYLE = {
   "--overview-button": `${OVERVIEW_BUTTON_SIZE}px`,
   "--overview-gap": `${OVERVIEW_GAP}px`,
 } as React.CSSProperties;
-const OVERVIEW_TOOL_STYLE = {
-  "--overview-button": `${OVERVIEW_TOOL_SIZE}px`,
-} as React.CSSProperties;
 
 function actionWidth(count: number) {
-  return count * OVERVIEW_TOOL_SIZE + Math.max(0, count - 1) * OVERVIEW_GAP;
+  return count * OVERVIEW_BUTTON_SIZE + Math.max(0, count - 1) * OVERVIEW_GAP;
 }
 
-const LAUNCH_BUTTON_SIZE = "h-[38px]! rounded-[11px]!";
 const OVERVIEW_ICON_BUTTON =
   "overview-icon text-(color:--text-secondary) hover:text-(color:--text-primary)";
 const FILTER_OPTION =
   "inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors text-(color:--text-secondary) hover:text-(color:--text-primary) aria-checked:text-accent-text aria-checked:font-medium";
 
-function InstalledModIcon({ src, alt }: { src: string | null; alt: string }) {
+const CONTENT_VIEW_STORAGE_KEY = "rift.contentViewModes.v1";
+
+interface ContentViewModesState {
+  mods: ModsViewMode;
+  resourcepacks: PacksViewMode;
+  shaderpacks: ShadersViewMode;
+  worlds: WorldsViewMode;
+}
+
+const DEFAULT_CONTENT_VIEW_MODES: ContentViewModesState = {
+  mods: "list",
+  resourcepacks: "list",
+  shaderpacks: "list",
+  worlds: "tiles",
+};
+
+function readSavedContentViewModes(): ContentViewModesState {
+  try {
+    const raw = window.localStorage.getItem(CONTENT_VIEW_STORAGE_KEY);
+    if (!raw) return DEFAULT_CONTENT_VIEW_MODES;
+    const parsed = JSON.parse(raw) as Partial<Record<keyof ContentViewModesState, string>>;
+    return {
+      mods:
+        parsed.mods === "compact" || parsed.mods === "grid" || parsed.mods === "list"
+          ? parsed.mods
+          : "list",
+      resourcepacks:
+        parsed.resourcepacks === "compact" ||
+        parsed.resourcepacks === "grid" ||
+        parsed.resourcepacks === "list"
+          ? parsed.resourcepacks
+          : "list",
+      shaderpacks:
+        parsed.shaderpacks === "grid" || parsed.shaderpacks === "list"
+          ? parsed.shaderpacks
+          : "list",
+      worlds:
+        parsed.worlds === "list" ||
+        parsed.worlds === "hero" ||
+        parsed.worlds === "tiles"
+          ? parsed.worlds
+          : "tiles",
+    };
+  } catch {
+    return DEFAULT_CONTENT_VIEW_MODES;
+  }
+}
+
+function InstalledModIcon({
+  src,
+  alt,
+  sizeClass = "w-8 h-8",
+}: {
+  src: string | null;
+  alt: string;
+  sizeClass?: string;
+}) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -170,20 +245,24 @@ function InstalledModIcon({ src, alt }: { src: string | null; alt: string }) {
         src={src}
         alt={alt}
         onError={() => setFailed(true)}
-        className="w-8 h-8 rounded-lg object-cover border border-(--border-subtle) shrink-0 bg-(--bg-recessed)"
+        className={`${sizeClass} rounded-lg object-cover border border-(--border-subtle) shrink-0 bg-(--bg-recessed)`}
       />
     );
   }
 
   return (
-    <div className="w-8 h-8 rounded-lg bg-ink/[0.04] flex items-center justify-center shrink-0">
+    <div className={`${sizeClass} rounded-lg bg-ink/[0.04] flex items-center justify-center shrink-0`}>
       <Package className="w-3.5 h-3.5 text-(color:--text-muted)/70" />
     </div>
   );
 }
 
-export function InstanceOverview({ instance }: InstanceOverviewProps) {
+export function InstanceOverview({
+  instance,
+  instanceMotion = "none",
+}: InstanceOverviewProps) {
   const { t, lang } = useT();
+  const resolvedTheme = useLauncherStore((s) => s.resolvedTheme);
   const instanceOverviewTab = useLauncherStore((s) => s.instanceOverviewTab);
   const setInstanceOverviewTab = useLauncherStore(
     (s) => s.setInstanceOverviewTab
@@ -207,6 +286,13 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   const isVanilla = instance.loader === "vanilla";
   const { status: companionStatus } = useInstanceCompanionStatus(instance.id);
   const isCompanionInstalled = Boolean(companionStatus?.installed);
+  const [companionDismissTick, setCompanionDismissTick] = useState(0);
+  const showCompanionInstallBanner = Boolean(
+    companionStatus?.supported &&
+      !companionStatus.installed &&
+      !isCompanionInstallPromptDismissed(instance.id) &&
+      companionDismissTick >= 0
+  );
   const availableTabs = useMemo<InstanceOverviewTab[]>(() => {
     if (isVanilla) {
       return ["worlds", "resourcepacks"];
@@ -225,9 +311,8 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     Partial<Record<InstanceOverviewTab, string>>
   >({});
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchExpandMode, setSearchExpandMode] = useState<"inline" | "overlay">("inline");
-  const searchExpandModeRef = useRef(searchExpandMode);
-  searchExpandModeRef.current = searchExpandMode;
+  const [searchYieldTabs, setSearchYieldTabs] = useState(false);
+  const [searchYieldActions, setSearchYieldActions] = useState(false);
   const [searchInlineWidth, setSearchInlineWidth] = useState(0);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
@@ -236,16 +321,49 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   const searchRestoreFocusRef = useRef(false);
   const modSearch = contentSearchByTab.mods ?? "";
   const activeSearch = contentSearchByTab[activeTab] ?? "";
-  const [modFilter, setModFilter] = useState<ModFilter>("all");
+  const [contentFilterByTab, setContentFilterByTab] = useState<
+    Partial<Record<InstanceOverviewTab, ContentFilter>>
+  >({});
+  const modFilter: ContentFilter = contentFilterByTab.mods ?? "all";
+  const activeFilter: ContentFilter = contentFilterByTab[activeTab] ?? "all";
+  const setActiveFilter = useCallback(
+    (next: ContentFilter) => {
+      setContentFilterByTab((prev) => ({ ...prev, [activeTab]: next }));
+    },
+    [activeTab]
+  );
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
-  const [filterOverflowOpen, setFilterOverflowOpen] = useState(false);
-  const [filterExpandMode, setFilterExpandMode] = useState<"inline" | "dock">("inline");
+  const [filterCompactTabs, setFilterCompactTabs] = useState(false);
+  const [filterYieldTabs, setFilterYieldTabs] = useState(false);
+  const [filterYieldActions, setFilterYieldActions] = useState(false);
+  const [filterYieldSearch, setFilterYieldSearch] = useState(false);
   const [filterInlineWidth, setFilterInlineWidth] = useState(0);
-  const filterOverflowTimerRef = useRef<number | null>(null);
   const filterMenuRef = useRef<HTMLDivElement>(null);
   const filterInlineInnerRef = useRef<HTMLDivElement>(null);
-  const filterDockRef = useRef<HTMLDivElement>(null);
   const tabRowRef = useRef<HTMLDivElement>(null);
+  const [forceCompactTabs, setForceCompactTabs] = useState(false);
+  const [contentViewModes, setContentViewModes] = useState<ContentViewModesState>(
+    () => readSavedContentViewModes()
+  );
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const viewTriggerRef = useRef<HTMLButtonElement>(null);
+  const viewMenuRef = useRef<HTMLDivElement>(null);
+
+  const setTabViewMode = useCallback(
+    <K extends keyof ContentViewModesState>(tab: K, mode: ContentViewModesState[K]) => {
+      setContentViewModes((prev) => {
+        if (prev[tab] === mode) return prev;
+        const next = { ...prev, [tab]: mode };
+        try {
+          window.localStorage.setItem(CONTENT_VIEW_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+        return next;
+      });
+    },
+    []
+  );
 
   const [modUpdatesByFile, setModUpdatesByFile] = useState<
     Record<string, ModUpdateInfo>
@@ -299,8 +417,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
 
   useEffect(() => {
     clearCompanionUpdateTimers();
-    setCompanionUpdatePhase("idle");
-    setCompanionUpdateProgress(0);
     return clearCompanionUpdateTimers;
   }, [instance.id]);
 
@@ -346,36 +462,47 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   const [descClamped, setDescClamped] = useState(false);
   const descRef = useRef<HTMLDivElement>(null);
 
-  // Live timer & two-click stop arming for inline running state
+  // Live timer for inline running state
   const [nowTs, setNowTs] = useState(() => Date.now());
-  const [confirmStopArmed, setConfirmStopArmed] = useState(false);
-  const stopArmTimerRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    cleanupDragListenersRef.current?.();
+  // Reset per-instance ephemeral UI state synchronously before paint so switching
+  // instances never flashes the previous instance's search, filter, or expanded bio.
+  const [syncedInstanceId, setSyncedInstanceId] = useState(instance.id);
+  if (syncedInstanceId !== instance.id) {
+    setSyncedInstanceId(instance.id);
     setContentSearchByTab({});
     setSearchOpen(false);
-    searchShouldFocusRef.current = false;
-    searchRestoreFocusRef.current = false;
-    setModFilter("all");
+    setContentFilterByTab({});
     setFilterMenuOpen(false);
+    setSearchYieldTabs(false);
+    setSearchYieldActions(false);
+    setFilterYieldTabs(false);
+    setFilterYieldActions(false);
+    setFilterYieldSearch(false);
     setSelectedModFiles(new Set());
     setConfirmBulkModalOpen(false);
     setModContextMenu(null);
-    lastClickedModRef.current = null;
-    lastSelectionActionRef.current = "select";
     setDescExpanded(false);
-    setConfirmStopArmed(false);
     setModUpdatesByFile({});
     setUpdatingModFile(null);
     setDismissedModpackUpdateId(null);
+    setCompanionUpdatePhase("idle");
+    setCompanionUpdateProgress(0);
+  }
+
+  useEffect(() => {
+    cleanupDragListenersRef.current?.();
+    searchShouldFocusRef.current = false;
+    searchRestoreFocusRef.current = false;
+    lastClickedModRef.current = null;
+    lastSelectionActionRef.current = "select";
   }, [instance.id]);
 
   const searchTarget = useLauncherStore((s) => s.searchTarget);
   useEffect(() => {
     if (searchTarget?.view !== "mods") return;
     setContentSearchByTab((prev) => ({ ...prev, mods: searchTarget.value }));
-    setModFilter("all");
+    setContentFilterByTab((prev) => ({ ...prev, mods: "all" }));
     setSearchOpen(true);
     useLauncherStore.setState({ searchTarget: null });
   }, [searchTarget]);
@@ -387,22 +514,11 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   }, []);
 
   useEffect(() => {
-    if (activeSession?.status !== "running") {
-      setConfirmStopArmed(false);
-      return;
-    }
+    if (activeSession?.status !== "running") return;
     setNowTs(Date.now());
     const id = window.setInterval(() => setNowTs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [activeSession?.status, activeSession?.startedAt]);
-
-  useEffect(() => {
-    return () => {
-      if (stopArmTimerRef.current !== null) {
-        window.clearTimeout(stopArmTimerRef.current);
-      }
-    };
-  }, []);
 
   const customDescription = instance.description?.trim() ?? "";
   const sanitizedDescriptionHtml = useMemo(
@@ -412,10 +528,56 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
         : null,
     [customDescription, instance.descriptionHtml]
   );
+  const avatarPalette = useInstanceAvatarPalette(instance);
   const resolvedBanner = useMemo(
-    () => resolveInstanceBanner(instance),
-    [instance]
+    () =>
+      resolveInstanceBanner(instance, {
+        theme: resolvedTheme,
+        avatarPalette,
+      }),
+    [instance, resolvedTheme, avatarPalette]
   );
+  const bannerKey =
+    resolvedBanner.kind === "none"
+      ? "none"
+      : resolvedBanner.kind === "image"
+        ? `image:${resolvedBanner.src}`
+        : `gradient:${resolvedBanner.background}`;
+  const [bannerState, setBannerState] = useState<{
+    currentKey: string;
+    current: ResolvedInstanceBanner;
+    previous: { key: string; banner: ResolvedInstanceBanner } | null;
+    animate: boolean;
+  }>({
+    currentKey: bannerKey,
+    current: resolvedBanner,
+    previous: null,
+    animate: false,
+  });
+
+  if (bannerState.currentKey !== bannerKey) {
+    const canAnimate = instanceMotion !== "none";
+    const canCrossfade =
+      canAnimate &&
+      bannerState.current.kind !== "none" &&
+      resolvedBanner.kind !== "none";
+    setBannerState({
+      currentKey: bannerKey,
+      current: resolvedBanner,
+      previous: canCrossfade
+        ? { key: bannerState.currentKey, banner: bannerState.current }
+        : null,
+      animate: canAnimate && resolvedBanner.kind !== "none",
+    });
+  }
+
+  useEffect(() => {
+    if (!bannerState.previous) return;
+    const timer = window.setTimeout(() => {
+      setBannerState((prev) => (prev.previous ? { ...prev, previous: null } : prev));
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [bannerState.currentKey, bannerState.previous]);
 
   const handleDescriptionClick = () => {
     if (!descClamped && !descExpanded) return;
@@ -481,27 +643,67 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   const activeAccount =
     accounts.find((a) => a.isActive) ?? accounts[0] ?? null;
 
-  const { data: mods = [], refetch: refetchMods } = useQuery({
+  const {
+    data: modsData,
+    isPending: isLoadingModsQuery,
+    refetch: refetchMods,
+  } = useQuery({
     queryKey: ["instance-mods", instance.id],
     queryFn: () => riftApi.listInstanceMods(instance.id),
     enabled: !isVanilla,
   });
+  const mods = modsData ?? EMPTY_MODS;
+  const isLoadingMods = !isVanilla && isLoadingModsQuery && modsData === undefined;
 
-  const { data: resourcepacks = [] } = useQuery({
+  const {
+    data: resourcepacksData,
+    isPending: isLoadingResourcepacksQuery,
+    isFetching: isFetchingResourcepacks,
+    refetch: refetchResourcepacks,
+  } = useQuery({
     queryKey: ["instance-resourcepacks", instance.id],
     queryFn: () => riftApi.listInstanceResourcepacks(instance.id),
   });
+  const resourcepacks = resourcepacksData ?? EMPTY_RESOURCEPACKS;
+  const isLoadingResourcepacks =
+    isLoadingResourcepacksQuery && resourcepacksData === undefined;
 
-  const { data: shaderpacks = [] } = useQuery({
+  const {
+    data: shaderpacksData,
+    isPending: isLoadingShaderpacksQuery,
+    isFetching: isFetchingShaderpacks,
+    refetch: refetchShaderpacks,
+  } = useQuery({
     queryKey: ["instance-shaderpacks", instance.id],
     queryFn: () => riftApi.listInstanceShaderpacks(instance.id),
     enabled: !isVanilla,
   });
+  const shaderpacks = shaderpacksData ?? EMPTY_SHADERPACKS;
+  const isLoadingShaderpacks =
+    !isVanilla && isLoadingShaderpacksQuery && shaderpacksData === undefined;
 
-  const { data: worlds = [] } = useQuery({
+  const {
+    data: worldsData,
+    isPending: isLoadingWorldsQuery,
+    isFetching: isFetchingWorlds,
+    refetch: refetchWorlds,
+  } = useQuery({
     queryKey: ["instance-worlds", instance.id],
     queryFn: () => riftApi.listInstanceWorlds(instance.id),
   });
+  const worlds = worldsData ?? EMPTY_WORLDS;
+  const isLoadingWorlds = isLoadingWorldsQuery && worldsData === undefined;
+
+  const isActiveTabPending =
+    activeTab === "mods"
+      ? isLoadingMods
+      : activeTab === "resourcepacks"
+        ? isLoadingResourcepacks
+        : activeTab === "shaderpacks"
+          ? isLoadingShaderpacks
+          : activeTab === "worlds"
+            ? isLoadingWorlds
+            : false;
 
   const { data: diskLogFiles = [] } = useQuery({
     queryKey: ["instance-log-files", instance.id],
@@ -781,17 +983,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     const onPointerMove = (e: PointerEvent) => {
       const anchor = filterMenuRef.current;
       if (!anchor) return;
-      let dist = distToRect(e.clientX, e.clientY, anchor.getBoundingClientRect());
-      if (filterExpandMode === "dock" && filterDockRef.current) {
-        dist = Math.min(
-          dist,
-          distToRect(
-            e.clientX,
-            e.clientY,
-            filterDockRef.current.getBoundingClientRect()
-          )
-        );
-      }
+      const dist = distToRect(e.clientX, e.clientY, anchor.getBoundingClientRect());
       if (dist > closeDistancePx) {
         closeFilterPopover();
       }
@@ -809,15 +1001,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       window.removeEventListener("pointermove", onPointerMove);
       document.documentElement.removeEventListener("mouseleave", onMouseLeave);
     };
-  }, [filterMenuOpen, filterExpandMode]);
-
-  useEffect(() => {
-    return () => {
-      if (filterOverflowTimerRef.current !== null) {
-        window.clearTimeout(filterOverflowTimerRef.current);
-      }
-    };
-  }, []);
+  }, [filterMenuOpen]);
 
   useEffect(() => {
     if (!modContextMenu) return;
@@ -892,6 +1076,35 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     [mods]
   );
   const disabledModsCount = mods.length - enabledModsCount;
+  const enabledResourcepacksCount = useMemo(
+    () => resourcepacks.filter((p) => p.enabled).length,
+    [resourcepacks]
+  );
+  const disabledResourcepacksCount = resourcepacks.length - enabledResourcepacksCount;
+  const enabledShaderpacksCount = useMemo(
+    () => shaderpacks.filter((p) => p.enabled).length,
+    [shaderpacks]
+  );
+  const disabledShaderpacksCount = shaderpacks.length - enabledShaderpacksCount;
+
+  const filterTotalCount =
+    activeTab === "resourcepacks"
+      ? resourcepacks.length
+      : activeTab === "shaderpacks"
+        ? shaderpacks.length
+        : mods.length;
+  const filterEnabledCount =
+    activeTab === "resourcepacks"
+      ? enabledResourcepacksCount
+      : activeTab === "shaderpacks"
+        ? enabledShaderpacksCount
+        : enabledModsCount;
+  const filterDisabledCount =
+    activeTab === "resourcepacks"
+      ? disabledResourcepacksCount
+      : activeTab === "shaderpacks"
+        ? disabledShaderpacksCount
+        : disabledModsCount;
 
   const selectedModsList = useMemo(
     () => mods.filter((m) => selectedModFiles.has(m.fileName)),
@@ -923,20 +1136,14 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     onCancel: () => setConfirmBulkModalOpen(false),
   });
 
-  const activeTabCount =
-    activeTab === "mods"
-      ? mods.length
-      : activeTab === "resourcepacks"
-        ? resourcepacks.length
-        : activeTab === "shaderpacks"
-          ? shaderpacks.length
-          : activeTab === "worlds"
-            ? worlds.length
-            : 0;
-  const showSearchControl =
-    activeTab !== "companion" &&
-    (activeSearch.length > 0 ||
-      (activeTab === "mods" ? mods.length >= 4 : activeTabCount >= 3));
+  const showToolbar = activeTab !== "companion";
+  const showSearchControl = showToolbar;
+  const showFilterControl =
+    activeTab === "mods" ||
+    activeTab === "resourcepacks" ||
+    activeTab === "shaderpacks";
+  const showUpdateAllControl =
+    activeTab === "mods" && availableModUpdates.length > 0;
   const activeSearchPlaceholder =
     activeTab === "resourcepacks"
       ? t("resourcepacksSearchPlaceholder")
@@ -946,7 +1153,13 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
           ? t("worldsSearchPlaceholder")
           : t("modsSearchPlaceholder");
   const isSearchOpen = showSearchControl && (searchOpen || activeSearch.length > 0);
-  const isSearchOverlayOpen = isSearchOpen && searchExpandMode === "overlay";
+  const isSearchExpanded = isSearchOpen && !(filterMenuOpen && filterYieldSearch);
+  const rowTabsYielded =
+    (isSearchOpen && searchYieldTabs) || (filterMenuOpen && filterYieldTabs);
+  const effectiveCompactTabs =
+    forceCompactTabs || (filterMenuOpen && filterCompactTabs);
+  const trailingActionsYielded = filterMenuOpen && filterYieldActions;
+  const actionsTrayYielded = isSearchOpen && searchYieldActions;
   const setActiveSearch = useCallback(
     (value: string) => {
       setContentSearchByTab((prev) => ({ ...prev, [activeTab]: value }));
@@ -959,33 +1172,54 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     const tabsWidth = tabListRef.current?.offsetWidth ?? 0;
     const remPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     const baseButtons =
-      activeTab === "mods"
-        ? 3 + (availableModUpdates.length > 0 ? 1 : 0)
+      activeTab === "worlds"
+        ? 2
         : activeTab === "companion"
           ? 0
-          : 2;
+          : 3;
     const otherTrayPx =
-      activeTabCount > 0 && baseButtons > 0
-        ? actionWidth(baseButtons) + OVERVIEW_GAP
-        : 0;
+      baseButtons > 0 ? actionWidth(baseButtons) + OVERVIEW_GAP : 0;
     const safetyPx = 1.5 * remPx;
-    const freeForSearch = rowWidth - tabsWidth - ACTION_GROUP_SPACING - OVERVIEW_TOOL_SIZE - otherTrayPx - safetyPx;
+    const freeWithTabs =
+      rowWidth - tabsWidth - ACTION_GROUP_SPACING - OVERVIEW_BUTTON_SIZE - otherTrayPx - safetyPx;
+    const freeWithoutTabs =
+      rowWidth - 2 * OVERVIEW_GAP - OVERVIEW_BUTTON_SIZE - otherTrayPx - 0.25 * remPx;
     const minInlineDelta = 7 * remPx;
+    const minYieldedDelta = 5.5 * remPx;
     const maxInlineWidth = 12.5 * remPx;
+    const maxYieldedWidth = 22 * remPx;
 
-    if (rowWidth > 0 && freeForSearch >= minInlineDelta) {
-      const nextWidth = Math.floor(Math.min(maxInlineWidth, OVERVIEW_TOOL_SIZE + freeForSearch));
-      if (liveOnly && searchExpandModeRef.current === "inline") {
-        searchContainerRef.current?.style.setProperty("--overview-search-width", `${nextWidth}px`);
-        return;
+    let yieldTabs = false;
+    let yieldActions = false;
+    let nextWidth = Math.floor(maxInlineWidth);
+
+    if (rowWidth > 0) {
+      if (freeWithTabs >= minInlineDelta) {
+        yieldTabs = false;
+        yieldActions = false;
+        nextWidth = Math.floor(Math.min(maxInlineWidth, OVERVIEW_BUTTON_SIZE + freeWithTabs));
+      } else if (freeWithoutTabs >= minYieldedDelta) {
+        yieldTabs = true;
+        yieldActions = false;
+        nextWidth = Math.floor(Math.min(maxYieldedWidth, OVERVIEW_BUTTON_SIZE + freeWithoutTabs));
+      } else {
+        yieldTabs = true;
+        yieldActions = true;
+        nextWidth = Math.floor(
+          Math.max(OVERVIEW_BUTTON_SIZE, Math.min(28 * remPx, rowWidth - 2 * OVERVIEW_GAP))
+        );
       }
-      setSearchExpandMode((prev) => (prev === "inline" ? prev : "inline"));
-      setSearchInlineWidth((prev) => (prev === nextWidth ? prev : nextWidth));
-    } else {
-      setSearchExpandMode((prev) => (prev === "overlay" ? prev : "overlay"));
-      setSearchInlineWidth((prev) => (prev === 0 ? prev : 0));
     }
-  }, [activeTab, activeTabCount, availableModUpdates.length]);
+
+    searchContainerRef.current?.style.setProperty("--overview-search-width", `${nextWidth}px`);
+    if (liveOnly) {
+      return;
+    }
+
+    setSearchYieldTabs((prev) => (prev === yieldTabs ? prev : yieldTabs));
+    setSearchYieldActions((prev) => (prev === yieldActions ? prev : yieldActions));
+    setSearchInlineWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+  }, [activeTab, showUpdateAllControl]);
 
   useEffect(() => {
     if (!isSearchOpen) return;
@@ -1022,10 +1256,10 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       ro?.disconnect();
       unsubZoom();
     };
-  }, [isSearchOpen, lang, activeTab, activeTabCount, measureSearchLayout]);
+  }, [isSearchOpen, lang, activeTab, measureSearchLayout]);
 
   useLayoutEffect(() => {
-    if (isSearchOpen) {
+    if (isSearchExpanded) {
       if (searchShouldFocusRef.current) {
         searchShouldFocusRef.current = false;
         searchInputRef.current?.focus({ preventScroll: true });
@@ -1034,7 +1268,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       searchRestoreFocusRef.current = false;
       searchTriggerRef.current?.focus({ preventScroll: true });
     }
-  }, [isSearchOpen]);
+  }, [isSearchExpanded]);
 
   useEffect(() => {
     if (!showSearchControl && searchOpen) {
@@ -1052,36 +1286,116 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [isSearchOpen, activeSearch.length]);
 
+  const measureTabsWidths = useCallback(() => {
+    const listEl = tabListRef.current;
+    if (!listEl) return { expandedWidth: 0, compactWidth: 0 };
+    const remPx =
+      Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const tabButtons = listEl.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    const expandedPadX = 0.625 * remPx; // px-2.5
+    const compactPadX = 0.375 * remPx; // px-1.5
+    const iconPx = 16;
+    const labelGapPx = 0.375 * remPx; // margin-left matching .overview-tab-label
+    const dotPx = 0.75 * remPx; // ml-1.5 + w-1.5
+    const baseChrome = 2 * OVERVIEW_GAP + Math.max(0, tabButtons.length - 1) * OVERVIEW_GAP;
+    let expandedWidth = baseChrome;
+    let compactWidth = baseChrome;
+    tabButtons.forEach((btn) => {
+      const textEl = btn.querySelector<HTMLElement>("[data-tab-label-text]");
+      const labelPx = textEl
+        ? Math.ceil(textEl.getBoundingClientRect().width / getCssZoomFactor())
+        : 0;
+      const dotEl = btn.querySelector<HTMLElement>("[data-tab-dot]");
+      const dotExtra = dotEl ? dotPx : 0;
+      expandedWidth += Math.max(
+        OVERVIEW_BUTTON_SIZE,
+        expandedPadX * 2 + iconPx + (labelPx > 0 ? labelGapPx + labelPx : 0) + dotExtra
+      );
+      compactWidth += Math.max(
+        OVERVIEW_BUTTON_SIZE,
+        compactPadX * 2 + iconPx + dotExtra
+      );
+    });
+    return { expandedWidth, compactWidth };
+  }, []);
+
   const measureFilterLayout = useCallback(() => {
     const neededWidth = filterInlineInnerRef.current?.scrollWidth ?? 0;
     const remPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     // Inline options replace the trigger, with 4px padding per side.
-    const inlineDelta = Math.max(0, neededWidth + 8 - OVERVIEW_TOOL_SIZE);
+    const inlineDelta = Math.max(0, neededWidth + 8 - OVERVIEW_BUTTON_SIZE);
     const rowWidth = tabRowRef.current?.clientWidth ?? 0;
-    const tabsWidth = tabListRef.current?.offsetWidth ?? 0;
-    const baseButtons = 3 + (availableModUpdates.length > 0 ? 1 : 0);
+    const { expandedWidth, compactWidth } = measureTabsWidths();
+    const baseButtons = 3;
     const trayBaseWidth = actionWidth(baseButtons) + ACTION_GROUP_SPACING;
-    const searchSlotWidth = !showSearchControl
+    const trayWithoutTabGap = actionWidth(baseButtons) + 2 * OVERVIEW_GAP;
+    const searchCollapsedPx = showSearchControl ? OVERVIEW_BUTTON_SIZE + OVERVIEW_GAP : 0;
+    const searchExpandedPx = !showSearchControl
       ? 0
-      : isSearchOpen && searchExpandMode === "inline" && searchInlineWidth > 0
+      : isSearchOpen && searchInlineWidth > 0
         ? searchInlineWidth + OVERVIEW_GAP
-        : OVERVIEW_TOOL_SIZE + OVERVIEW_GAP;
-    const fitsInline =
-      neededWidth > 0 &&
-      rowWidth - tabsWidth - trayBaseWidth - searchSlotWidth - 1.5 * remPx >= inlineDelta;
+        : OVERVIEW_BUTTON_SIZE + OVERVIEW_GAP;
+    const safetyPx = 1.5 * remPx;
 
-    if (fitsInline) {
-      setFilterExpandMode((prev) => (prev === "inline" ? prev : "inline"));
-      setFilterInlineWidth((prev) => (prev === inlineDelta ? prev : inlineDelta));
-    } else {
-      setFilterExpandMode((prev) => (prev === "dock" ? prev : "dock"));
-      setFilterInlineWidth((prev) => (prev === 0 ? prev : 0));
+    let compactTabs = false;
+    let yieldTabs = false;
+    let yieldActions = false;
+    let yieldSearch = false;
+    let maxAvailableDelta = inlineDelta;
+
+    if (rowWidth > 0 && neededWidth > 0) {
+      const freeWithAll = rowWidth - expandedWidth - trayBaseWidth - searchExpandedPx - safetyPx;
+      const freeTabsSearchCollapsed =
+        rowWidth - expandedWidth - trayBaseWidth - searchCollapsedPx - safetyPx;
+      const freeCompactTabs =
+        rowWidth - compactWidth - trayBaseWidth - searchCollapsedPx - safetyPx;
+      const freeNoTabs = rowWidth - trayWithoutTabGap - searchCollapsedPx - 0.25 * remPx;
+      const freeOnlyFilter =
+        rowWidth - 2 * OVERVIEW_GAP - searchCollapsedPx - OVERVIEW_BUTTON_SIZE - 2;
+
+      if (freeWithAll >= inlineDelta) {
+        compactTabs = false;
+        yieldTabs = false;
+        yieldActions = false;
+        yieldSearch = false;
+        maxAvailableDelta = freeWithAll;
+      } else if (isSearchOpen && freeTabsSearchCollapsed >= inlineDelta) {
+        compactTabs = false;
+        yieldTabs = false;
+        yieldActions = false;
+        yieldSearch = true;
+        maxAvailableDelta = freeTabsSearchCollapsed;
+      } else if (freeCompactTabs >= inlineDelta) {
+        compactTabs = true;
+        yieldTabs = false;
+        yieldActions = false;
+        yieldSearch = isSearchOpen;
+        maxAvailableDelta = freeCompactTabs;
+      } else if (freeNoTabs >= inlineDelta) {
+        compactTabs = true;
+        yieldTabs = true;
+        yieldActions = false;
+        yieldSearch = isSearchOpen;
+        maxAvailableDelta = freeNoTabs;
+      } else {
+        compactTabs = true;
+        yieldTabs = true;
+        yieldActions = true;
+        yieldSearch = isSearchOpen;
+        maxAvailableDelta = Math.max(0, Math.floor(freeOnlyFilter));
+      }
     }
+
+    const nextWidth = Math.max(0, Math.floor(Math.min(inlineDelta, maxAvailableDelta)));
+    setFilterCompactTabs((prev) => (prev === compactTabs ? prev : compactTabs));
+    setFilterYieldTabs((prev) => (prev === yieldTabs ? prev : yieldTabs));
+    setFilterYieldActions((prev) => (prev === yieldActions ? prev : yieldActions));
+    setFilterYieldSearch((prev) => (prev === yieldSearch ? prev : yieldSearch));
+    setFilterInlineWidth((prev) => (prev === nextWidth ? prev : nextWidth));
   }, [
-    availableModUpdates.length,
+    measureTabsWidths,
     showSearchControl,
     isSearchOpen,
-    searchExpandMode,
     searchInlineWidth,
   ]);
 
@@ -1098,7 +1412,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     if (typeof ResizeObserver !== "undefined") {
       ro = new ResizeObserver(onResize);
       if (tabRowRef.current) ro.observe(tabRowRef.current);
-      if (tabListRef.current) ro.observe(tabListRef.current);
       if (filterInlineInnerRef.current) ro.observe(filterInlineInnerRef.current);
     }
 
@@ -1115,34 +1428,27 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
   }, [
     filterMenuOpen,
     lang,
-    mods.length,
-    enabledModsCount,
+    activeTab,
+    filterTotalCount,
+    filterEnabledCount,
     measureFilterLayout,
   ]);
 
   const openFilterPopover = () => {
-    if (filterOverflowTimerRef.current !== null) {
-      window.clearTimeout(filterOverflowTimerRef.current);
-      filterOverflowTimerRef.current = null;
+    setViewMenuOpen(false);
+    if (searchOpen && activeSearch.length === 0) {
+      setSearchOpen(false);
     }
-
     measureFilterLayout();
-    setFilterOverflowOpen(true);
     setFilterMenuOpen(true);
   };
 
   const closeFilterPopover = () => {
     setFilterMenuOpen(false);
-    if (filterOverflowTimerRef.current !== null) {
-      window.clearTimeout(filterOverflowTimerRef.current);
-    }
-    filterOverflowTimerRef.current = window.setTimeout(() => {
-      setFilterOverflowOpen(false);
-      filterOverflowTimerRef.current = null;
-    }, 220);
   };
 
   const openContentSearch = () => {
+    setViewMenuOpen(false);
     if (filterMenuOpen) {
       closeFilterPopover();
     }
@@ -1150,6 +1456,96 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     measureSearchLayout();
     setSearchOpen(true);
   };
+
+  useEffect(() => {
+    if (!viewMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        viewMenuRef.current?.contains(target) ||
+        viewTriggerRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setViewMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setViewMenuOpen(false);
+        viewTriggerRef.current?.focus({ preventScroll: true });
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [viewMenuOpen]);
+
+  useEffect(() => {
+    setViewMenuOpen(false);
+  }, [activeTab]);
+
+  // Single source of truth for collapsing tab labels based on exact intrinsic width.
+  // Measuring inner inline-block label text avoids observing animated grid tracks
+  // (which caused expand/collapse ping-pong during UI scale transitions).
+  useLayoutEffect(() => {
+    const EXPAND_HYSTERESIS_PX = 16;
+    const checkTabsFit = () => {
+      const rowWidth = tabRowRef.current?.clientWidth ?? 0;
+      const listEl = tabListRef.current;
+      if (!rowWidth || !listEl || rowTabsYielded) return;
+
+      const toolbarButtons =
+        activeTab === "companion"
+          ? 0
+          : activeTab === "worlds"
+            ? 3
+            : 4;
+      const reservedPx =
+        toolbarButtons > 0
+          ? actionWidth(toolbarButtons) + ACTION_GROUP_SPACING + 8
+          : 0;
+      const { expandedWidth: expandedTabsWidth } = measureTabsWidths();
+
+      const shouldCollapse = forceCompactTabs
+        ? expandedTabsWidth + reservedPx + EXPAND_HYSTERESIS_PX > rowWidth
+        : expandedTabsWidth + reservedPx > rowWidth;
+
+      if (shouldCollapse !== forceCompactTabs) {
+        setForceCompactTabs(shouldCollapse);
+      }
+    };
+
+    checkTabsFit();
+    const ro =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(checkTabsFit) : null;
+    if (ro && tabRowRef.current) ro.observe(tabRowRef.current);
+    const unsubZoom = subscribeZoomSettled(checkTabsFit);
+    window.addEventListener("resize", checkTabsFit);
+    let cancelled = false;
+    document.fonts?.ready.then(() => {
+      if (!cancelled) checkTabsFit();
+    });
+    return () => {
+      cancelled = true;
+      ro?.disconnect();
+      unsubZoom();
+      window.removeEventListener("resize", checkTabsFit);
+    };
+  }, [
+    measureTabsWidths,
+    activeTab,
+    showUpdateAllControl,
+    rowTabsYielded,
+    forceCompactTabs,
+    lang,
+    isCompanionInstalled,
+    availableModUpdates.length,
+    companionStatus?.updateAvailable,
+  ]);
 
   const closeContentSearch = (restoreFocus: boolean) => {
     searchRestoreFocusRef.current = restoreFocus;
@@ -1201,6 +1597,9 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     cleanupDragListenersRef.current?.();
 
     const initialSelection = new Set(selectedModFilesRef.current);
+    const startMod = filteredModsRef.current[startIdx];
+    const dragAction: "select" | "deselect" =
+      startMod && initialSelection.has(startMod.fileName) ? "deselect" : "select";
     const shiftAtStart = e.shiftKey;
     let currentIdx = startIdx;
     let hasDragged = false;
@@ -1233,7 +1632,9 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       const next = new Set(initialSelection);
       for (let i = from; i <= to; i++) {
         const m = list[i];
-        if (m) next.add(m.fileName);
+        if (!m) continue;
+        if (dragAction === "deselect") next.delete(m.fileName);
+        else next.add(m.fileName);
       }
       setSelectedModFiles(next);
     };
@@ -1313,7 +1714,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
         const endMod = list[currentIdx];
         if (endMod) {
           lastClickedModRef.current = endMod.fileName;
-          lastSelectionActionRef.current = "select";
+          lastSelectionActionRef.current = dragAction;
         }
       } else {
         const clickedMod = list[startIdx];
@@ -1385,22 +1786,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
 
   const handleStopClick = () => {
     if (!activeSession) return;
-    if (activeSession.status === "preparing") {
-      stopInstanceSession(instance.id);
-      return;
-    }
-    if (!confirmStopArmed) {
-      setConfirmStopArmed(true);
-      if (stopArmTimerRef.current !== null) {
-        window.clearTimeout(stopArmTimerRef.current);
-      }
-      stopArmTimerRef.current = window.setTimeout(() => {
-        setConfirmStopArmed(false);
-        stopArmTimerRef.current = null;
-      }, 3200);
-      return;
-    }
-    setConfirmStopArmed(false);
     stopInstanceSession(instance.id);
   };
 
@@ -1425,7 +1810,24 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
     }
   };
 
+  const handleCopyModNames = async (names: string[]) => {
+    const text = names.join("\n");
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      pushToast(t("copied"));
+    } catch {
+      pushToast(t("failedToCopy"), "error");
+    }
+  };
+
   const isPreparing = activeSession?.status === "preparing";
+  const isCancelling = activeSession?.stage === "stopping...";
+  const launchState = !activeSession
+    ? "idle"
+    : isPreparing
+      ? "preparing"
+      : "running";
   const hasCrashReportsOnDisk = diskLogFiles.some((f) => f.kind === "crash");
   const showConsoleBtn = Boolean(
     activeSession || lastRun || diskLogFiles.length > 0
@@ -1533,101 +1935,132 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
       .catch((error) => pushToast(error, "error")),
   };
   const sectionActions = buildSectionActions(currentSection);
-  const hasActiveContent = contentTabDefs.some((tab) => tab.id === activeTab && tab.count > 0);
 
   const tabListRef = useRef<HTMLDivElement | null>(null);
-  const [tabMotion, setTabMotion] = useState<{
+  const tabPill = useSlidingIndicator(tabListRef, {
+    activeKey: activeTab,
+    suspend: rowTabsYielded,
+    snapKey: `${instance.id}:${isCompanionInstalled ? 1 : 0}`,
+  });
+
+  const pendingNav = getPendingNavMotion();
+  const prevTabNavRef = useRef<{
     instanceId: string;
     tab: InstanceOverviewTab;
+    navSeq: number;
+  }>({
+    instanceId: instance.id,
+    tab: activeTab,
+    navSeq: pendingNav.seq,
+  });
+  const latchedTabDirRef = useRef<{
+    key: string;
     dir: "forward" | "backward" | "none";
-  }>({ instanceId: instance.id, tab: activeTab, dir: "none" });
+  }>({
+    key: `${instance.id}:${activeTab}`,
+    dir: "none",
+  });
 
-  type OverviewActionMode = "mods" | "section";
-  const currentActionMode: OverviewActionMode | null = hasActiveContent
-    ? sectionActions
-      ? "section"
-      : "mods"
-    : null;
-  const [retainedActionState, setRetainedActionState] = useState<{
-    instanceId: string;
-    mode: OverviewActionMode;
-    section: typeof currentSection;
-  } | null>(
-    currentActionMode
-      ? { instanceId: instance.id, mode: currentActionMode, section: currentSection }
-      : null
-  );
-  const [actionsTrayAnimated, setActionsTrayAnimated] = useState(false);
-
-  useEffect(() => {
-    setActionsTrayAnimated(false);
-    const raf = requestAnimationFrame(() => setActionsTrayAnimated(true));
-    return () => cancelAnimationFrame(raf);
-  }, [instance.id]);
-
-  useEffect(() => {
-    if (currentActionMode) {
-      setRetainedActionState({
-        instanceId: instance.id,
-        mode: currentActionMode,
-        section: currentSection,
-      });
-    } else if (retainedActionState && retainedActionState.instanceId !== instance.id) {
-      setRetainedActionState(null);
+  const tabPanelKey = `${instance.id}:${activeTab}`;
+  if (latchedTabDirRef.current.key !== tabPanelKey) {
+    let dir: "forward" | "backward" | "none" = "none";
+    if (prevTabNavRef.current.instanceId === instance.id) {
+      if (pendingNav.seq !== prevTabNavRef.current.navSeq) {
+        dir = pendingNav.dir;
+      } else {
+        const prevIdx = availableTabs.indexOf(prevTabNavRef.current.tab);
+        const nextIdx = availableTabs.indexOf(activeTab);
+        if (prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx) {
+          dir = nextIdx > prevIdx ? "forward" : "backward";
+        }
+      }
     }
-  }, [currentActionMode, instance.id, currentSection, retainedActionState?.instanceId]);
+    latchedTabDirRef.current = { key: tabPanelKey, dir };
+  }
+
+  useLayoutEffect(() => {
+    prevTabNavRef.current = {
+      instanceId: instance.id,
+      tab: activeTab,
+      navSeq: pendingNav.seq,
+    };
+  });
+
+  const [trayState, setTrayState] = useState<{
+    instanceId: string;
+    animated: boolean;
+  }>({ instanceId: instance.id, animated: false });
+
+  if (trayState.instanceId !== instance.id) {
+    setTrayState({ instanceId: instance.id, animated: false });
+  }
+  const actionsTrayAnimated = trayState.instanceId === instance.id && trayState.animated;
+
+  useEffect(() => {
+    if (isActiveTabPending || actionsTrayAnimated) return;
+    const raf = requestAnimationFrame(() => {
+      setTrayState((prev) =>
+        prev.instanceId === instance.id && !prev.animated
+          ? { ...prev, animated: true }
+          : prev
+      );
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [instance.id, isActiveTabPending, actionsTrayAnimated]);
 
   const handleSelectTab = (nextTab: InstanceOverviewTab) => {
     if (nextTab === activeTab) return;
-    const prevIdx = contentTabDefs.findIndex((tab) => tab.id === activeTab);
-    const nextIdx = contentTabDefs.findIndex((tab) => tab.id === nextTab);
-    const dir =
-      prevIdx >= 0 && nextIdx >= 0
-        ? nextIdx > prevIdx
-          ? "forward"
-          : "backward"
-        : "none";
     setFilterMenuOpen(false);
     searchShouldFocusRef.current = false;
     setSearchOpen((contentSearchByTab[nextTab] ?? "").length > 0);
-    setActionsTrayAnimated(true);
-    setTabMotion({ instanceId: instance.id, tab: nextTab, dir });
+    setTrayState({ instanceId: instance.id, animated: true });
     setInstanceOverviewTab(nextTab);
   };
 
-  const displayedActionMode: OverviewActionMode | null =
-    currentActionMode ??
-    (retainedActionState?.instanceId === instance.id ? retainedActionState.mode : null);
-  const prevActionSwapRef = useRef<{
-    instanceId: string;
-    mode: OverviewActionMode | null;
-  }>({ instanceId: instance.id, mode: displayedActionMode });
-  const animateActionSwapRef = useRef(false);
-  if (prevActionSwapRef.current.instanceId !== instance.id) {
-    animateActionSwapRef.current = false;
-    prevActionSwapRef.current = { instanceId: instance.id, mode: displayedActionMode };
-  } else if (prevActionSwapRef.current.mode !== displayedActionMode) {
-    animateActionSwapRef.current =
-      prevActionSwapRef.current.mode !== null && displayedActionMode !== null;
-    prevActionSwapRef.current.mode = displayedActionMode;
-  }
-  const animateActionSwap = animateActionSwapRef.current;
-  const displayedSectionActions =
-    sectionActions ??
-    (retainedActionState?.instanceId === instance.id
-      ? buildSectionActions(retainedActionState.section)
-      : null);
-  const actionButtonCount =
-    displayedActionMode === "section"
-      ? 2
-      : displayedActionMode === "mods"
-        ? 3 + (availableModUpdates.length > 0 ? 1 : 0)
-        : 0;
-  const actionsTrayWidth = actionWidth(actionButtonCount);
-  const activeTabDir =
-    tabMotion.instanceId === instance.id && tabMotion.tab === activeTab
-      ? tabMotion.dir
-      : "none";
+  const isRefreshingActiveTab =
+    activeTab === "mods"
+      ? checkModUpdatesMutation.isPending
+      : activeTab === "resourcepacks"
+        ? isFetchingResourcepacks
+        : activeTab === "shaderpacks"
+          ? isFetchingShaderpacks
+          : activeTab === "worlds"
+            ? isFetchingWorlds
+            : false;
+  const refreshButtonLabel =
+    activeTab === "mods" ? checkModUpdatesLabel : t("refresh");
+  const handleRefreshOrCheckUpdates = () => {
+    if (activeTab === "mods") {
+      checkModUpdatesMutation.mutate();
+    } else if (activeTab === "resourcepacks") {
+      void refetchResourcepacks();
+    } else if (activeTab === "shaderpacks") {
+      void refetchShaderpacks();
+    } else if (activeTab === "worlds") {
+      void refetchWorlds();
+    }
+  };
+  const addButtonLabel = sectionActions ? sectionActions.browseLabel : t("addMods");
+  const handleOpenActiveCatalog = () => {
+    if (sectionActions) {
+      sectionActions.openCatalog();
+    } else {
+      openContentCatalog("mod");
+    }
+  };
+  const folderButtonLabel = sectionActions ? sectionActions.folderLabel : t("modsFolder");
+  const handleOpenActiveFolder = () => {
+    if (sectionActions) {
+      sectionActions.openFolder();
+    } else {
+      void riftApi
+        .openFolder(`${instance.path}/mods`)
+        .catch((error) => pushToast(error, "error"));
+    }
+  };
+
+  const activeTabDir = latchedTabDirRef.current.dir;
+  const tabMotion = activeTabDir === "none" ? instanceMotion : activeTabDir;
 
   const showModpackUpdateBanner = Boolean(
     modpackUpdate && modpackUpdate.latestVersionId !== dismissedModpackUpdateId
@@ -1671,25 +2104,44 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
 
       {resolvedBanner.kind !== "none" && (
         <div className="instance-cover" aria-hidden="true">
-          {resolvedBanner.kind === "image" ? (
-            <img
-              src={resolvedBanner.src}
-              data-pixelated={resolvedBanner.pixelated ? "true" : "false"}
-              alt=""
-              draggable={false}
-            />
-          ) : (
-            <div
-              className="instance-cover-fill"
-              style={{ background: resolvedBanner.background }}
-            />
-          )}
+          <div className="instance-cover-stage" data-kind={resolvedBanner.kind}>
+            {bannerState.previous &&
+              (bannerState.previous.banner.kind === "image" ? (
+                <img
+                  key={`prev:${bannerState.previous.key}`}
+                  src={bannerState.previous.banner.src}
+                  alt=""
+                  draggable={false}
+                />
+              ) : bannerState.previous.banner.kind === "gradient" ? (
+                <div
+                  key={`prev:${bannerState.previous.key}`}
+                  className="instance-cover-fill"
+                  style={{ background: bannerState.previous.banner.background }}
+                />
+              ) : null)}
+            {resolvedBanner.kind === "image" ? (
+              <img
+                key={bannerKey}
+                src={resolvedBanner.src}
+                alt=""
+                draggable={false}
+                className={bannerState.animate ? "instance-cover-crossfade" : undefined}
+              />
+            ) : (
+              <div
+                key={bannerKey}
+                className={`instance-cover-fill${bannerState.animate ? " instance-cover-crossfade" : ""}`}
+                style={{ background: resolvedBanner.background }}
+              />
+            )}
+          </div>
         </div>
       )}
 
       {/* Offline fallback prompt when Microsoft auth servers are unreachable */}
       {offlineFallbackOffer && !activeSession && (
-        <div className="mb-3 rounded-xl bg-amber-500/12 border border-amber-500/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 shrink-0 view-enter">
+        <div className="relative z-[1] mb-3 rounded-xl bg-amber-500/12 border border-amber-500/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 shrink-0 view-enter">
           <div className="flex items-start gap-2.5 min-w-0 flex-1">
             <WifiOff className="w-4 h-4 text-tone-warn-icon shrink-0 mt-0.5" />
             <div className="min-w-0">
@@ -1724,7 +2176,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
 
       {/* Crash banner if the last launch exited with a non-zero code */}
       {hasCrashedLastRun && lastRun && (
-        <div className="mb-3 rounded-xl bg-red-500/12 border border-red-500/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 shrink-0 view-enter">
+        <div className="relative z-[1] mb-3 rounded-xl bg-red-500/12 border border-red-500/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 shrink-0 view-enter">
           <div className="flex items-start gap-2.5 min-w-0 flex-1">
             <AlertTriangle className="w-4 h-4 text-tone-danger-icon shrink-0 mt-0.5" />
             <div className="min-w-0">
@@ -1775,7 +2227,9 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
 
       {/* Clean Hero Header with inline Preparing / Running state */}
       <PanelHeader
-        className="instance-heading border-b-0! pb-1!"
+        className="instance-heading z-[1] border-b-0! pb-1!"
+        identityKey={instance.id}
+        identityMotion={instanceMotion === "none" ? undefined : instanceMotion}
         leading={
           resolvedBanner.kind !== "none" ? (
             <div className="instance-cover-avatar">
@@ -1841,57 +2295,93 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                 <SolarSettingsIcon size={16} />
               </button>
             </div>
-            {!activeSession ? (
-              <button
-                type="button"
-                onClick={handlePlay}
-                title={`${t("play")} (${modKeyPrefix}↵)`}
-                className={`${BTN_PLAY} ${LAUNCH_BUTTON_SIZE} min-w-[86px]`}
-              >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                <span>{t("play")}</span>
-              </button>
-            ) : isPreparing ? (
-              <button
-                type="button"
-                onClick={handleStopClick}
-                className={`${BTN_SECONDARY} ${LAUNCH_BUTTON_SIZE} tabular-nums`}
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-tone-info animate-pulse shrink-0" />
-                <span>
-                  {t("cancelLaunch")} · {Math.round(activeSession.progress)}%
+            <button
+              type="button"
+              data-state={launchState}
+              data-cancelling={isCancelling || undefined}
+              disabled={isCancelling}
+              onClick={!activeSession ? handlePlay : handleStopClick}
+              title={
+                !activeSession
+                  ? `${t("play")} (${modKeyPrefix}↵)`
+                  : isPreparing
+                    ? t("cancelLaunch")
+                    : t("stop")
+              }
+              aria-label={
+                !activeSession
+                  ? t("play")
+                  : isPreparing
+                    ? isCancelling
+                      ? t("stopping")
+                      : t("cancelLaunch")
+                    : isCancelling
+                      ? t("stopping")
+                      : t("stop")
+              }
+              className="launch-btn tabular-nums"
+            >
+              {!activeSession ? (
+                <span className="launch-btn-layer" data-slot="default">
+                  <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                  <span>{t("play")}</span>
                 </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleStopClick}
-                title={confirmStopArmed ? t("confirmStopDesc") : t("stop")}
-                className={`${BTN_DANGER} ${LAUNCH_BUTTON_SIZE} tabular-nums ${
-                  confirmStopArmed ? "bg-danger-hover ring-1 ring-tone-danger/45" : ""
-                }`}
-              >
-                <Square className="w-2.5 h-2.5 fill-current shrink-0" />
-                <span>
-                  {confirmStopArmed ? t("confirmStopShort") : t("stop")}
-                </span>
-                {!confirmStopArmed && (
-                  <span className="text-on-danger/75 font-normal">
-                    {formatElapsed(activeSession.startedAt, nowTs)}
+              ) : isPreparing ? (
+                <>
+                  <span
+                    className="launch-btn-layer"
+                    data-slot="default"
+                    data-swappable="true"
+                  >
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-tone-info shrink-0" />
+                    <span>{t("starting")}</span>
                   </span>
-                )}
-              </button>
-            )}
+                  <span className="launch-btn-layer" data-slot="alt" aria-hidden="true">
+                    {isCancelling ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <X className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{isCancelling ? t("stopping") : t("cancelLaunch")}</span>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span
+                    className="launch-btn-layer"
+                    data-slot="default"
+                    data-swappable="true"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-tone-success animate-pulse shrink-0" />
+                    <span className="text-[12.5px] font-medium tabular-nums">
+                      {formatElapsed(activeSession.startedAt, nowTs)}
+                    </span>
+                  </span>
+                  <span className="launch-btn-layer" data-slot="alt" aria-hidden="true">
+                    {isCancelling ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Square className="w-2.5 h-2.5 fill-current shrink-0" />
+                    )}
+                    <span>{isCancelling ? t("stopping") : t("stop")}</span>
+                  </span>
+                </>
+              )}
+            </button>
           </div>
         }
         bottom={
           customDescription ? (
-            <div className={`group/desc relative ${descExpanded ? "pr-6" : ""}`}>
+            <div
+              key={instance.id}
+              data-view-motion={instanceMotion === "none" ? undefined : instanceMotion}
+              className={`group/desc relative ${descExpanded ? "pr-6" : ""}`}
+            >
               {descExpanded ? (
                 <ScrollArea
                   className="max-h-[140px]"
-                  viewportClassName="max-h-[140px] pr-2"
-                  trackInset={2}
+                  viewportClassName="max-h-[140px] pr-2.5"
+                  trackInset={6}
                   fadeEdges
                 >
                   {sanitizedDescriptionHtml ? (
@@ -1958,7 +2448,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
 
       {/* Modpack update banner (when installed from Modrinth and newer version exists) */}
       {showModpackUpdateBanner && modpackUpdate && (
-        <div className="mt-2.5 mb-1.5 rounded-xl bg-tone-info/[0.08] border border-tone-info/22 px-3 py-2 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2 shrink-0 view-enter">
+        <div className="relative z-[1] mt-2.5 mb-1.5 rounded-xl bg-tone-info/[0.08] border border-tone-info/22 px-3 py-2 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2 shrink-0 view-enter">
           <div className="flex items-center gap-2 min-w-0">
             <ArrowUpCircle className="w-3.5 h-3.5 text-tone-info shrink-0" />
             <span className="text-[12px] text-(color:--text-primary) truncate">
@@ -2000,22 +2490,77 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
         </div>
       )}
 
+      {/* Built-in Rift Companion install offer banner for compatible instances */}
+      {showCompanionInstallBanner && companionStatus && (
+        <div className="relative z-[1] mt-2.5 mb-1.5 rounded-xl bg-ink/[0.04] border border-(--border-subtle) px-3 py-2 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2 shrink-0 view-enter">
+          <div className="flex items-center gap-2 min-w-0">
+            <SolarCompanionIcon active size={15} className="text-accent-text shrink-0" />
+            <div className="min-w-0 flex items-baseline gap-2 flex-wrap">
+              <span className="text-[12px] font-medium text-(color:--text-primary)">
+                {t("companionInstallPromptTitle")}
+              </span>
+              <span className="hidden @[520px]:inline text-[11.5px] text-(color:--text-muted)">
+                {t("companionInstallPromptDesc")}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0 ml-auto">
+            <button
+              type="button"
+              disabled={companionInstallMutation.isPending}
+              onClick={() => companionInstallMutation.mutate(instance.id)}
+              className="h-6 px-2.5 rounded-md bg-accent/16 hover:bg-accent/24 text-[11px] font-medium text-accent-text flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {companionInstallMutation.isPending ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Plus className="w-3 h-3" />
+              )}
+              <span>
+                {companionInstallMutation.isPending
+                  ? t("companionAddingBtn")
+                  : t("companionAddBtn")}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                dismissCompanionInstallPrompt(instance.id);
+                setCompanionDismissTick((n) => n + 1);
+              }}
+              aria-label={t("dismiss")}
+              className="w-6 h-6 rounded-md hover:bg-ink/[0.08] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Section picker and installed content actions */}
       <div
         ref={tabRowRef}
         className="relative z-20 pt-0 pb-1 flex flex-nowrap items-center shrink-0"
       >
         <div
-          ref={tabListRef}
-          role="tablist"
-          aria-hidden={isSearchOverlayOpen}
-          inert={isSearchOverlayOpen}
-          className={`relative overview-control-group transition-[opacity,transform] duration-150 ${
-            isSearchOverlayOpen
-              ? "opacity-0 scale-[0.985] pointer-events-none"
-              : "opacity-100 scale-100"
-          }`}
+          data-yielded={rowTabsYielded ? "true" : "false"}
+          data-compact={effectiveCompactTabs ? "true" : "false"}
+          aria-hidden={rowTabsYielded}
+          inert={rowTabsYielded}
+          className="overview-tabs-slot"
         >
+          <div className="overview-tabs-inner">
+            <div
+              ref={tabListRef}
+              role="tablist"
+              className="relative overview-control-group w-max"
+            >
+          <div
+            aria-hidden="true"
+            data-animate={tabPill.animate ? "true" : undefined}
+            className="sliding-pill rounded-lg overview-tab-pill"
+            style={tabPill.style}
+          />
           {contentTabDefs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -2041,6 +2586,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                 key={tab.id}
                 type="button"
                 role="tab"
+                data-pill-key={tab.id}
                 aria-selected={isActive}
                 aria-label={companionTooltip}
                 title={companionTooltip}
@@ -2052,9 +2598,11 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                   }
                   handleSelectTab(tab.id);
                 }}
-                className={`group/tab relative z-[1] h-(--overview-button) min-w-(--overview-button) leading-none rounded-lg font-medium inline-flex items-center justify-center transition-[color,padding] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer select-none px-1.5 @[720px]:px-2 @[880px]:px-3 text-[11px] @[720px]:text-[11.5px] whitespace-nowrap shrink-0 overflow-hidden disabled:cursor-default ${
+                className={`overview-tab-btn group/tab relative z-[1] h-(--overview-button) min-w-(--overview-button) leading-none rounded-lg font-medium inline-flex items-center justify-center transition-[color,padding] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer select-none ${
+                  effectiveCompactTabs ? "px-1.5" : "px-2.5"
+                } text-[11.5px] whitespace-nowrap shrink-0 overflow-hidden disabled:cursor-default ${
                   isActive
-                    ? "text-accent-text"
+                    ? `text-accent-text${tabPill.showFallback ? " overview-tab-pill" : ""}`
                     : "text-(color:--text-secondary) hover:text-(color:--text-primary)"
                 }`}
               >
@@ -2074,20 +2622,22 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                       isActive ? "text-accent-text scale-100" : "opacity-80"
                     }`}
                   />
-                  <span
-                    data-collapse={isCompanionInstalled ? "680" : "560"}
-                    className="overview-tab-label"
-                  >
-                    <span>{tab.label}</span>
+                  <span className="overview-tab-label">
+                    <span>
+                      <span data-tab-label-text="true" className="inline-block whitespace-nowrap">
+                        {tab.label}
+                      </span>
+                    </span>
                   </span>
                   {hasUpdatesBadge && (
                     <span
+                      data-tab-dot="true"
                       title={`${availableModUpdates.length} ${t("modUpdatesAvailable")}`}
                       className="ml-1.5 w-1.5 h-1.5 rounded-full bg-tone-info shrink-0"
                     />
                   )}
                   {companionUpdateMode && (
-                    <span className="ml-1.5 relative flex w-1.5 h-1.5 shrink-0">
+                    <span data-tab-dot="true" className="ml-1.5 relative flex w-1.5 h-1.5 shrink-0">
                       <span className="absolute inline-flex h-full w-full rounded-full bg-tone-info/60 animate-ping" />
                       <span className="relative inline-flex w-1.5 h-1.5 rounded-full bg-tone-info" />
                     </span>
@@ -2140,337 +2690,275 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
               </button>
             );
           })}
+            </div>
+          </div>
         </div>
 
         <div className="flex-1" />
         <div
-          className={hasActiveContent || showSearchControl ? "overview-control-group ml-2" : "flex"}
-          style={hasActiveContent || showSearchControl ? OVERVIEW_TOOL_STYLE : undefined}
+          data-yield-tabs={rowTabsYielded ? "true" : "false"}
+          className={showToolbar ? "overview-control-group overview-toolbar-group" : "hidden"}
         >
-          {showSearchControl && (
-            <div
-              ref={searchContainerRef}
-              role="search"
-              data-open={isSearchOpen ? "true" : "false"}
-              data-overlay={isSearchOverlayOpen ? "true" : "false"}
-              data-has-value={activeSearch.length > 0 ? "true" : "false"}
-              style={
-                !isSearchOverlayOpen && isSearchOpen && searchInlineWidth > 0
-                  ? ({ "--overview-search-width": `${searchInlineWidth}px` } as React.CSSProperties)
-                  : undefined
-              }
-              className="overview-search shrink-0"
+          <div
+            ref={searchContainerRef}
+            role="search"
+            data-open={isSearchExpanded ? "true" : "false"}
+            data-has-value={activeSearch.length > 0 ? "true" : "false"}
+            style={
+              isSearchExpanded && searchInlineWidth > 0
+                ? ({ "--overview-search-width": `${searchInlineWidth}px` } as React.CSSProperties)
+                : undefined
+            }
+            className="overview-search shrink-0"
+          >
+            <button
+              ref={searchTriggerRef}
+              type="button"
+              onClick={() => {
+                if (isSearchExpanded) {
+                  searchInputRef.current?.focus({ preventScroll: true });
+                } else {
+                  openContentSearch();
+                }
+              }}
+              aria-label={activeSearchPlaceholder}
+              aria-expanded={isSearchExpanded}
+              title={activeSearchPlaceholder}
+              className="overview-search-trigger"
             >
-              <button
-                ref={searchTriggerRef}
-                type="button"
-                onClick={() => {
-                  if (isSearchOpen) {
-                    searchInputRef.current?.focus({ preventScroll: true });
-                  } else {
-                    openContentSearch();
+              <MagnifierIcon aria-hidden="true" size={16} strokeWidth={1.85} />
+              {activeSearch.length > 0 && !isSearchExpanded && (
+                <span className="w-1.5 h-1.5 rounded-full bg-accent absolute top-1 right-1" />
+              )}
+            </button>
+
+            <div
+              aria-hidden={!isSearchExpanded}
+              inert={!isSearchExpanded}
+              className="overview-search-body"
+            >
+              <input
+                ref={searchInputRef}
+                type="text"
+                inputMode="search"
+                autoComplete="off"
+                aria-label={activeSearchPlaceholder}
+                placeholder={activeSearchPlaceholder}
+                value={activeSearch}
+                onChange={(event) => setActiveSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeContentSearch(true);
                   }
                 }}
-                aria-label={activeSearchPlaceholder}
-                aria-expanded={isSearchOpen}
-                title={activeSearchPlaceholder}
-                className="overview-search-trigger"
+                className="min-w-0 flex-1 h-full bg-transparent text-[12px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/65 focus:outline-none pr-1"
+              />
+              <button
+                type="button"
+                onClick={() => closeContentSearch(true)}
+                title={t("close")}
+                aria-label={t("close")}
+                className="size-6 shrink-0 rounded-md text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.08] inline-flex items-center justify-center transition-colors cursor-pointer"
               >
-                <MagnifierIcon aria-hidden="true" size={14} strokeWidth={1.85} />
+                <X aria-hidden="true" className="size-3.5" />
               </button>
-
-              <div
-                aria-hidden={!isSearchOpen}
-                inert={!isSearchOpen}
-                className="overview-search-body"
-              >
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  inputMode="search"
-                  autoComplete="off"
-                  aria-label={activeSearchPlaceholder}
-                  placeholder={activeSearchPlaceholder}
-                  value={activeSearch}
-                  onChange={(event) => setActiveSearch(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      closeContentSearch(true);
-                    }
-                  }}
-                  className="min-w-0 flex-1 h-full bg-transparent text-[12px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/65 focus:outline-none pr-1"
-                />
-                <button
-                  type="button"
-                  onClick={() => closeContentSearch(true)}
-                  title={t("close")}
-                  aria-label={t("close")}
-                  className="size-5 shrink-0 rounded-md text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <X aria-hidden="true" className="size-3" />
-                </button>
-              </div>
             </div>
-          )}
+          </div>
 
           <div
-            data-visible={hasActiveContent ? "true" : "false"}
+            data-visible={showToolbar && !actionsTrayYielded ? "true" : "false"}
             data-animated={actionsTrayAnimated ? "true" : "false"}
-            data-search-overlay={isSearchOverlayOpen ? "true" : "false"}
-            data-popover-open={
-              hasActiveContent && (filterMenuOpen || filterOverflowOpen) ? "true" : "false"
-            }
-            data-inline-filter={filterExpandMode === "inline" ? "true" : "false"}
-            aria-hidden={!hasActiveContent || isSearchOverlayOpen}
-            inert={!hasActiveContent || isSearchOverlayOpen}
-            style={{
-              width: hasActiveContent
-                ? filterMenuOpen && filterExpandMode === "inline" && filterInlineWidth > 0
-                  ? actionsTrayWidth + filterInlineWidth
-                  : actionsTrayWidth
-                : "0px",
-            }}
+            aria-hidden={!showToolbar || actionsTrayYielded}
+            inert={!showToolbar || actionsTrayYielded}
             className="overview-actions-tray"
           >
-            {displayedActionMode && (
-              <div className="overview-actions-inner">
-                <div
-                  key={displayedActionMode}
-                  className={`flex items-center gap-(--overview-gap) shrink-0 ${
-                    animateActionSwap ? "overview-actions-swap" : ""
-                  }`}
-                >
-                  {displayedActionMode === "section" && displayedSectionActions ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={displayedSectionActions.openCatalog}
-                        title={displayedSectionActions.browseLabel}
-                        aria-label={displayedSectionActions.browseLabel}
-                        className={OVERVIEW_ICON_BUTTON}
+            <div className="overview-actions-inner">
+              <div
+                data-visible={showFilterControl ? "true" : "false"}
+                data-animated={actionsTrayAnimated ? "true" : "false"}
+                data-inline-filter="true"
+                data-last={trailingActionsYielded ? "true" : "false"}
+                aria-hidden={!showFilterControl}
+                inert={!showFilterControl}
+                style={{
+                  width: showFilterControl
+                    ? filterMenuOpen && filterInlineWidth > 0
+                      ? OVERVIEW_BUTTON_SIZE + filterInlineWidth
+                      : OVERVIEW_BUTTON_SIZE
+                    : 0,
+                }}
+                className="overview-tool-slot"
+              >
+                {(() => {
+                  const filterOptions = [
+                    {
+                      id: "all" as const,
+                      label: t("modsFilterAll"),
+                      count: filterTotalCount,
+                      dotClass: "bg-ink/40",
+                    },
+                    {
+                      id: "enabled" as const,
+                      label: t("modsFilterEnabled"),
+                      count: filterEnabledCount,
+                      dotClass: "bg-tone-success",
+                    },
+                    {
+                      id: "disabled" as const,
+                      label: t("modsFilterDisabled"),
+                      count: filterDisabledCount,
+                      dotClass: "bg-ink/25",
+                    },
+                  ] as const;
+
+                  return (
+                    <div
+                      ref={filterMenuRef}
+                      className="mod-filter-anchor relative flex items-center min-w-0 max-w-full"
+                    >
+                      <div
+                        data-inline-open={filterMenuOpen ? "true" : "false"}
+                        className="mod-filter-pill"
                       >
-                        <Plus className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={displayedSectionActions.openFolder}
-                        title={displayedSectionActions.folderLabel}
-                        aria-label={displayedSectionActions.folderLabel}
-                        className={OVERVIEW_ICON_BUTTON}
-                      >
-                        <SolarFolderOpenIcon size={14} />
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      {(() => {
-                        const filterOptions = [
-                          {
-                            id: "all" as const,
-                            label: t("modsFilterAll"),
-                            count: mods.length,
-                            dotClass: "bg-ink/40",
-                          },
-                          {
-                            id: "enabled" as const,
-                            label: t("modsFilterEnabled"),
-                            count: enabledModsCount,
-                            dotClass: "bg-tone-success",
-                          },
-                          {
-                            id: "disabled" as const,
-                            label: t("modsFilterDisabled"),
-                            count: disabledModsCount,
-                            dotClass: "bg-ink/25",
-                          },
-                        ] as const;
-                        const inlineOpen = filterMenuOpen && filterExpandMode === "inline";
-                        const dockOpen = filterMenuOpen && filterExpandMode === "dock";
-
-                        return (
-                          <div
-                            ref={filterMenuRef}
-                            data-dock-open={dockOpen ? "true" : "false"}
-                            className="mod-filter-anchor relative flex items-center"
-                          >
-                            <div
-                              data-inline-open={inlineOpen ? "true" : "false"}
-                              className="mod-filter-pill"
-                            >
-                              <div
-                                aria-hidden={inlineOpen}
-                                inert={inlineOpen}
-                                className="mod-filter-trigger-wrap"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    filterMenuOpen
-                                      ? closeFilterPopover()
-                                      : openFilterPopover()
-                                  }
-                                  aria-expanded={filterMenuOpen}
-                                  aria-haspopup="menu"
-                                  aria-label={t("filter")}
-                                  title={
-                                    modFilter === "all"
-                                      ? t("filter")
-                                      : `${t("filter")}: ${t(
-                                          modFilter === "enabled"
-                                            ? "modsFilterEnabled"
-                                            : "modsFilterDisabled"
-                                        )}`
-                                  }
-                                  className={`relative overview-icon ${
-                                    modFilter !== "all" || filterMenuOpen
-                                      ? "text-accent-text"
-                                      : "text-(color:--text-secondary) hover:text-(color:--text-primary)"
-                                  }`}
-                                >
-                                  <FilterIcon aria-hidden="true" size={14} strokeWidth={1.85} />
-                                  {modFilter !== "all" && !inlineOpen && (
-                                    <span
-                                      className={`w-1.5 h-1.5 rounded-full absolute top-0.5 right-0.5 ${
-                                        modFilter === "enabled"
-                                          ? "bg-tone-success"
-                                          : "bg-ink/55"
-                                      }`}
-                                    />
-                                  )}
-                                </button>
-                              </div>
-
-                              <div
-                                role="menu"
-                                aria-label={t("filter")}
-                                aria-hidden={!inlineOpen}
-                                inert={!inlineOpen}
-                                className="mod-filter-inline-tray"
-                              >
-                                <div
-                                  ref={filterInlineInnerRef}
-                                  className="mod-filter-inline-inner"
-                                >
-                                  {filterOptions.map((opt) => {
-                                    const active = modFilter === opt.id;
-                                    return (
-                                      <button
-                                        key={opt.id}
-                                        type="button"
-                                        role="menuitemradio"
-                                        aria-checked={active}
-                                        onClick={() => setModFilter(opt.id)}
-                                        className={`${FILTER_OPTION} h-6 px-2 rounded-lg text-[11.5px]`}
-                                      >
-                                        <span
-                                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dotClass}`}
-                                        />
-                                        <span>{opt.label}</span>
-                                        <span className="text-[10.5px] tabular-nums text-(color:--text-muted)/75">
-                                          {opt.count}
-                                        </span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            </div>
-
-                            <div
-                              role="menu"
-                              aria-label={t("filter")}
-                              aria-hidden={!dockOpen}
-                              inert={!dockOpen}
-                              className="mod-filter-dock-wrap"
-                            >
-                              <div ref={filterDockRef} className="mod-filter-dock">
-                                {filterOptions.map((opt) => {
-                                  const active = modFilter === opt.id;
-                                  return (
-                                    <button
-                                      key={opt.id}
-                                      type="button"
-                                      role="menuitemradio"
-                                      aria-checked={active}
-                                      onClick={() => {
-                                        setModFilter(opt.id);
-                                        closeFilterPopover();
-                                      }}
-                                      className={`${FILTER_OPTION} h-7 px-2.5 rounded-[9px] text-[12px]`}
-                                    >
-                                      <span
-                                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dotClass}`}
-                                      />
-                                      <span>{opt.label}</span>
-                                      <span className="text-[11px] tabular-nums text-(color:--text-muted)/75">
-                                        {opt.count}
-                                      </span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })()}
-
-                      {availableModUpdates.length > 0 && (
-                        <button
-                          type="button"
-                          disabled={updateModsMutation.isPending}
-                          onClick={handleUpdateAllMods}
-                          aria-label={updateAllModsLabel}
-                          title={updateAllModsLabel}
-                          className="overview-icon text-tone-info hover:text-(color:--text-primary) disabled:opacity-50"
+                        <div
+                          aria-hidden={filterMenuOpen}
+                          inert={filterMenuOpen}
+                          className="mod-filter-trigger-wrap"
                         >
-                          {updatingModFile === "__all__" ? (
-                            <Loader2 className="size-3.5 animate-spin" />
-                          ) : (
-                            <Download className="size-3.5" />
-                          )}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              filterMenuOpen
+                                ? closeFilterPopover()
+                                : openFilterPopover()
+                            }
+                            aria-expanded={filterMenuOpen}
+                            aria-haspopup="menu"
+                            aria-label={t("filter")}
+                            title={
+                              activeFilter === "all"
+                                ? t("filter")
+                                : `${t("filter")}: ${t(
+                                    activeFilter === "enabled"
+                                      ? "modsFilterEnabled"
+                                      : "modsFilterDisabled"
+                                  )}`
+                            }
+                            className={`relative overview-icon ${
+                              activeFilter !== "all" || filterMenuOpen
+                                ? "text-accent-text"
+                                : "text-(color:--text-secondary) hover:text-(color:--text-primary)"
+                            }`}
+                          >
+                            <FilterIcon aria-hidden="true" size={16} strokeWidth={1.85} />
+                            {activeFilter !== "all" && !filterMenuOpen && (
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full absolute top-1 right-1 ${
+                                  activeFilter === "enabled"
+                                    ? "bg-tone-success"
+                                    : "bg-ink/55"
+                                }`}
+                              />
+                            )}
+                          </button>
+                        </div>
+
+                        <div
+                          role="menu"
+                          aria-label={t("filter")}
+                          aria-hidden={!filterMenuOpen}
+                          inert={!filterMenuOpen}
+                          className="mod-filter-inline-tray"
+                        >
+                          <div
+                            ref={filterInlineInnerRef}
+                            className="mod-filter-inline-inner"
+                          >
+                            {filterOptions.map((opt) => {
+                              const active = activeFilter === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={active}
+                                  onClick={() => {
+                                    setActiveFilter(opt.id);
+                                    closeFilterPopover();
+                                  }}
+                                  className={`${FILTER_OPTION} h-6 px-2 rounded-lg text-[11.5px]`}
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dotClass}`}
+                                  />
+                                  <span>{opt.label}</span>
+                                  <span className="text-[10.5px] tabular-nums text-(color:--text-muted)/75">
+                                    {opt.count}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div
+                data-yielded={trailingActionsYielded ? "true" : "false"}
+                aria-hidden={trailingActionsYielded}
+                inert={trailingActionsYielded}
+                className="overview-trailing-slot"
+              >
+                <div className="overview-trailing-inner">
+                  <button
+                    type="button"
+                    onClick={handleOpenActiveCatalog}
+                    aria-label={addButtonLabel}
+                    title={addButtonLabel}
+                    className={OVERVIEW_ICON_BUTTON}
+                  >
+                    <Plus className="size-4" strokeWidth={2} />
+                  </button>
+
+                  {activeTab !== "companion" && (
+                    <button
+                      ref={viewTriggerRef}
+                      type="button"
+                      onClick={() => {
+                        if (filterMenuOpen) closeFilterPopover();
+                        setViewMenuOpen((open) => !open);
+                      }}
+                      aria-expanded={viewMenuOpen}
+                      aria-haspopup="menu"
+                      aria-label={t("showMore")}
+                      title={t("showMore")}
+                      className={`relative ${OVERVIEW_ICON_BUTTON} ${
+                        viewMenuOpen ? "text-accent-text bg-ink/[0.06]" : ""
+                      }`}
+                    >
+                      <MoreHorizontal className="size-4" />
+                      {showUpdateAllControl && !viewMenuOpen && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-tone-info absolute top-1 right-1" />
                       )}
-
-                      <button
-                        type="button"
-                        disabled={checkModUpdatesMutation.isPending}
-                        onClick={() => checkModUpdatesMutation.mutate()}
-                        aria-label={checkModUpdatesLabel}
-                        title={checkModUpdatesLabel}
-                        className={`${OVERVIEW_ICON_BUTTON} disabled:opacity-50`}
-                      >
-                        <RefreshCw
-                          className={`size-3.5 ${
-                            checkModUpdatesMutation.isPending ? "animate-spin" : ""
-                          }`}
-                        />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => openContentCatalog("mod")}
-                        aria-label={t("addMods")}
-                        title={t("addMods")}
-                        className={OVERVIEW_ICON_BUTTON}
-                      >
-                        <Plus className="size-3.5" />
-                      </button>
-                    </>
+                    </button>
                   )}
                 </div>
               </div>
-            )}
+            </div>
           </div>
         </div>
       </div>
 
       {/* Main content area */}
       <div
-        key={`${instance.id}:${activeTab}`}
-        data-dir={activeTabDir}
-        className="overview-tab-panel flex-1 min-h-[min(9rem,25vh)] flex flex-col"
+        key={tabPanelKey}
+        data-view-motion={tabMotion === "none" ? undefined : tabMotion}
+        className="overview-tab-panel relative z-[1] flex-1 min-h-[min(9rem,25vh)] flex flex-col"
       >
         {activeTab === "companion" ? (
           <div
@@ -2491,6 +2979,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
               mods={mods}
               sectionActions={sectionActions}
               search={contentSearchByTab.worlds ?? ""}
+              viewMode={contentViewModes.worlds}
               onClearSearch={() => closeContentSearch(false)}
             />
           ) : (
@@ -2501,7 +2990,16 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
               mods={mods}
               sectionActions={sectionActions}
               search={contentSearchByTab[activeTab] ?? ""}
-              onClearSearch={() => closeContentSearch(false)}
+              filter={contentFilterByTab[activeTab] ?? "all"}
+              viewMode={
+                sectionActions.kind === "shader"
+                  ? contentViewModes.shaderpacks
+                  : contentViewModes.resourcepacks
+              }
+              onResetFilter={() => {
+                closeContentSearch(false);
+                setActiveFilter("all");
+              }}
             />
           )
         ) : (
@@ -2513,10 +3011,11 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
               className="flex-1 min-h-0 -mr-3"
               viewportClassName="pr-3"
               viewportRef={modsViewportRef}
-              trackInset={4}
+              trackInsetTop={6}
+              trackInsetBottom={10}
               fadeEdges
             >
-              {mods.length === 0 ? (
+              {isLoadingMods ? null : mods.length === 0 ? (
                 <ContentEmptyState
                   icon={<SolarModsIcon active size={28} />}
                   title={t("modsEmpty")}
@@ -2538,7 +3037,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                       type="button"
                       onClick={() => {
                         closeContentSearch(false);
-                        setModFilter("all");
+                        setActiveFilter("all");
                       }}
                       className="h-7 px-2.5 rounded-lg bg-ink/[0.05] hover:bg-ink/[0.1] text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) transition-colors cursor-pointer"
                     >
@@ -2547,7 +3046,14 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                   )}
                 </div>
               ) : (
-                <div className="flex flex-col gap-0.5">
+                <div
+                  data-smooth-reflow={contentViewModes.mods === "grid" ? "grid" : undefined}
+                  className={
+                    contentViewModes.mods === "grid"
+                      ? "grid grid-cols-1 @[560px]:grid-cols-2 @[920px]:grid-cols-3 gap-2 pb-2"
+                      : "flex flex-col gap-0.5 pb-2"
+                  }
+                >
                   {filteredMods.map((mod, idx) => {
                     const baseFileName = mod.fileName.replace(/\.disabled$/i, "");
                     const rowKey =
@@ -2568,6 +3074,208 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                       mod.version.trim().toLowerCase() !== "latest"
                         ? mod.version.trim()
                         : null;
+                    const modsView = contentViewModes.mods;
+
+                    if (modsView === "compact") {
+                      return (
+                        <div
+                          key={rowKey}
+                          ref={(el) => {
+                            modRowRefs.current[idx] = el;
+                          }}
+                          title={mod.fileName}
+                          onContextMenu={(e) => openModContextMenu(e, mod)}
+                          onMouseDown={(e) => handleModRowMouseDown(e, idx)}
+                          className={`group px-2 h-9 rounded-lg flex items-center gap-2.5 transition-colors select-none ${
+                            isSelected
+                              ? "bg-ink/[0.08] hover:bg-ink/[0.1]"
+                              : "hover:bg-ink/[0.04]"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openModDescription(mod)}
+                            aria-label={`${mod.displayName} — ${t("catalogTabOverview")}`}
+                            className={`rounded-md shrink-0 cursor-pointer transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-(--focus-ring) ${
+                              mod.enabled ? "" : "opacity-50"
+                            }`}
+                          >
+                            <InstalledModIcon src={iconSrc} alt={mod.displayName} sizeClass="w-6 h-6" />
+                          </button>
+
+                          <div className="min-w-0 flex-1 flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openModDescription(mod)}
+                              className={`text-left text-[12.5px] font-medium truncate cursor-pointer hover:underline decoration-ink/35 underline-offset-2 focus-visible:outline-none focus-visible:underline ${
+                                mod.enabled
+                                  ? "text-(color:--text-primary)"
+                                  : "text-(color:--text-muted) line-through"
+                              }`}
+                            >
+                              {mod.displayName}
+                            </button>
+                            {isCompanionMod && (
+                              <span className="px-1.5 py-0.5 rounded bg-accent/14 text-accent-text text-[10px] font-medium leading-none shrink-0">
+                                {t("companionBuiltinBadge")}
+                              </span>
+                            )}
+                            {hasCompanionRowUpdate && companionStatus && (
+                              <span className="text-[11px] font-mono tabular-nums text-tone-info truncate shrink-0">
+                                →{" "}
+                                {companionStatus.bundledVersion &&
+                                companionStatus.bundledVersion !==
+                                  companionStatus.installedVersion
+                                  ? companionStatus.bundledVersion
+                                  : t("companionNewBuildTag")}
+                              </span>
+                            )}
+                            {modUpdate && !hasCompanionRowUpdate && (
+                              <span
+                                title={modUpdate.latestVersionNumber}
+                                className="text-[11px] font-mono tabular-nums text-tone-info truncate shrink-0"
+                              >
+                                → {modUpdate.latestVersionNumber}
+                              </span>
+                            )}
+                          </div>
+
+                          {cleanVersion && (
+                            <span
+                              title={cleanVersion}
+                              className="hidden @[560px]:inline text-[11px] font-mono text-(color:--text-muted) tabular-nums max-w-[110px] truncate shrink-0"
+                            >
+                              {cleanVersion}
+                            </span>
+                          )}
+
+                          {hasCompanionRowUpdate ? (
+                            <button
+                              type="button"
+                              disabled={companionInstallMutation.isPending}
+                              onClick={() =>
+                                companionInstallMutation.mutate(instance.id)
+                              }
+                              title={t("companionUpdateBannerTitle")}
+                              className="w-6 h-6 rounded-md text-tone-info hover:bg-tone-info/18 flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                            >
+                              {companionInstallMutation.isPending ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <ArrowUpCircle className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          ) : modUpdate ? (
+                            <button
+                              type="button"
+                              disabled={updateModsMutation.isPending}
+                              onClick={() => handleUpdateSingleMod(modUpdate)}
+                              title={`${t("updateModBtn")} → ${modUpdate.latestVersionNumber}`}
+                              className="w-6 h-6 rounded-md text-tone-info hover:bg-tone-info/18 flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                            >
+                              {isUpdatingThis ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <ArrowUpCircle className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          ) : null}
+
+                          <ConfirmMorphIconButton
+                            onConfirm={() => deleteModMutation.mutate(mod.fileName)}
+                            disabled={deleteModMutation.isPending}
+                            title={t("deleteMod")}
+                            confirmTitle={t("delete")}
+                            icon={<Trash2 className="w-3.5 h-3.5" />}
+                            sizeClass="w-6 h-6 rounded-md"
+                            className="text-(color:--text-muted)/60 hover:text-tone-danger-icon hover:bg-red-500/12 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                            confirmClassName="bg-red-500/20 border border-red-500/45 text-tone-danger-strong hover:bg-red-500/30 opacity-100 scale-[1.04]"
+                          />
+
+                          <Switch
+                            checked={mod.enabled}
+                            tone="subtle"
+                            onChange={() =>
+                              toggleModMutation.mutate(mod.fileName)
+                            }
+                            ariaLabel={`${t(mod.enabled ? "disableMod" : "enableMod")} ${mod.displayName}`}
+                          />
+                        </div>
+                      );
+                    }
+
+                    if (modsView === "grid") {
+                      return (
+                        <div
+                          key={rowKey}
+                          ref={(el) => {
+                            modRowRefs.current[idx] = el;
+                          }}
+                          title={mod.fileName}
+                          onContextMenu={(e) => openModContextMenu(e, mod)}
+                          onMouseDown={(e) => handleModRowMouseDown(e, idx)}
+                          className={`group px-3 py-2.5 rounded-xl flex items-center gap-2.5 transition-colors select-none ${
+                            isSelected
+                              ? "bg-ink/[0.09] hover:bg-ink/[0.11]"
+                              : mod.enabled
+                                ? "bg-ink/[0.032] hover:bg-ink/[0.055]"
+                                : "bg-ink/[0.018] hover:bg-ink/[0.04]"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openModDescription(mod)}
+                            aria-label={`${mod.displayName} — ${t("catalogTabOverview")}`}
+                            className={`rounded-lg shrink-0 cursor-pointer transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-(--focus-ring) ${
+                              mod.enabled ? "" : "opacity-50"
+                            }`}
+                          >
+                            <InstalledModIcon src={iconSrc} alt={mod.displayName} />
+                          </button>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => openModDescription(mod)}
+                                className={`text-left text-[12.5px] font-medium truncate cursor-pointer hover:underline decoration-ink/35 underline-offset-2 focus-visible:outline-none focus-visible:underline ${
+                                  mod.enabled
+                                    ? "text-(color:--text-primary)"
+                                    : "text-(color:--text-muted) line-through"
+                                }`}
+                              >
+                                {mod.displayName}
+                              </button>
+                              {(hasCompanionRowUpdate || modUpdate) && (
+                                <span
+                                  title={
+                                    hasCompanionRowUpdate
+                                      ? t("companionUpdateBannerTitle")
+                                      : `${t("updateModBtn")} → ${modUpdate?.latestVersionNumber}`
+                                  }
+                                  className="w-1.5 h-1.5 rounded-full bg-tone-info shrink-0"
+                                />
+                              )}
+                            </div>
+                            <div className="text-[11px] font-mono text-(color:--text-muted) tabular-nums truncate mt-0.5">
+                              {cleanVersion ?? (isCompanionMod ? t("companionBuiltinBadge") : mod.fileName)}
+                              {modUpdate && !hasCompanionRowUpdate
+                                ? ` → ${modUpdate.latestVersionNumber}`
+                                : ""}
+                            </div>
+                          </div>
+
+                          <Switch
+                            checked={mod.enabled}
+                            tone="subtle"
+                            onChange={() =>
+                              toggleModMutation.mutate(mod.fileName)
+                            }
+                            ariaLabel={`${t(mod.enabled ? "disableMod" : "enableMod")} ${mod.displayName}`}
+                          />
+                        </div>
+                      );
+                    }
 
                     return (
                       <div
@@ -2681,27 +3389,6 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                           </button>
                         )}
 
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleModSelection(mod.fileName, e.shiftKey);
-                          }}
-                          aria-label={
-                            isSelected ? t("deselectMod") : t("selectMod")
-                          }
-                          aria-pressed={isSelected}
-                          className={`w-4 h-4 rounded-[5px] border flex items-center justify-center shrink-0 transition-all cursor-pointer ${
-                            isSelected
-                              ? "bg-accent border-accent text-on-accent opacity-100"
-                              : selectedModFiles.size > 0
-                                ? "border-(--border-strong) hover:border-ink/50 bg-transparent text-transparent opacity-100"
-                                : "border-(--border-default) hover:border-ink/50 bg-transparent text-transparent opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                          }`}
-                        >
-                          <Check className="w-2.5 h-2.5 stroke-[3]" />
-                        </button>
-
                         <ConfirmMorphIconButton
                           onConfirm={() => deleteModMutation.mutate(mod.fileName)}
                           disabled={deleteModMutation.isPending}
@@ -2768,7 +3455,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                       }
                       className="h-7 px-2.5 rounded-lg bg-ink/[0.06] hover:bg-ink/[0.12] text-[11.5px] text-(color:--text-primary) flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
                     >
-                      <Power className="w-3 h-3 text-tone-success" />
+                      <ToggleRight className="w-3.5 h-3.5 text-tone-success" />
                       <span>{t("enableMod")}</span>
                     </button>
                   )}
@@ -2786,7 +3473,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                       }
                       className="h-7 px-2.5 rounded-lg bg-ink/[0.06] hover:bg-ink/[0.12] text-[11.5px] text-(color:--text-primary) flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
                     >
-                      <Power className="w-3 h-3 text-(color:--text-muted)" />
+                      <ToggleLeft className="w-3.5 h-3.5 text-(color:--text-muted)" />
                       <span>{t("disableMod")}</span>
                     </button>
                   )}
@@ -2817,6 +3504,128 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
         </div>
         )}
       </div>
+
+      {/* Overflow actions menu (view mode, update all, refresh, open folder) */}
+      {viewMenuOpen &&
+        activeTab !== "companion" &&
+        createPortal(
+          <FixedMenu ref={viewMenuRef} anchorRef={viewTriggerRef} align="right">
+            <div className="min-w-[180px] px-1.5 py-1 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-(color:--text-muted) pl-1">
+                {t("contentViewLabel")}
+              </span>
+              <div className="inline-flex items-center gap-0.5 rounded-lg bg-ink/[0.04] p-0.5">
+                {(activeTab === "mods"
+                  ? [
+                      { id: "list", label: t("contentViewList"), icon: ViewList },
+                      { id: "compact", label: t("contentViewCompact"), icon: ViewCompact },
+                      { id: "grid", label: t("contentViewTiles"), icon: ViewGrid },
+                    ]
+                  : activeTab === "resourcepacks"
+                    ? [
+                        { id: "list", label: t("contentViewList"), icon: ViewList },
+                        { id: "compact", label: t("contentViewCompact"), icon: ViewCompact },
+                        { id: "grid", label: t("contentViewGrid"), icon: ViewGrid },
+                      ]
+                    : activeTab === "shaderpacks"
+                      ? [
+                          { id: "list", label: t("contentViewList"), icon: ViewList },
+                          { id: "grid", label: t("contentViewGrid"), icon: ViewGrid },
+                        ]
+                      : [
+                          { id: "list", label: t("contentViewList"), icon: ViewList },
+                          { id: "tiles", label: t("contentViewTiles"), icon: ViewGrid },
+                          { id: "hero", label: t("contentViewHero"), icon: ViewHero },
+                        ]
+                ).map((opt) => {
+                  const Icon = opt.icon;
+                  const active = contentViewModes[activeTab] === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      aria-label={opt.label}
+                      title={opt.label}
+                      onClick={() => {
+                        if (activeTab === "mods") {
+                          setTabViewMode("mods", opt.id as ModsViewMode);
+                        } else if (activeTab === "resourcepacks") {
+                          setTabViewMode("resourcepacks", opt.id as PacksViewMode);
+                        } else if (activeTab === "shaderpacks") {
+                          setTabViewMode("shaderpacks", opt.id as ShadersViewMode);
+                        } else {
+                          setTabViewMode("worlds", opt.id as WorldsViewMode);
+                        }
+                      }}
+                      className={`size-6 rounded-md inline-flex items-center justify-center transition-colors cursor-pointer ${
+                        active
+                          ? "bg-ink/[0.1] text-accent-text"
+                          : "text-(color:--text-secondary) hover:text-(color:--text-primary) hover:bg-ink/[0.06]"
+                      }`}
+                    >
+                      <Icon className="size-3.5" strokeWidth={1.9} />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {showUpdateAllControl && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={updateModsMutation.isPending}
+                onClick={() => {
+                  setViewMenuOpen(false);
+                  handleUpdateAllMods();
+                }}
+                className={`${MENU_ITEM} text-tone-info disabled:opacity-50`}
+              >
+                {updatingModFile === "__all__" ? (
+                  <Loader2 className="size-4 animate-spin text-tone-info" strokeWidth={1.85} />
+                ) : (
+                  <Download className="size-4 text-tone-info" strokeWidth={1.85} />
+                )}
+                <span>{updateAllModsLabel}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              role="menuitem"
+              disabled={isRefreshingActiveTab}
+              onClick={() => {
+                setViewMenuOpen(false);
+                handleRefreshOrCheckUpdates();
+              }}
+              className={`${MENU_ITEM} disabled:opacity-50`}
+            >
+              <RefreshCw
+                strokeWidth={1.85}
+                className={`size-4 text-(color:--text-muted) ${
+                  isRefreshingActiveTab ? "animate-spin" : ""
+                }`}
+              />
+              <span>{refreshButtonLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setViewMenuOpen(false);
+                handleOpenActiveFolder();
+              }}
+              className={MENU_ITEM}
+            >
+              <SolarFolderOpenIcon size={16} className="text-(color:--text-muted)" />
+              <span>{folderButtonLabel}</span>
+            </button>
+          </FixedMenu>,
+          document.body
+        )}
 
       {/* Right-click context menu for installed mods */}
       {modContextMenu &&
@@ -2851,7 +3660,7 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                         }}
                         className={MENU_ITEM}
                       >
-                        <Power className="text-(color:--text-muted)" />
+                        <MenuIcon.ToggleRight className="text-(color:--text-muted)" />
                         <span>
                           {t("enableMod")} ({selectedModFiles.size})
                         </span>
@@ -2873,12 +3682,27 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                         }}
                         className={MENU_ITEM}
                       >
-                        <Power className="text-(color:--text-muted)" />
+                        <MenuIcon.ToggleLeft className="text-(color:--text-muted)" />
                         <span>
                           {t("disableMod")} ({selectedModFiles.size})
                         </span>
                       </button>
                     )}
+                    <button
+                      role="menuitem"
+                      type="button"
+                      onClick={() => {
+                        const names = selectedModsList.map((m) => m.displayName);
+                        setModContextMenu(null);
+                        void handleCopyModNames(names);
+                      }}
+                      className={MENU_ITEM}
+                    >
+                      <MenuIcon.Copy className="text-(color:--text-muted)" />
+                      <span>
+                        {t("copyNames")} ({selectedModFiles.size})
+                      </span>
+                    </button>
                     <button
                       role="menuitem"
                       type="button"
@@ -2917,7 +3741,11 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                       }}
                       className={MENU_ITEM}
                     >
-                      <Power className="text-(color:--text-muted)" />
+                      {targetMod.enabled ? (
+                        <MenuIcon.ToggleLeft className="text-(color:--text-muted)" />
+                      ) : (
+                        <MenuIcon.ToggleRight className="text-(color:--text-muted)" />
+                      )}
                       <span>
                         {targetMod.enabled ? t("disableMod") : t("enableMod")}
                       </span>
@@ -2936,6 +3764,19 @@ export function InstanceOverview({ instance }: InstanceOverviewProps) {
                       <span>
                         {isModSelected ? t("deselectMod") : t("selectMod")}
                       </span>
+                    </button>
+
+                    <button
+                      role="menuitem"
+                      type="button"
+                      onClick={() => {
+                        setModContextMenu(null);
+                        void handleCopyModNames([targetMod.displayName]);
+                      }}
+                      className={MENU_ITEM}
+                    >
+                      <MenuIcon.Copy className="text-(color:--text-muted)" />
+                      <span>{t("copyName")}</span>
                     </button>
 
                     <button

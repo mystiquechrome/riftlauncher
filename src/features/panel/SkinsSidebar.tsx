@@ -20,8 +20,6 @@ import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
 import { SkinPreviewThumb } from "@/shared/ui/SkinPreviewThumb";
 import { getSkinDisplayName, useSkinProfile } from "./skinProfile";
 import {
-  SidebarHeader,
-  SidebarIconButton,
   SidebarSearchInput,
   SidebarShell,
 } from "@/shared/ui/SidebarPrimitives";
@@ -61,7 +59,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
   const queryClient = useQueryClient();
 
   const [search, setSearch] = useState("");
-  const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [sidebarHovered, setSidebarHovered] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
   const [addOpen, setAddOpen] = useState(false);
@@ -91,13 +89,6 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
       selectSkin(active.id);
     }
   }, [accountId, profileState, skins, selectedSkinId, selectSkin]);
-
-  const hasFavorites = skins.some((s) => s.isFavorite);
-  useEffect(() => {
-    if (!hasFavorites && onlyFavorites) {
-      setOnlyFavorites(false);
-    }
-  }, [hasFavorites, onlyFavorites]);
 
   // Dismiss context menu on outside click / Escape
   useEffect(() => {
@@ -227,7 +218,6 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
   const visibleSkins = useMemo(() => {
     const q = search.trim().toLowerCase();
     return skins.filter((s) => {
-      if (onlyFavorites && !s.isFavorite) return false;
       if (!q) return true;
       return (
         s.name.toLowerCase().includes(q) ||
@@ -235,46 +225,17 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
         s.variant.toLowerCase().includes(q)
       );
     });
-  }, [skins, search, onlyFavorites, username, fromProfile]);
+  }, [skins, search, username, fromProfile]);
 
   const showSearch = skins.length >= 12 || search.length > 0;
+  const forceShowAddButton = addOpen || (Boolean(profileState) && skins.length === 0);
+  const showAddButton = Boolean(accountId) && (forceShowAddButton || sidebarHovered);
 
   return (
-    <SidebarShell>
-      {/* Header */}
-      <SidebarHeader
-        title={t("skinsTitle")}
-        count={skins.length > 0 ? skins.length : undefined}
-        actions={
-          <>
-            {hasFavorites && (
-              <SidebarIconButton
-                activeTone={onlyFavorites ? "amber" : "none"}
-                onClick={() => setOnlyFavorites((v) => !v)}
-                title={t("skinsFilterFavorites")}
-                aria-label={t("skinsFilterFavorites")}
-                aria-pressed={onlyFavorites}
-              >
-                <Star
-                  className={`w-3 h-3 ${onlyFavorites ? "fill-current" : ""}`}
-                />
-              </SidebarIconButton>
-            )}
-            <SidebarIconButton
-              ref={addBtnRef}
-              activeTone={addOpen ? "selected" : "none"}
-              disabled={!accountId}
-              onClick={() => setAddOpen((open) => !open)}
-              title={t("skinsAddBtn")}
-              aria-label={t("skinsAddBtn")}
-              aria-expanded={addOpen}
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </SidebarIconButton>
-          </>
-        }
-      />
-
+    <SidebarShell
+      onPointerEnter={() => setSidebarHovered(true)}
+      onPointerLeave={() => setSidebarHovered(false)}
+    >
       {/* Minimal search (only when wardrobe grows large) */}
       {showSearch && (
         <SidebarSearchInput
@@ -285,7 +246,9 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
       )}
 
       {/* Wardrobe grid */}
-      {accountId && !profileState ? null : skins.length === 0 ? (
+      {accountId && !profileState ? (
+        <div className="flex-1" />
+      ) : skins.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center px-3 py-6">
           <div className="w-10 h-10 rounded-xl bg-ink/[0.04] flex items-center justify-center text-(color:--text-subtle) mb-2.5">
             <Shirt className="w-4.5 h-4.5" />
@@ -294,13 +257,23 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
             {t("skinsEmptyTitle")}
           </div>
           <button
+            ref={addBtnRef}
             type="button"
             disabled={!accountId}
             onClick={() => setAddOpen((open) => !open)}
-            className="mt-3.5 h-8 px-3 rounded-xl bg-ink/[0.06] hover:bg-ink/[0.11] text-[12px] leading-none font-medium text-(color:--text-primary) inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
+            title={t("skinsAddBtn")}
+            aria-label={t("skinsAddBtn")}
+            aria-expanded={addOpen}
+            className={`mt-4 w-full max-w-[116px] min-h-[84px] rounded-xl px-2 py-3 flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none ${
+              addOpen
+                ? "bg-(--bg-selected) text-(color:--text-primary)"
+                : "bg-ink/[0.035] text-(color:--text-muted) hover:bg-ink/[0.07] hover:text-(color:--text-primary)"
+            }`}
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{t("skinsAddBtn")}</span>
+            <Plus className="size-5 shrink-0" />
+            <span className="text-[11px] leading-tight truncate max-w-full">
+              {t("skinsAddBtn")}
+            </span>
           </button>
         </div>
       ) : visibleSkins.length === 0 ? (
@@ -310,10 +283,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
           </span>
           <button
             type="button"
-            onClick={() => {
-              setSearch("");
-              setOnlyFavorites(false);
-            }}
+            onClick={() => setSearch("")}
             className="mt-2 text-[11.5px] text-accent-text hover:underline cursor-pointer"
           >
             {t("resetFilter")}
@@ -321,9 +291,11 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
         </div>
       ) : (
         <ScrollArea
-          className="flex-1 min-h-0"
-          viewportClassName="pr-0.5"
+          className="flex-1 min-h-0 -mr-1.5"
+          viewportClassName="pr-1.5"
           contentClassName="pb-1"
+          trackInsetTop={4}
+          trackInsetBottom={10}
           fadeEdges
         >
           <div className="grid grid-cols-2 gap-1.5">
@@ -414,6 +386,35 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
                 </div>
               );
             })}
+
+            {/* Add skin grid tile — matches skin card rectangle */}
+            <button
+              ref={addBtnRef}
+              type="button"
+              data-visible={showAddButton ? "true" : "false"}
+              disabled={!accountId}
+              onClick={() => setAddOpen((open) => !open)}
+              title={t("skinsAddBtn")}
+              aria-label={t("skinsAddBtn")}
+              aria-expanded={addOpen}
+              style={
+                showAddButton
+                  ? { opacity: 1, transform: "translate3d(0, 0, 0)" }
+                  : { opacity: 0, transform: "translate3d(0, 4px, 0)" }
+              }
+              className={`min-h-[82px] rounded-xl px-1.5 py-2.5 flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-[opacity,transform,background-color,color] duration-150 ease-out motion-reduce:transition-none motion-reduce:transform-none focus-visible:opacity-100! focus-visible:translate-y-0! focus-visible:pointer-events-auto! disabled:pointer-events-none ${
+                showAddButton ? "pointer-events-auto" : "pointer-events-none"
+              } ${
+                addOpen
+                  ? "bg-(--bg-selected) text-(color:--text-primary)"
+                  : "bg-ink/[0.03] text-(color:--text-muted) hover:bg-ink/[0.07] hover:text-(color:--text-primary)"
+              }`}
+            >
+              <Plus className="size-5 shrink-0" />
+              <span className="text-[11px] leading-tight truncate max-w-full">
+                {t("skinsAddBtn")}
+              </span>
+            </button>
           </div>
         </ScrollArea>
       )}
@@ -421,7 +422,13 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
       {/* Unified "+" Add Skin popover */}
       {addOpen &&
         createPortal(
-          <FixedMenu ref={addPopoverRef} anchorRef={addBtnRef} role="group" className="z-50 w-[248px] max-w-full">
+          <FixedMenu
+            ref={addPopoverRef}
+            anchorRef={addBtnRef}
+            align="left"
+            role="group"
+            className="z-50 w-[248px] max-w-full"
+          >
             <button
               type="button"
               onClick={() => {
@@ -451,7 +458,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
                 onChange={(e) => setNickInput(e.target.value)}
                 placeholder={t("skinsImportNickPlaceholder")}
                 maxLength={16}
-                className="flex-1 min-w-0 h-8 px-2.5 rounded-[7px] bg-(--bg-recessed) border border-(--border-subtle) hover:border-(--border-default) focus:border-(--border-strong) text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors"
+                className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-(--bg-recessed) hover:bg-ink/[0.05] focus:bg-ink/[0.06] text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors"
               />
               <button
                 type="submit"
@@ -460,7 +467,7 @@ export function SkinsSidebar({ activeAccount }: SkinsSidebarProps) {
                   nickInput.trim().length < 3 ||
                   importNickMutation.isPending
                 }
-                className="h-8 px-2.5 rounded-[7px] bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-secondary) hover:text-(color:--text-primary) text-[12px] leading-none font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none shrink-0"
+                className="h-8 px-2.5 rounded-lg bg-ink/[0.06] hover:bg-ink/[0.11] text-(color:--text-secondary) hover:text-(color:--text-primary) text-[12px] leading-none font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none shrink-0"
               >
                 {importNickMutation.isPending ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />

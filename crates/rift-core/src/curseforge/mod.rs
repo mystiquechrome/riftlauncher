@@ -148,10 +148,7 @@ pub fn save_api_key(db: &Database, api_key: Option<&str>) -> RiftResult<CurseFor
 
 pub(crate) fn require_api_key(db: &Database) -> RiftResult<String> {
     resolve_api_key(db).ok_or_else(|| {
-        RiftError::Auth(
-            "CurseForge API key is not configured (set RIFT_CURSEFORGE_API_KEY or enter it in settings)"
-                .to_string(),
-        )
+        RiftError::Auth("CurseForge API key is not configured".to_string())
     })
 }
 
@@ -171,10 +168,7 @@ pub(crate) fn cf_api_client(api_key: &str) -> RiftResult<reqwest::Client> {
 
 pub(crate) fn check_cf_status(status: reqwest::StatusCode, context: &str, body: &str) -> RiftError {
     if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::UNAUTHORIZED {
-        return RiftError::Auth(
-            "CurseForge API key was rejected (HTTP 403). Check your API key in settings."
-                .to_string(),
-        );
+        return RiftError::Auth("CurseForge API key was rejected (HTTP 403).".to_string());
     }
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
         return RiftError::Validation(

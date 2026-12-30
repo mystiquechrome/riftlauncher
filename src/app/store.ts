@@ -51,6 +51,7 @@ export type RightPanelMode =
   | "skins"
   | "screenshots"
   | "players"
+  | "feed"
   | "profile_settings"
   | "add_account"
   | "console";
@@ -321,6 +322,8 @@ interface LauncherUiState {
   selectedSkinId: string | null;
   skinAddTrigger: number;
   screenshotsFilter: string;
+  feedScrollTopTick: number;
+  feedPostId: string | null;
   panelMode: RightPanelMode;
   instanceOverviewTab: InstanceOverviewTab;
   catalogKind: CatalogContentKind;
@@ -369,6 +372,8 @@ interface LauncherUiState {
   selectSkin: (id: string | null) => void;
   triggerSkinUpload: () => void;
   setScreenshotsFilter: (filter: string) => void;
+  bumpFeedScrollTop: () => void;
+  setFeedPostId: (postId: string | null) => void;
   setPanelMode: (mode: RightPanelMode) => void;
   setInstanceOverviewTab: (tab: InstanceOverviewTab) => void;
   openContentCatalog: (kind: CatalogContentKind, source?: CatalogSource) => void;
@@ -425,6 +430,8 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
   selectedSkinId: null,
   skinAddTrigger: 0,
   screenshotsFilter: "all",
+  feedScrollTopTick: 0,
+  feedPostId: null,
   panelMode: "overview",
   instanceOverviewTab: "mods",
   catalogKind: "mod",
@@ -586,6 +593,14 @@ export const useLauncherStore = create<LauncherUiState>((set, get) => ({
     set((state) => ({ skinAddTrigger: state.skinAddTrigger + 1 })),
 
   setScreenshotsFilter: (screenshotsFilter) => set({ screenshotsFilter }),
+
+  bumpFeedScrollTop: () =>
+    set((state) => ({
+      feedScrollTopTick: state.feedScrollTopTick + 1,
+      feedPostId: null,
+    })),
+
+  setFeedPostId: (feedPostId) => set({ feedPostId }),
 
   setInstanceOverviewTab: (instanceOverviewTab) => set({ instanceOverviewTab }),
 

@@ -1,5 +1,6 @@
 package app.rift.companion.avatar.mc;
 
+import app.rift.companion.avatar.core.AvatarAnimator;
 import app.rift.companion.avatar.core.BbModel;
 import app.rift.companion.avatar.core.Mat4f;
 import app.rift.companion.avatar.core.PlayerSnapshot;
@@ -50,6 +51,7 @@ public final class AvatarGeometryRenderer {
             WardrobeAsset activeAvatar,
             List<WardrobeAsset> cosmetics,
             PlayerSnapshot snapshot,
+            AvatarAnimator animator,
             String manualAnim,
             double manualAnimStartSec,
             Identifier playerSkinTexture,
@@ -61,7 +63,7 @@ public final class AvatarGeometryRenderer {
         if (activeAvatar != null) {
             renderSingleAsset(
                     mc, texMgr, poseStack, collector, playerModel, state,
-                    activeAvatar, snapshot, manualAnim, manualAnimStartSec,
+                    activeAvatar, snapshot, animator, manualAnim, manualAnimStartSec,
                     null, playerSkinTexture, packedLight, overlayCoords
             );
         }
@@ -69,7 +71,7 @@ public final class AvatarGeometryRenderer {
             for (WardrobeAsset cos : cosmetics) {
                 renderSingleAsset(
                         mc, texMgr, poseStack, collector, playerModel, state,
-                        cos, snapshot, manualAnim, manualAnimStartSec,
+                        cos, snapshot, animator, manualAnim, manualAnimStartSec,
                         null, playerSkinTexture, packedLight, overlayCoords
                 );
             }
@@ -90,6 +92,7 @@ public final class AvatarGeometryRenderer {
             WardrobeAsset activeAvatar,
             List<WardrobeAsset> cosmetics,
             PlayerSnapshot snapshot,
+            AvatarAnimator animator,
             VanillaBone armBone,
             Identifier playerSkinTexture,
             int packedLight
@@ -98,7 +101,7 @@ public final class AvatarGeometryRenderer {
         if (activeAvatar != null && activeAvatar.manifest().firstPersonArm()) {
             renderSingleAsset(
                     mc, texMgr, poseStack, collector, playerModel, null,
-                    activeAvatar, snapshot, null, 0.0,
+                    activeAvatar, snapshot, animator, null, 0.0,
                     armBone, playerSkinTexture, packedLight, OverlayTexture.NO_OVERLAY
             );
         }
@@ -107,7 +110,7 @@ public final class AvatarGeometryRenderer {
                 if (cos.manifest().firstPersonArm()) {
                     renderSingleAsset(
                             mc, texMgr, poseStack, collector, playerModel, null,
-                            cos, snapshot, null, 0.0,
+                            cos, snapshot, animator, null, 0.0,
                             armBone, playerSkinTexture, packedLight, OverlayTexture.NO_OVERLAY
                     );
                 }
@@ -124,6 +127,7 @@ public final class AvatarGeometryRenderer {
             AvatarRenderState state,
             WardrobeAsset asset,
             PlayerSnapshot snapshot,
+            AvatarAnimator animator,
             String manualAnim,
             double manualAnimStartSec,
             VanillaBone filterBone,
@@ -132,7 +136,11 @@ public final class AvatarGeometryRenderer {
             int overlayCoords
     ) {
         List<SkeletonEvaluator.EvaluatedDrawCall> calls = new ArrayList<>();
-        SkeletonEvaluator.evaluate(asset, snapshot, manualAnim, manualAnimStartSec, filterBone, calls);
+        if (animator != null) {
+            SkeletonEvaluator.evaluate(asset, snapshot, animator, manualAnim, filterBone, calls);
+        } else {
+            SkeletonEvaluator.evaluate(asset, snapshot, manualAnim, manualAnimStartSec, filterBone, calls);
+        }
         if (calls.isEmpty()) return;
 
         for (SkeletonEvaluator.EvaluatedDrawCall call : calls) {

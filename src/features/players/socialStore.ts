@@ -1,8 +1,6 @@
 import { create } from "zustand";
 import { useLauncherStore } from "@/app/store";
 import { translate } from "@/shared/i18n";
-import { validPosition } from "./wallLayout";
-import { sanitizeWallDrawing, validWallDrawing } from "./wallDrawing";
 import type { Account, Instance, Language } from "@/shared/types";
 import { renderSkinHeadDataUrl } from "@/shared/ui/AccountAvatar";
 import {
@@ -14,21 +12,52 @@ import {
   type EquippedAccessory,
   type WsServerEvent,
 } from "@/features/players/backendApi";
+import { collectLocalPackContent } from "@/features/players/sharedPackSync";
 import type {
+  AutoPostPrefs,
   DirectMessage,
   MediaVideo,
+  MediaVoice,
   MyProfileSettings,
   PackVisibility,
   PlayerPresence,
   PlayerProfile,
   PlayersSubView,
+  ReportTargetType,
   SharedModpack,
+  SocialNotification,
   WallCursor,
-  WallDrawingStroke,
-  WallPosition,
   WallPost,
   WallPostImage,
+  WallPostSourceKind,
 } from "@/features/players/types";
+import { extractTagsFromText } from "@/features/players/socialText";
+
+const AUTO_POST_PREFS_KEY = "rift_social_auto_post_v1";
+
+function loadAutoPostPrefs(): AutoPostPrefs {
+  try {
+    const raw = window.localStorage.getItem(AUTO_POST_PREFS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AutoPostPrefs>;
+      return {
+        packUpdate: Boolean(parsed.packUpdate),
+        screenshot: Boolean(parsed.screenshot),
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { packUpdate: false, screenshot: false };
+}
+
+function saveAutoPostPrefs(prefs: AutoPostPrefs) {
+  try {
+    window.localStorage.setItem(AUTO_POST_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
 
 // Clean up any legacy demo-mode data from earlier prototypes
 try {
@@ -77,6 +106,41 @@ let wsConsecutiveFailures = 0;
 let connectInFlight = false;
 let activeConnectAbort: AbortController | null = null;
 const typingClearTimers = new Map<string, number>();
+
+type CompanionEventListener = (event: WsServerEvent) => void;
+const companionEventListeners = new Set<CompanionEventListener>();
+const companionWsOpenListeners = new Set<() => void>();
+
+export function subscribeCompanionEvents(
+  listener: CompanionEventListener
+): () => void {
+  companionEventListeners.add(listener);
+  return () => {
+    companionEventListeners.delete(listener);
+  };
+}
+
+export function subscribeCompanionWsOpen(listener: () => void): () => void {
+  companionWsOpenListeners.add(listener);
+  return () => {
+    companionWsOpenListeners.delete(listener);
+  };
+}
+
+export function sendCompanionWsMessage(
+  type: string,
+  payload: Record<string, unknown>
+): boolean {
+  if (activeSocket && activeSocket.readyState === WebSocket.OPEN) {
+    try {
+      activeSocket.send(JSON.stringify({ type, payload }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 function clearPongTimeout() {
   if (pongTimeoutTimer !== null) {
@@ -148,49 +212,10 @@ function normalizeOwner(id: string, myUserId: string | null): string {
   return myUserId && id === myUserId ? "me" : id;
 }
 
-function localPositionKey(owner: string, id: string) {
-  return `rift.wall.position.${owner}.${id}`;
-}
-
-function localDrawingKey(owner: string) {
-  return `rift.wall.drawing.${owner}`;
-}
-
-function loadLocalWallDrawing(owner: string): WallDrawingStroke[] {
-  try {
-    const raw = localStorage.getItem(localDrawingKey(owner));
-    if (!raw) return [];
-    return sanitizeWallDrawing(JSON.parse(raw));
-  } catch {
-    return [];
-  }
-}
-
-function writeLocalWallDrawing(owner: string, strokes: WallDrawingStroke[]) {
-  try {
-    const key = localDrawingKey(owner);
-    if (strokes.length === 0) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify(strokes));
-  } catch {
-    // Ignore storage quota or privacy-mode errors.
-  }
-}
-
 function normalizeWallPost(post: WallPost, myId: string): WallPost {
   const wallOwnerId = normalizeOwner(post.wallOwnerId ?? post.authorId, myId);
-  // Updated servers explicitly send null for automatic layout.
-  const localPositionOnly = wallOwnerId === "me" && post.position === undefined;
-  let position = post.position;
-  if (localPositionOnly) {
-    try {
-      const saved = JSON.parse(localStorage.getItem(localPositionKey(myId, post.id)) ?? "null");
-      if (validPosition(saved)) position = saved;
-    } catch { /* Corrupt or unavailable storage leaves the post in flow. */ }
-  }
   return {
     ...post,
-    localPositionOnly,
-    position,
     authorId: normalizeOwner(post.authorId, myId),
     wallOwnerId,
     videos: post.videos ?? [],
@@ -203,48 +228,102 @@ function normalizeWallPost(post: WallPost, myId: string): WallPost {
   };
 }
 
+const INSTALLED_PACKS_STORAGE_KEY = "rift.installedSharedPacks.v1";
+
+interface InstalledPackBinding {
+  localInstanceId: string;
+  syncEnabled: boolean;
+  syncedRevision: string;
+}
+
+function loadInstalledPackBindings(): Record<string, InstalledPackBinding> {
+  try {
+    const raw = window.localStorage.getItem(INSTALLED_PACKS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, InstalledPackBinding>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveInstalledPackBinding(
+  packId: string,
+  binding: InstalledPackBinding
+): void {
+  try {
+    const map = loadInstalledPackBindings();
+    map[packId] = binding;
+    window.localStorage.setItem(
+      INSTALLED_PACKS_STORAGE_KEY,
+      JSON.stringify(map)
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function applyInstalledPackBinding(
+  pack: SharedModpack,
+  bindings = loadInstalledPackBindings()
+): SharedModpack {
+  const binding = bindings[pack.id];
+  if (!binding) return pack;
+  return {
+    ...pack,
+    syncedLocalInstanceId: binding.localInstanceId,
+    syncEnabled: binding.syncEnabled,
+    syncedRevision: binding.syncedRevision,
+  };
+}
+
 function normalizeBootstrap(data: BootstrapResponse): {
   myUserId: string;
   myProfile: MyProfileSettings;
   players: PlayerProfile[];
   packs: SharedModpack[];
   posts: WallPost[];
-  wallDrawingsByOwner: Record<string, WallDrawingStroke[]>;
-  wallDrawingLocalOnly: boolean;
   wallHistoryBefore: WallCursor | null;
   messages: DirectMessage[];
   pinnedMessageByPeer: Record<string, string>;
   equippedAccessories: EquippedAccessory[];
+  notifications: SocialNotification[];
+  unreadSocialNotifCount: number;
+  bookmarkedPostIds: string[];
+  hiddenAuthorIds: string[];
+  blockedUserIds: string[];
 } {
   const myId = data.me.id;
+  const installedBindings = loadInstalledPackBindings();
   // A full bootstrap page may have older posts on the server.
   const last = data.posts.length >= 250 ? data.posts.at(-1) : null;
-  const wallDrawingLocalOnly = data.wallDrawings === undefined;
-  const wallDrawingsByOwner: Record<string, WallDrawingStroke[]> = {};
-  if (wallDrawingLocalOnly) {
-    const localOwn = loadLocalWallDrawing(myId);
-    if (localOwn.length > 0) wallDrawingsByOwner.me = localOwn;
-  } else {
-    for (const [ownerId, rawStrokes] of Object.entries(data.wallDrawings ?? {})) {
-      const normalizedOwner = normalizeOwner(ownerId, myId);
-      const clean = sanitizeWallDrawing(rawStrokes);
-      if (clean.length > 0) wallDrawingsByOwner[normalizedOwner] = clean;
-    }
-    if (wallDrawingsByOwner.me) {
-      writeLocalWallDrawing(myId, wallDrawingsByOwner.me);
-    }
-  }
+  const bookmarkedPostIds = data.bookmarkedPostIds ?? [];
+  const bookmarkedSet = new Set(bookmarkedPostIds);
+  const notifications = data.notifications ?? [];
+  const unreadSocialNotifCount =
+    data.unreadNotificationsCount ?? notifications.filter((n) => !n.read).length;
   return {
     myUserId: myId,
     myProfile: data.myProfile,
     players: data.players,
-    packs: data.packs.map((p) => ({
-      ...p,
-      ownerId: normalizeOwner(p.ownerId, myId),
-    })),
-    posts: data.posts.map((post) => normalizeWallPost(post, myId)),
-    wallDrawingsByOwner,
-    wallDrawingLocalOnly,
+    packs: data.packs.map((p) =>
+      applyInstalledPackBinding(
+        {
+          ...p,
+          ownerId: normalizeOwner(p.ownerId, myId),
+        },
+        installedBindings
+      )
+    ),
+    posts: data.posts.map((post) => {
+      const normalized = normalizeWallPost(post, myId);
+      return {
+        ...normalized,
+        bookmarkedByMe: normalized.bookmarkedByMe ?? bookmarkedSet.has(normalized.id),
+      };
+    }),
     wallHistoryBefore: last ? { id: last.id, createdAt: last.createdAt } : null,
     messages: data.messages.map((m) => ({
       ...m,
@@ -252,6 +331,11 @@ function normalizeBootstrap(data: BootstrapResponse): {
     })),
     pinnedMessageByPeer: data.pinnedMessageByPeer ?? {},
     equippedAccessories: data.equippedAccessories ?? [],
+    notifications,
+    unreadSocialNotifCount,
+    bookmarkedPostIds,
+    hiddenAuthorIds: data.hiddenAuthorIds ?? [],
+    blockedUserIds: data.blockedUserIds ?? [],
   };
 }
 
@@ -343,9 +427,17 @@ interface SocialStoreState {
   players: PlayerProfile[];
   packs: SharedModpack[];
   posts: WallPost[];
-  wallDrawingsByOwner: Record<string, WallDrawingStroke[]>;
-  wallDrawingLocalOnly: boolean;
   wallHistoryBefore: WallCursor | null;
+  feedHasMore: boolean;
+  feedLoadingMore: boolean;
+  feedHasUnread: boolean;
+  activeFeedTag: string | null;
+  notifications: SocialNotification[];
+  unreadSocialNotifCount: number;
+  bookmarkedPostIds: string[];
+  hiddenAuthorIds: string[];
+  blockedUserIds: string[];
+  autoPostPrefs: AutoPostPrefs;
   messages: DirectMessage[];
   pinnedMessageByPeer: Record<string, string>;
   draftsByPeer: Record<string, string>;
@@ -359,6 +451,8 @@ interface SocialStoreState {
   subView: PlayersSubView;
   selectedPackId: string | null;
   previousSubViewBeforePack: PlayersSubView;
+  selectedPostId: string | null;
+  previousSubViewBeforePost: PlayersSubView;
   typingPeerIds: Record<string, boolean>;
 
   // Lifecycle
@@ -376,6 +470,8 @@ interface SocialStoreState {
   openDiscover: () => void;
   openPackDetail: (packId: string) => void;
   closePackDetail: () => void;
+  openPostDetail: (postId: string) => void;
+  closePostDetail: () => void;
 
   // My profile customization & live presence
   updateMyProfile: (patch: Partial<MyProfileSettings>) => void;
@@ -398,16 +494,24 @@ interface SocialStoreState {
   publishLocalInstance: (
     instance: Instance,
     modCount: number,
-    modNames: Array<{ name: string; version: string; slug?: string }>,
+    modNames: Array<{ name: string; version: string; slug?: string; iconUrl?: string | null }>,
     visibility: PackVisibility,
-    allowedFriendIds?: string[]
+    allowedFriendIds?: string[],
+    extra?: {
+      resourcepacks?: Array<{ name: string; version: string; slug?: string; iconUrl?: string | null }>;
+      shaderpacks?: Array<{ name: string; version: string; slug?: string; iconUrl?: string | null }>;
+    }
   ) => SharedModpack;
   publishLocalInstanceAsync: (
     instance: Instance,
     modCount: number,
-    modNames: Array<{ name: string; version: string; slug?: string }>,
+    modNames: Array<{ name: string; version: string; slug?: string; iconUrl?: string | null }>,
     visibility: PackVisibility,
-    allowedFriendIds?: string[]
+    allowedFriendIds?: string[],
+    extra?: {
+      resourcepacks?: Array<{ name: string; version: string; slug?: string; iconUrl?: string | null }>;
+      shaderpacks?: Array<{ name: string; version: string; slug?: string; iconUrl?: string | null }>;
+    }
   ) => Promise<SharedModpack>;
   updatePackVisibility: (
     packId: string,
@@ -430,6 +534,13 @@ interface SocialStoreState {
   detachSyncedPack: (packId: string) => void;
 
   // Wall posts & comments
+  markFeedSeen: () => void;
+  setActiveFeedTag: (tag: string | null) => void;
+  setAutoPostPrefs: (patch: Partial<AutoPostPrefs>) => void;
+  loadOlderFeedPosts: (opts?: { scope?: "all" | "friends" | "following"; tag?: string | null }) => Promise<void>;
+  fetchPostById: (postId: string) => Promise<WallPost | null>;
+  loadBookmarkedPosts: () => Promise<WallPost[]>;
+  loadLikedPosts: (playerId: string) => Promise<WallPost[]>;
   searchWallHistory: (
     playerId: string,
     query: string,
@@ -445,6 +556,8 @@ interface SocialStoreState {
     videos?: MediaVideo[];
     attachedPackId?: string | null;
     wallOwnerId?: string | null;
+    repostOfId?: string | null;
+    sourceKind?: WallPostSourceKind | null;
   }) => void;
   editWallPost: (
     postId: string,
@@ -454,9 +567,9 @@ interface SocialStoreState {
     videos?: MediaVideo[]
   ) => void;
   deleteWallPost: (postId: string) => void;
-  moveWallPost: (postId: string, position: WallPosition | null) => void;
-  saveMyWallDrawing: (strokes: WallDrawingStroke[]) => void;
-  fetchPlayerWallDrawing: (playerId: string) => Promise<void>;
+  togglePostPin: (postId: string) => void;
+  togglePostRepost: (postId: string) => void;
+  togglePostBookmark: (postId: string) => void;
   togglePostLike: (postId: string) => void;
   addPostComment: (
     postId: string,
@@ -465,6 +578,21 @@ interface SocialStoreState {
   ) => void;
   deletePostComment: (postId: string, commentId: string) => void;
   toggleCommentLike: (postId: string, commentId: string) => void;
+
+  // Follows, notifications & safety
+  followPlayer: (playerId: string) => void;
+  unfollowPlayer: (playerId: string) => void;
+  markSocialNotificationsRead: (notificationIds?: string[]) => void;
+  hideAuthor: (playerId: string) => void;
+  unhideAuthor: (playerId: string) => void;
+  blockPlayer: (playerId: string) => void;
+  unblockPlayer: (playerId: string) => void;
+  reportContent: (input: {
+    targetType: ReportTargetType;
+    targetId: string;
+    reason: string;
+    details?: string;
+  }) => Promise<boolean>;
 
   // Messages 1-on-1
   setDraft: (peerId: string, text: string) => void;
@@ -481,8 +609,15 @@ interface SocialStoreState {
     imageData?: string | null;
     videoUrl?: string | null;
     videoMeta?: MediaVideo | null;
+    voiceUrl?: string | null;
+    voiceMeta?: MediaVoice | null;
     lang?: Language;
   }) => void;
+  updateVoiceTranscript: (
+    messageId: string,
+    transcript: string,
+    transcriptLang: string
+  ) => void;
   editMessage: (messageId: string, nextText: string) => void;
   deleteMessage: (messageId: string) => void;
   togglePinMessage: (peerId: string, messageId: string) => void;
@@ -499,19 +634,6 @@ interface SocialStoreState {
 }
 
 export const useSocialStore = create<SocialStoreState>((set, get) => {
-  // At most one request in flight per post. Coalesce successive moves and undo.
-  const moves = new Map<string, { target: WallPosition | null; token: string }>();
-  let localNoticeShown = false;
-  let drawingLocalNoticeShown = false;
-  let drawingSyncTimer: number | null = null;
-  let drawingSyncJob: {
-    token: string;
-    target: WallDrawingStroke[];
-    inFlight: boolean;
-  } | null = null;
-  const fetchedRemoteDrawings = new Set<string>();
-  const applyPosition = (id: string, position: WallPosition | null) =>
-    set(s => ({ posts: s.posts.map(p => p.id === id ? { ...p, position } : p) }));
   // Serialize delivery within each conversation. Other conversations send independently.
   let nextLocalId = 0;
   const sendQueues = new Map<string, Promise<void>>();
@@ -775,6 +897,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         return {
           authToken: auth.token,
           ...hydrated,
+          feedHasMore: hydrated.wallHistoryBefore !== null,
+          feedLoadingMore: false,
           connectionStatus: "connected",
           connectionError: null,
           hasConnectedOnce: true,
@@ -861,6 +985,13 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       });
       if (isReconnect) {
         void get().refreshBootstrap();
+      }
+      for (const listener of companionWsOpenListeners) {
+        try {
+          listener();
+        } catch {
+          // ignore listener errors
+        }
       }
       pingTimer = window.setInterval(() => {
         if (activeSocket === ws) {
@@ -1066,19 +1197,42 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             if (event.payload.playerId === myId) {
               set({ equippedAccessories: event.payload.equipped });
             }
+            for (const listener of companionEventListeners) {
+              try {
+                listener(event);
+              } catch {
+                // ignore
+              }
+            }
+            break;
+          }
+          case "companion:players_state":
+          case "companion:loadout_updated":
+          case "companion:emote_started":
+          case "companion:emote_stopped":
+          case "companion:emote_pair_start": {
+            for (const listener of companionEventListeners) {
+              try {
+                listener(event);
+              } catch {
+                // ignore
+              }
+            }
             break;
           }
           case "pack:shared": {
-            const incomingPack: SharedModpack = {
+            const incomingPack = applyInstalledPackBinding({
               ...event.payload,
               ownerId: normalizeOwner(event.payload.ownerId, myId),
-            };
+            });
             set((s) => {
               const exists = s.packs.some((p) => p.id === incomingPack.id);
               return {
                 packs: exists
                   ? s.packs.map((p) =>
-                      p.id === incomingPack.id ? { ...p, ...incomingPack } : p
+                      p.id === incomingPack.id
+                        ? applyInstalledPackBinding({ ...p, ...incomingPack })
+                        : p
                     )
                   : [incomingPack, ...s.packs],
               };
@@ -1121,30 +1275,86 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
                   return { posts: next };
                 }
               }
-              return { posts: [incomingPost, ...s.posts] };
+              return {
+                posts: [incomingPost, ...s.posts],
+                feedHasUnread:
+                  incomingPost.authorId !== "me" &&
+                  !s.hiddenAuthorIds.includes(incomingPost.authorId) &&
+                  !s.blockedUserIds.includes(incomingPost.authorId) &&
+                  useLauncherStore.getState().panelMode !== "feed"
+                    ? true
+                    : s.feedHasUnread,
+              };
             });
             break;
           }
-          case "post:moved": {
-            const { postId, position } = event.payload;
-            if (!moves.has(postId)) applyPosition(postId, position);
+          case "post:pinned": {
+            const { postId, wallOwnerId, pinned } = event.payload;
+            const normOwner = normalizeOwner(wallOwnerId, myId);
+            set((s) => ({
+              posts: s.posts.map((p) => {
+                if (p.wallOwnerId !== normOwner) return p;
+                if (p.id === postId) return { ...p, pinned };
+                return pinned ? { ...p, pinned: false } : p;
+              }),
+            }));
             break;
           }
-          case "wall:drawing_updated": {
-            const owner = normalizeOwner(event.payload.playerId, myId);
-            if (owner === "me" && (drawingSyncJob !== null || drawingSyncTimer !== null)) {
-              break;
-            }
-            const clean = sanitizeWallDrawing(event.payload.strokes);
+          case "post:reposted": {
+            const { postId, repostCount, actorId, reposted } = event.payload;
+            const isActorMe = Boolean(myId && actorId === myId);
+            set((s) => ({
+              posts: s.posts.map((p) =>
+                p.id === postId
+                  ? {
+                      ...p,
+                      repostCount,
+                      repostedByMe: isActorMe ? reposted : p.repostedByMe,
+                    }
+                  : p
+              ),
+            }));
+            break;
+          }
+          case "follow:updated": {
+            const { playerId, followersCount, following } = event.payload;
+            set((s) => ({
+              players: s.players.map((pl) =>
+                pl.id === playerId
+                  ? {
+                      ...pl,
+                      followersCount,
+                      isFollowing: following || pl.isFollowing,
+                    }
+                  : pl
+              ),
+            }));
+            break;
+          }
+          case "notification:new": {
+            const notif = event.payload;
             set((s) => {
-              const next = { ...s.wallDrawingsByOwner };
-              if (clean.length > 0) next[owner] = clean;
-              else delete next[owner];
-              return { wallDrawingsByOwner: next };
+              if (s.notifications.some((n) => n.id === notif.id)) return s;
+              const next = [notif, ...s.notifications].slice(0, 100);
+              return {
+                notifications: next,
+                unreadSocialNotifCount: s.unreadSocialNotifCount + 1,
+              };
             });
-            if (owner === "me" && myId) {
-              writeLocalWallDrawing(myId, clean);
-            }
+            break;
+          }
+          case "notification:read": {
+            const ids = event.payload.notificationIds;
+            set((s) => {
+              const idSet = ids && ids.length > 0 ? new Set(ids) : null;
+              const notifications = s.notifications.map((n) =>
+                !idSet || idSet.has(n.id) ? { ...n, read: true } : n
+              );
+              return {
+                notifications,
+                unreadSocialNotifCount: notifications.filter((n) => !n.read).length,
+              };
+            });
             break;
           }
           case "post:updated": {
@@ -1315,9 +1525,17 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     players: [],
     packs: [],
     posts: [],
-    wallDrawingsByOwner: {},
-    wallDrawingLocalOnly: false,
     wallHistoryBefore: null,
+    feedHasMore: false,
+    feedLoadingMore: false,
+    feedHasUnread: false,
+    activeFeedTag: null,
+    notifications: [],
+    unreadSocialNotifCount: 0,
+    bookmarkedPostIds: [],
+    hiddenAuthorIds: [],
+    blockedUserIds: [],
+    autoPostPrefs: loadAutoPostPrefs(),
     messages: [],
     pinnedMessageByPeer: {},
     draftsByPeer: {},
@@ -1330,6 +1548,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     subView: "profile",
     selectedPackId: null,
     previousSubViewBeforePack: "profile",
+    selectedPostId: null,
+    previousSubViewBeforePost: "profile",
     typingPeerIds: {},
 
     connect: async (account) => {
@@ -1354,18 +1574,10 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       wsConsecutiveFailures = 0;
 
       if (switchedAccount) {
-        if (drawingSyncTimer !== null) {
-          window.clearTimeout(drawingSyncTimer);
-          drawingSyncTimer = null;
-        }
-        drawingSyncJob = null;
-        fetchedRemoteDrawings.clear();
         activeSends.clear();
         sendQueues.clear();
         set({
           hasConnectedOnce: false,
-          wallDrawingsByOwner: {},
-          wallDrawingLocalOnly: false,
         });
       }
 
@@ -1407,40 +1619,25 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         set((state) => {
           const currentPosts = new Map(state.posts.map((post) => [post.id, post]));
           const recentIds = new Set(hydrated.posts.map((post) => post.id));
-          const searchHits = state.posts.filter((post) => post.searchOnly && !recentIds.has(post.id));
-          const mergedDrawings: Record<string, WallDrawingStroke[]> = {
-            ...hydrated.wallDrawingsByOwner,
-          };
-          for (const fetchedId of fetchedRemoteDrawings) {
-            if (!(fetchedId in mergedDrawings) && state.wallDrawingsByOwner[fetchedId]) {
-              mergedDrawings[fetchedId] = state.wallDrawingsByOwner[fetchedId];
-            }
-          }
-          if (
-            hydrated.wallDrawingLocalOnly ||
-            state.wallDrawingLocalOnly ||
-            drawingSyncJob !== null ||
-            drawingSyncTimer !== null
-          ) {
-            if (state.wallDrawingsByOwner.me) {
-              mergedDrawings.me = state.wallDrawingsByOwner.me;
-            } else {
-              delete mergedDrawings.me;
-            }
-          }
+          const oldestBootTime = hydrated.wallHistoryBefore?.createdAt ?? null;
+          const olderAndSearchHits = state.posts.filter(
+            (post) =>
+              !recentIds.has(post.id) &&
+              (post.searchOnly ||
+                (oldestBootTime !== null && post.createdAt < oldestBootTime))
+          );
           return {
             ...hydrated,
-            wallDrawingsByOwner: mergedDrawings,
-            wallDrawingLocalOnly: hydrated.wallDrawingLocalOnly || state.wallDrawingLocalOnly,
             posts: hydrated.posts.map((post) => {
-              const move = moves.get(post.id);
-              if (move?.token === token) post.position = move.target;
               const current = currentPosts.get(post.id);
               if (post.formattedHtml === undefined && current?.formattedHtml && current.text === post.text) {
                 return { ...post, formattedHtml: current.formattedHtml };
               }
               return post;
-            }).concat(searchHits),
+            }).concat(olderAndSearchHits),
+            feedHasMore:
+              state.feedHasMore ||
+              (hydrated.wallHistoryBefore !== null && olderAndSearchHits.every((p) => p.searchOnly)),
             messages: reconcileMessageHistory(before, state.messages, hydrated.messages),
           };
         });
@@ -1506,12 +1703,6 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
 
     disconnect: () => {
       stopAllConnectionWork();
-      if (drawingSyncTimer !== null) {
-        window.clearTimeout(drawingSyncTimer);
-        drawingSyncTimer = null;
-      }
-      drawingSyncJob = null;
-      fetchedRemoteDrawings.clear();
       activeSends.clear();
       sendQueues.clear();
       set({
@@ -1526,9 +1717,16 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         players: [],
         packs: [],
         posts: [],
-        wallDrawingsByOwner: {},
-        wallDrawingLocalOnly: false,
         wallHistoryBefore: null,
+        feedHasMore: false,
+        feedLoadingMore: false,
+        feedHasUnread: false,
+        activeFeedTag: null,
+        notifications: [],
+        unreadSocialNotifCount: 0,
+        bookmarkedPostIds: [],
+        hiddenAuthorIds: [],
+        blockedUserIds: [],
         messages: [],
         pinnedMessageByPeer: {},
         equippedAccessories: [],
@@ -1536,6 +1734,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         selectedPlayerId: "me",
         subView: "profile",
         selectedPackId: null,
+        selectedPostId: null,
       });
     },
 
@@ -1582,6 +1781,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         selectedPlayerId: playerId,
         subView: "profile",
         selectedPackId: null,
+        selectedPostId: null,
       });
     },
 
@@ -1592,6 +1792,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
           selectedPlayerId: playerId,
           subView: "profile",
           selectedPackId: null,
+          selectedPostId: null,
         });
         return;
       }
@@ -1599,15 +1800,16 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         selectedPlayerId: playerId,
         subView: "chat",
         selectedPackId: null,
+        selectedPostId: null,
       });
       get().markConversationRead(playerId);
     },
 
     openFriends: () =>
-      set({ selectedPlayerId: "me", subView: "friends", selectedPackId: null }),
+      set({ selectedPlayerId: "me", subView: "friends", selectedPackId: null, selectedPostId: null }),
 
     openDiscover: () =>
-      set({ selectedPlayerId: "me", subView: "discover", selectedPackId: null }),
+      set({ selectedPlayerId: "me", subView: "discover", selectedPackId: null, selectedPostId: null }),
 
     openPackDetail: (packId) => {
       const { subView } = get();
@@ -1624,6 +1826,24 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       set({
         subView: prev === "pack_detail" ? "profile" : prev,
         selectedPackId: null,
+      });
+    },
+
+    openPostDetail: (postId) => {
+      const { subView } = get();
+      set({
+        selectedPostId: postId,
+        previousSubViewBeforePost:
+          subView === "post_detail" ? "profile" : subView,
+        subView: "post_detail",
+      });
+    },
+
+    closePostDetail: () => {
+      const prev = get().previousSubViewBeforePost;
+      set({
+        subView: prev === "post_detail" ? "profile" : prev,
+        selectedPostId: null,
       });
     },
 
@@ -1789,7 +2009,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       modCount,
       modNames,
       visibility,
-      allowedFriendIds
+      allowedFriendIds,
+      extra
     ) => {
       const existing = get().packs.find(
         (p) => p.ownerId === "me" && p.localInstanceId === instance.id
@@ -1831,6 +2052,19 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
           name: m.name,
           version: m.version,
           slug: m.slug,
+          iconUrl: m.iconUrl ?? null,
+        })),
+        resourcepacks: (extra?.resourcepacks ?? []).map((r) => ({
+          name: r.name,
+          version: r.version,
+          slug: r.slug,
+          iconUrl: r.iconUrl ?? null,
+        })),
+        shaderpacks: (extra?.shaderpacks ?? []).map((s) => ({
+          name: s.name,
+          version: s.version,
+          slug: s.slug,
+          iconUrl: s.iconUrl ?? null,
         })),
         likes: 0,
         likedByMe: false,
@@ -1854,6 +2088,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             allowedFriendIds: optimistic.allowedFriendIds,
             modCount: optimistic.modCount,
             mods: optimistic.mods,
+            resourcepacks: optimistic.resourcepacks,
+            shaderpacks: optimistic.shaderpacks,
           })
           .then((saved) => {
             set((state) => ({
@@ -1881,7 +2117,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       modCount,
       modNames,
       visibility,
-      allowedFriendIds
+      allowedFriendIds,
+      extra
     ) => {
       const existing = get().packs.find(
         (p) =>
@@ -1913,6 +2150,19 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
           name: m.name,
           version: m.version,
           slug: m.slug,
+          iconUrl: m.iconUrl ?? null,
+        })),
+        resourcepacks: (extra?.resourcepacks ?? []).map((r) => ({
+          name: r.name,
+          version: r.version,
+          slug: r.slug,
+          iconUrl: r.iconUrl ?? null,
+        })),
+        shaderpacks: (extra?.shaderpacks ?? []).map((s) => ({
+          name: s.name,
+          version: s.version,
+          slug: s.slug,
+          iconUrl: s.iconUrl ?? null,
         })),
       };
 
@@ -1938,7 +2188,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         modCount,
         modNames,
         visibility,
-        allowedFriendIds
+        allowedFriendIds,
+        extra
       );
     },
 
@@ -1968,6 +2219,7 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     publishPackRevision: (packId, changelog, alsoPostToWall) => {
       const target = get().packs.find((p) => p.id === packId);
       if (!target) return;
+      const shouldPost = alsoPostToWall || get().autoPostPrefs.packUpdate;
       const nextRev = bumpMinorRevision(target.revision);
       const now = new Date().toISOString();
 
@@ -1987,20 +2239,43 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
 
       const token = get().authToken;
       if (token) {
-        void riftBackendApi
-          .publishPackRevision(token, packId, changelog, alsoPostToWall)
-          .then((res) => {
-            if (res.post) {
-              const newPost: WallPost = {
-                ...res.post,
-                authorId: "me",
-                wallOwnerId: "me",
-                videos: res.post.videos ?? [],
-              };
-              set((state) => ({ posts: [newPost, ...state.posts] }));
-            }
-          })
-          .catch(() => {});
+        const localInstId = target.localInstanceId;
+        void (async () => {
+          const content = localInstId
+            ? await collectLocalPackContent(localInstId)
+            : undefined;
+          if (content) {
+            set((state) => ({
+              packs: state.packs.map((p) =>
+                p.id === packId
+                  ? {
+                      ...p,
+                      modCount: content.mods.length,
+                      mods: content.mods,
+                      resourcepacks: content.resourcepacks,
+                      shaderpacks: content.shaderpacks,
+                    }
+                  : p
+              ),
+            }));
+          }
+          const res = await riftBackendApi.publishPackRevision(
+            token,
+            packId,
+            changelog,
+            shouldPost,
+            content
+          );
+          if (res.post) {
+            const newPost: WallPost = {
+              ...res.post,
+              authorId: "me",
+              wallOwnerId: "me",
+              videos: res.post.videos ?? [],
+            };
+            set((state) => ({ posts: [newPost, ...state.posts] }));
+          }
+        })().catch(() => {});
       }
     },
 
@@ -2044,6 +2319,14 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     },
 
     markPackInstalled: (packId, localInstanceId, syncEnabled) => {
+      const target = get().packs.find((p) => p.id === packId);
+      if (target) {
+        saveInstalledPackBinding(packId, {
+          localInstanceId,
+          syncEnabled,
+          syncedRevision: target.revision,
+        });
+      }
       set((state) => ({
         packs: state.packs.map((p) =>
           p.id === packId
@@ -2060,6 +2343,14 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     },
 
     syncInstalledPack: (packId) => {
+      const target = get().packs.find((p) => p.id === packId);
+      if (target?.syncedLocalInstanceId) {
+        saveInstalledPackBinding(packId, {
+          localInstanceId: target.syncedLocalInstanceId,
+          syncEnabled: target.syncEnabled ?? true,
+          syncedRevision: target.revision,
+        });
+      }
       set((state) => ({
         packs: state.packs.map((p) =>
           p.id === packId
@@ -2078,11 +2369,165 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
     },
 
     detachSyncedPack: (packId) => {
+      const target = get().packs.find((p) => p.id === packId);
+      if (target?.syncedLocalInstanceId) {
+        saveInstalledPackBinding(packId, {
+          localInstanceId: target.syncedLocalInstanceId,
+          syncEnabled: false,
+          syncedRevision: target.syncedRevision ?? target.revision,
+        });
+      }
       set((state) => ({
         packs: state.packs.map((p) =>
           p.id === packId ? { ...p, syncEnabled: false, pendingDiff: null } : p
         ),
       }));
+    },
+
+    markFeedSeen: () => {
+      if (get().feedHasUnread) {
+        set({ feedHasUnread: false });
+      }
+    },
+
+    setActiveFeedTag: (tag) => {
+      const normalized = tag ? tag.trim().replace(/^#/, "").toLowerCase() : null;
+      set({ activeFeedTag: normalized || null });
+    },
+
+    setAutoPostPrefs: (patch) => {
+      const next = { ...get().autoPostPrefs, ...patch };
+      saveAutoPostPrefs(next);
+      set({ autoPostPrefs: next });
+    },
+
+    fetchPostById: async (postId) => {
+      const { authToken: token, myUserId } = get();
+      if (!token || !myUserId) return null;
+      try {
+        const raw = await riftBackendApi.getPostById(token, postId);
+        const normalized = normalizeWallPost(raw, myUserId);
+        set((s) => {
+          const exists = s.posts.some((p) => p.id === normalized.id);
+          return {
+            posts: exists
+              ? s.posts.map((p) => (p.id === normalized.id ? normalized : p))
+              : [normalized, ...s.posts],
+          };
+        });
+        return normalized;
+      } catch {
+        return null;
+      }
+    },
+
+    loadBookmarkedPosts: async () => {
+      const { authToken: token, myUserId } = get();
+      if (!token || !myUserId) return [];
+      try {
+        const list = await riftBackendApi.listBookmarkedPosts(token);
+        const normalized = list.map((p) => ({
+          ...normalizeWallPost(p, myUserId),
+          bookmarkedByMe: true,
+        }));
+        set((s) => {
+          const byId = new Map(s.posts.map((p) => [p.id, p]));
+          for (const p of normalized) {
+            if (!byId.has(p.id)) byId.set(p.id, { ...p, searchOnly: true });
+            else byId.set(p.id, { ...byId.get(p.id)!, bookmarkedByMe: true });
+          }
+          return {
+            posts: Array.from(byId.values()),
+            bookmarkedPostIds: normalized.map((p) => p.id),
+          };
+        });
+        return normalized;
+      } catch {
+        return [];
+      }
+    },
+
+    loadLikedPosts: async (playerId) => {
+      const { authToken: token, myUserId } = get();
+      if (!token || !myUserId) return [];
+      try {
+        const list = await riftBackendApi.listLikedPosts(token, playerId);
+        const normalized = list.map((p) => normalizeWallPost(p, myUserId));
+        set((s) => {
+          const byId = new Map(s.posts.map((p) => [p.id, p]));
+          for (const p of normalized) {
+            if (!byId.has(p.id)) byId.set(p.id, { ...p, searchOnly: true });
+          }
+          return { posts: Array.from(byId.values()) };
+        });
+        return normalized;
+      } catch {
+        return [];
+      }
+    },
+
+    loadOlderFeedPosts: async (opts) => {
+      const state = get();
+      const { authToken: token, myUserId, feedLoadingMore, feedHasMore } = state;
+      if (!token || !myUserId || feedLoadingMore || !feedHasMore) return;
+
+      const regularPosts = state.posts
+        .filter((p) => !p.searchOnly)
+        .sort(
+          (a, b) =>
+            b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)
+        );
+      const oldest = regularPosts.at(-1);
+      if (!oldest) {
+        set({ feedHasMore: false });
+        return;
+      }
+
+      set({ feedLoadingMore: true });
+      try {
+        const res = await riftBackendApi.listFeedPosts(token, {
+          before: { id: oldest.id, createdAt: oldest.createdAt },
+          limit: 30,
+          scope: opts?.scope,
+          tag: opts?.tag,
+        });
+        if (get().authToken !== token) return;
+        set((s) => {
+          const existingPostIds = new Set(s.posts.map((p) => p.id));
+          const freshPosts = res.posts
+            .filter((p) => !existingPostIds.has(p.id))
+            .map((p) => normalizeWallPost(p, myUserId));
+
+          let nextPlayers = s.players;
+          if (res.players && res.players.length > 0) {
+            const byId = new Map(s.players.map((pl) => [pl.id, pl]));
+            let addedAny = false;
+            for (const pl of res.players) {
+              if (pl.id !== myUserId && !byId.has(pl.id)) {
+                byId.set(pl.id, pl);
+                addedAny = true;
+              }
+            }
+            if (addedAny) {
+              nextPlayers = Array.from(byId.values());
+            }
+          }
+
+          return {
+            posts: freshPosts.length > 0 ? s.posts.concat(freshPosts) : s.posts,
+            players: nextPlayers,
+            feedHasMore: res.hasMore && res.posts.length > 0,
+            feedLoadingMore: false,
+          };
+        });
+      } catch (err) {
+        if (get().authToken !== token) return;
+        if (err instanceof RiftApiError && (err.status === 404 || err.status === 405)) {
+          set({ feedHasMore: false, feedLoadingMore: false });
+        } else {
+          set({ feedLoadingMore: false });
+        }
+      }
     },
 
     searchWallHistory: async (playerId, query, myUsername, before, signal) => {
@@ -2116,18 +2561,29 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         : state);
     },
 
-    createWallPost: ({ text, formattedHtml, images, videos = [], attachedPackId, wallOwnerId }) => {
+    createWallPost: ({
+      text,
+      formattedHtml,
+      images,
+      videos = [],
+      attachedPackId,
+      wallOwnerId,
+      repostOfId,
+      sourceKind,
+    }) => {
       const trimmed = text.trim();
       if (
         !trimmed &&
         images.length === 0 &&
         videos.length === 0 &&
-        !attachedPackId
+        !attachedPackId &&
+        !repostOfId
       ) {
         return;
       }
       const ownerId = wallOwnerId && wallOwnerId !== "me" ? wallOwnerId : "me";
       const tempId = `post_tmp_${Date.now().toString(36)}`;
+      const tags = extractTagsFromText(trimmed);
       const optimistic: WallPost = {
         id: tempId,
         authorId: "me",
@@ -2138,11 +2594,26 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         images,
         videos,
         attachedPackId: attachedPackId ?? null,
+        repostOfId: repostOfId ?? null,
+        tags,
+        sourceKind: sourceKind ?? null,
+        repostCount: 0,
+        repostedByMe: false,
+        bookmarkedByMe: false,
         likes: 0,
         likedByMe: false,
         comments: [],
       };
-      set((state) => ({ posts: [optimistic, ...state.posts] }));
+      set((state) => ({
+        posts: [
+          optimistic,
+          ...state.posts.map((p) =>
+            repostOfId && p.id === repostOfId
+              ? { ...p, repostCount: (p.repostCount ?? 0) + 1 }
+              : p
+          ),
+        ],
+      }));
       const token = get().authToken;
       const myId = get().myUserId;
       if (token) {
@@ -2154,6 +2625,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             videos,
             attachedPackId,
             wallOwnerId: ownerId === "me" ? null : ownerId,
+            repostOfId: repostOfId ?? null,
+            sourceKind: sourceKind ?? null,
           })
           .then((saved) => {
             set((state) => {
@@ -2176,155 +2649,6 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             });
           })
           .catch(() => {});
-      }
-    },
-
-    moveWallPost: async (postId, position) => {
-      const { authToken: token, myUserId, posts } = get();
-      const post = posts.find(p => p.id === postId);
-      if (!post || post.wallOwnerId !== "me" || post.searchOnly || (position && !validPosition(position))) return;
-      if (token && postId.startsWith("post_tmp_")) return;
-      const launcher = useLauncherStore.getState();
-      const reportError = () => launcher.pushToast(translate(launcher.language, "playersWallMoveError"), "error");
-      if (!token || post.localPositionOnly || post.position === undefined) {
-        try {
-          if (myUserId) {
-            const key = localPositionKey(myUserId, postId);
-            if (position) localStorage.setItem(key, JSON.stringify(position));
-            else localStorage.removeItem(key);
-          }
-          if (token && !localNoticeShown) {
-            launcher.pushToast(translate(launcher.language, "playersWallLocalOnly"));
-            localNoticeShown = true;
-          }
-          set(s => ({ posts: s.posts.map(p => p.id === postId ? { ...p, position, localPositionOnly: true } : p) }));
-        } catch { reportError(); }
-        return;
-      }
-
-      applyPosition(postId, position);
-      const pending = moves.get(postId);
-      if (pending?.token === token) {
-        pending.target = position;
-        return;
-      }
-      const move = { token, target: position };
-      moves.set(postId, move);
-      let confirmed = post.position;
-      try {
-        while (get().authToken === token) {
-          const target = move.target;
-          try {
-            await riftBackendApi.moveWallPost(token, postId, target);
-            confirmed = target;
-          } catch {
-            if (get().authToken === token && move.target === target) {
-              applyPosition(postId, confirmed);
-              reportError();
-            }
-          }
-          if (move.target === target) break;
-        }
-      } finally {
-        if (moves.get(postId) === move) moves.delete(postId);
-      }
-    },
-
-    saveMyWallDrawing: (rawStrokes) => {
-      const strokes = validWallDrawing(rawStrokes)
-        ? rawStrokes
-        : sanitizeWallDrawing(rawStrokes);
-      const { authToken: token, myUserId, connectedAccountId, wallDrawingLocalOnly } = get();
-      const storageOwner = myUserId ?? connectedAccountId ?? "local";
-      writeLocalWallDrawing(storageOwner, strokes);
-
-      set((s) => {
-        const next = { ...s.wallDrawingsByOwner };
-        if (strokes.length > 0) next.me = strokes;
-        else delete next.me;
-        return { wallDrawingsByOwner: next };
-      });
-
-      const launcher = useLauncherStore.getState();
-      if (!token || wallDrawingLocalOnly) {
-        if (token && wallDrawingLocalOnly && !drawingLocalNoticeShown) {
-          launcher.pushToast(translate(launcher.language, "playersWallDrawingLocalOnly"));
-          drawingLocalNoticeShown = true;
-        }
-        return;
-      }
-
-      const flush = async () => {
-        if (!drawingSyncJob || drawingSyncJob.inFlight) return;
-        const job = drawingSyncJob;
-        job.inFlight = true;
-        try {
-          while (get().authToken === job.token && !get().wallDrawingLocalOnly) {
-            const target = job.target;
-            try {
-              await riftBackendApi.updateMyWallDrawing(job.token, target);
-            } catch (err) {
-              if (err instanceof RiftApiError && (err.status === 404 || err.status === 405)) {
-                set({ wallDrawingLocalOnly: true });
-                if (!drawingLocalNoticeShown) {
-                  const currentLauncher = useLauncherStore.getState();
-                  currentLauncher.pushToast(
-                    translate(currentLauncher.language, "playersWallDrawingLocalOnly")
-                  );
-                  drawingLocalNoticeShown = true;
-                }
-                break;
-              }
-              if (get().authToken === job.token && job.target === target) {
-                const currentLauncher = useLauncherStore.getState();
-                currentLauncher.pushToast(
-                  translate(currentLauncher.language, "playersWallDrawingSaveError"),
-                  "error"
-                );
-              }
-            }
-            if (job.target === target) break;
-          }
-        } finally {
-          job.inFlight = false;
-          if (drawingSyncJob === job && drawingSyncTimer === null) {
-            drawingSyncJob = null;
-          }
-        }
-      };
-
-      if (drawingSyncJob && drawingSyncJob.token === token) {
-        drawingSyncJob.target = strokes;
-      } else {
-        drawingSyncJob = { token, target: strokes, inFlight: false };
-      }
-
-      if (drawingSyncTimer !== null) {
-        window.clearTimeout(drawingSyncTimer);
-      }
-      drawingSyncTimer = window.setTimeout(() => {
-        drawingSyncTimer = null;
-        void flush();
-      }, 320);
-    },
-
-    fetchPlayerWallDrawing: async (playerId) => {
-      const { authToken: token, wallDrawingLocalOnly } = get();
-      if (!token || wallDrawingLocalOnly || playerId === "me") return;
-      if (fetchedRemoteDrawings.has(playerId)) return;
-      fetchedRemoteDrawings.add(playerId);
-      try {
-        const res = await riftBackendApi.getPlayerWallDrawing(token, playerId);
-        if (get().authToken !== token) return;
-        const clean = sanitizeWallDrawing(res.strokes);
-        set((s) => {
-          const next = { ...s.wallDrawingsByOwner };
-          if (clean.length > 0) next[playerId] = clean;
-          else delete next[playerId];
-          return { wallDrawingsByOwner: next };
-        });
-      } catch {
-        // Older servers or transient errors simply show no drawing.
       }
     },
 
@@ -2602,6 +2926,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       imageData,
       videoUrl,
       videoMeta,
+      voiceUrl,
+      voiceMeta,
     }) => {
       const trimmed = text.trim();
       if (
@@ -2609,7 +2935,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         !sharedPackId &&
         !sharedPostId &&
         !imageData &&
-        !videoUrl
+        !videoUrl &&
+        !voiceUrl
       ) {
         return;
       }
@@ -2631,6 +2958,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
         imageData: imageData ?? null,
         videoUrl: videoUrl ?? null,
         videoMeta: videoMeta ?? null,
+        voiceUrl: voiceUrl ?? null,
+        voiceMeta: voiceMeta ?? null,
       };
 
       set((state) => ({ messages: [...state.messages, optimistic] }));
@@ -2649,6 +2978,8 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
             imageData,
             videoUrl,
             videoMeta,
+            voiceUrl,
+            voiceMeta,
           });
           if (get().authToken !== token) return;
           set((state) => ({
@@ -2674,6 +3005,23 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       void queued.then(() => {
         if (sendQueues.get(peerId) === queued) sendQueues.delete(peerId);
       });
+    },
+
+    updateVoiceTranscript: (messageId, transcript, transcriptLang) => {
+      set((state) => ({
+        messages: state.messages.map((m) =>
+          m.id === messageId && m.voiceMeta
+            ? {
+                ...m,
+                voiceMeta: {
+                  ...m.voiceMeta,
+                  transcript,
+                  transcriptLang,
+                },
+              }
+            : m
+        ),
+      }));
     },
 
     editMessage: (messageId, nextText) => {
@@ -2745,6 +3093,245 @@ export const useSocialStore = create<SocialStoreState>((set, get) => {
       if (!token) return;
       const updated = await riftBackendApi.updateMyAccessories(token, slots);
       set({ equippedAccessories: updated });
+    },
+
+    togglePostPin: (postId) => {
+      const target = get().posts.find((p) => p.id === postId);
+      if (!target) return;
+      const nextPinned = !target.pinned;
+      set((s) => ({
+        posts: s.posts.map((p) => {
+          if (p.wallOwnerId !== target.wallOwnerId) return p;
+          if (p.id === postId) return { ...p, pinned: nextPinned };
+          return nextPinned ? { ...p, pinned: false } : p;
+        }),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .togglePostPin(token, postId)
+          .catch(() => {
+            set((s) => ({
+              posts: s.posts.map((p) =>
+                p.id === postId ? { ...p, pinned: !nextPinned } : p
+              ),
+            }));
+          });
+      }
+    },
+
+    togglePostRepost: (postId) => {
+      const target = get().posts.find((p) => p.id === postId);
+      if (!target) return;
+      const nextReposted = !target.repostedByMe;
+      set((s) => ({
+        posts: s.posts.map((p) =>
+          p.id === postId
+            ? {
+                ...p,
+                repostedByMe: nextReposted,
+                repostCount: Math.max(0, (p.repostCount ?? 0) + (nextReposted ? 1 : -1)),
+              }
+            : p
+        ),
+      }));
+      const token = get().authToken;
+      const myId = get().myUserId;
+      if (token) {
+        void riftBackendApi
+          .togglePostRepost(token, postId)
+          .then((res) => {
+            set((s) => {
+              let posts = s.posts.map((p) =>
+                p.id === postId
+                  ? {
+                      ...p,
+                      repostedByMe: res.repostedByMe,
+                      repostCount: res.repostCount,
+                    }
+                  : p
+              );
+              if (res.post && !posts.some((p) => p.id === res.post!.id)) {
+                posts = [normalizeWallPost(res.post, myId ?? ""), ...posts];
+              }
+              return { posts };
+            });
+          })
+          .catch(() => {});
+      }
+    },
+
+    togglePostBookmark: (postId) => {
+      const currentlySaved = get().bookmarkedPostIds.includes(postId);
+      const nextSaved = !currentlySaved;
+      set((s) => ({
+        bookmarkedPostIds: nextSaved
+          ? [postId, ...s.bookmarkedPostIds.filter((id) => id !== postId)]
+          : s.bookmarkedPostIds.filter((id) => id !== postId),
+        posts: s.posts.map((p) =>
+          p.id === postId ? { ...p, bookmarkedByMe: nextSaved } : p
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi.togglePostBookmark(token, postId).catch(() => {});
+      }
+    },
+
+    followPlayer: (playerId) => {
+      set((s) => ({
+        players: s.players.map((pl) =>
+          pl.id === playerId
+            ? {
+                ...pl,
+                isFollowing: true,
+                followersCount: (pl.followersCount ?? 0) + (pl.isFollowing ? 0 : 1),
+              }
+            : pl
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .followPlayer(token, playerId)
+          .then((res) => {
+            set((s) => ({
+              players: s.players.map((pl) =>
+                pl.id === playerId
+                  ? {
+                      ...pl,
+                      isFollowing: res.isFollowing,
+                      followersCount: res.followersCount,
+                    }
+                  : pl
+              ),
+            }));
+          })
+          .catch(() => {});
+      }
+    },
+
+    unfollowPlayer: (playerId) => {
+      set((s) => ({
+        players: s.players.map((pl) =>
+          pl.id === playerId
+            ? {
+                ...pl,
+                isFollowing: false,
+                followersCount: Math.max(
+                  0,
+                  (pl.followersCount ?? 0) - (pl.isFollowing ? 1 : 0)
+                ),
+              }
+            : pl
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi
+          .unfollowPlayer(token, playerId)
+          .then((res) => {
+            set((s) => ({
+              players: s.players.map((pl) =>
+                pl.id === playerId
+                  ? {
+                      ...pl,
+                      isFollowing: res.isFollowing,
+                      followersCount: res.followersCount,
+                    }
+                  : pl
+              ),
+            }));
+          })
+          .catch(() => {});
+      }
+    },
+
+    markSocialNotificationsRead: (notificationIds) => {
+      const idSet = notificationIds && notificationIds.length > 0 ? new Set(notificationIds) : null;
+      set((s) => {
+        const notifications = s.notifications.map((n) =>
+          !idSet || idSet.has(n.id) ? { ...n, read: true } : n
+        );
+        return {
+          notifications,
+          unreadSocialNotifCount: notifications.filter((n) => !n.read).length,
+        };
+      });
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi.markNotificationsRead(token, notificationIds).catch(() => {});
+      }
+    },
+
+    hideAuthor: (playerId) => {
+      set((s) => ({
+        hiddenAuthorIds: s.hiddenAuthorIds.includes(playerId)
+          ? s.hiddenAuthorIds
+          : [...s.hiddenAuthorIds, playerId],
+        players: s.players.map((pl) =>
+          pl.id === playerId ? { ...pl, isHidden: true } : pl
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi.hideAuthor(token, playerId).catch(() => {});
+      }
+    },
+
+    unhideAuthor: (playerId) => {
+      set((s) => ({
+        hiddenAuthorIds: s.hiddenAuthorIds.filter((id) => id !== playerId),
+        players: s.players.map((pl) =>
+          pl.id === playerId ? { ...pl, isHidden: false } : pl
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi.unhideAuthor(token, playerId).catch(() => {});
+      }
+    },
+
+    blockPlayer: (playerId) => {
+      set((s) => ({
+        blockedUserIds: s.blockedUserIds.includes(playerId)
+          ? s.blockedUserIds
+          : [...s.blockedUserIds, playerId],
+        players: s.players.map((pl) =>
+          pl.id === playerId
+            ? { ...pl, isBlocked: true, isFollowing: false, relation: "none" }
+            : pl
+        ),
+        posts: s.posts.filter((p) => p.authorId !== playerId),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi.blockPlayer(token, playerId).catch(() => {});
+      }
+    },
+
+    unblockPlayer: (playerId) => {
+      set((s) => ({
+        blockedUserIds: s.blockedUserIds.filter((id) => id !== playerId),
+        players: s.players.map((pl) =>
+          pl.id === playerId ? { ...pl, isBlocked: false } : pl
+        ),
+      }));
+      const token = get().authToken;
+      if (token) {
+        void riftBackendApi.unblockPlayer(token, playerId).catch(() => {});
+      }
+    },
+
+    reportContent: async (input) => {
+      const token = get().authToken;
+      if (!token) return false;
+      try {
+        await riftBackendApi.createReport(token, input);
+        return true;
+      } catch {
+        return false;
+      }
     },
   };
 });

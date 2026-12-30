@@ -93,7 +93,7 @@ export function WorldCatalogView({ instance }: { instance: Instance }) {
         </button>
       </div>
 
-      <ScrollArea className="min-h-0 flex-1 -mr-3" viewportClassName="pr-3 pb-2" trackInset={4} fadeEdges>
+      <ScrollArea className="min-h-0 flex-1 -mr-3" viewportClassName="pr-3 pb-2" trackInsetTop={6} trackInsetBottom={10} fadeEdges>
         {maps.length === 0 ? (
           <div className="flex min-h-40 flex-col items-center justify-center gap-2 text-[12px] text-(color:--text-muted)">
             <p>{t("catalogWorldsNoResults")}</p>

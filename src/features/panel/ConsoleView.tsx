@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -10,13 +11,10 @@ import {
   FolderOpen,
   Loader2,
   RefreshCw,
-  Search,
   Share2,
   ShieldAlert,
   Square,
-  Terminal,
   Wrench,
-  X,
 } from "@/shared/ui/icons";
 import { riftApi } from "@/shared/api/rift";
 import {
@@ -27,17 +25,18 @@ import {
 import type { CrashDiagnosis, DiagnosisAction } from "@/shared/types";
 import { stopInstanceSession } from "@/app/launch";
 import { useLauncherStore, useT } from "@/app/store";
+import { FixedMenu } from "@/shared/ui/FixedMenu";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
-import { PanelHeader } from "@/shared/ui/PanelHeader";
+import { InlineSearchMorph } from "@/shared/ui/SearchMorph";
 import {
   BTN_DANGER_SM,
-  BTN_ICON_SM,
-  BTN_SECONDARY_SM,
-  POPOVER_SURFACE,
-  SEARCH_INPUT_SM,
-  SEGMENT_TRACK,
+  MENU_ITEM,
+  MENU_ITEM_DANGER,
   segmentTabClass,
 } from "@/shared/ui/ui";
+
+const CONSOLE_ICON_BTN =
+  "w-8 h-8 rounded-lg inline-flex items-center justify-center text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06] transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:pointer-events-none";
 
 type LogLevel = "all" | "info" | "warn" | "error";
 
@@ -89,7 +88,6 @@ export function ConsoleView() {
   const selectedId = useLauncherStore((s) => s.selectedInstanceId);
   const sessions = useLauncherStore((s) => s.sessions);
   const lastRuns = useLauncherStore((s) => s.lastRuns);
-  const closeConsole = useLauncherStore((s) => s.closeConsole);
   const openInstanceSettings = useLauncherStore((s) => s.openInstanceSettings);
   const setPanelMode = useLauncherStore((s) => s.setPanelMode);
   const setInstanceOverviewTab = useLauncherStore(
@@ -129,7 +127,8 @@ export function ConsoleView() {
   );
   const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
   const [diagExpanded, setDiagExpanded] = useState(true);
-  const sourceMenuRef = useRef<HTMLDivElement>(null);
+  const sourceTriggerRef = useRef<HTMLButtonElement>(null);
+  const sourcePortalRef = useRef<HTMLDivElement>(null);
 
   // Pick a sensible default log source when switching instances or when disk files load
   useEffect(() => {
@@ -153,21 +152,27 @@ export function ConsoleView() {
   // Close source selector on outside click / Escape
   useEffect(() => {
     if (!sourceMenuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (!sourceMenuRef.current?.contains(e.target as Node)) {
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        !sourceTriggerRef.current?.contains(target) &&
+        !sourcePortalRef.current?.contains(target)
+      ) {
         setSourceMenuOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         setSourceMenuOpen(false);
+        sourceTriggerRef.current?.focus();
       }
     };
-    window.addEventListener("mousedown", onDown);
+    window.addEventListener("pointerdown", onDown);
     window.addEventListener("keydown", onKey, true);
     return () => {
-      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("pointerdown", onDown);
       window.removeEventListener("keydown", onKey, true);
     };
   }, [sourceMenuOpen]);
@@ -217,12 +222,6 @@ export function ConsoleView() {
     ? (diskLogContent?.diagnostics ?? [])
     : liveDiagnostics;
 
-  const titleName =
-    activeSession?.instanceName ??
-    lastRun?.instanceName ??
-    currentInstance?.name ??
-    "rift";
-
   const crashFiles = useMemo(
     () => diskFiles.filter((f) => f.kind === "crash"),
     [diskFiles]
@@ -242,6 +241,7 @@ export function ConsoleView() {
   );
 
   const [search, setSearch] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [levelFilter, setLevelFilter] = useState<LogLevel>("all");
   const [autoScroll, setAutoScroll] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -345,320 +345,309 @@ export function ConsoleView() {
     ? (selectedFileMeta?.fileName ?? selectedSource.split("/").pop() ?? "log")
     : t("logsSourceLive");
 
+  const liveStatusDotClass = activeSession
+    ? activeSession.status === "running"
+      ? "bg-tone-success animate-pulse"
+      : "bg-tone-info animate-pulse"
+    : lastRun && lastRun.exitCode !== 0
+      ? "bg-tone-danger-icon"
+      : "bg-ink/40";
+
+  const showExitBadge =
+    !isViewingDisk && !activeSession && lastRun && lastRun.exitCode !== 0;
+
   return (
     <div className="h-full flex flex-col">
-      {/* Clean top bar with arrow-only back and inline Stop button */}
-      <PanelHeader
-        onBack={closeConsole}
-        backTitle={`${t("back")} (Esc)`}
-        title={t("console")}
-        titleBadge={
-          !isViewingDisk && !activeSession && lastRun && lastRun.exitCode !== 0 ? (
-            <span className="px-1.5 py-0.5 rounded bg-red-500/15 text-tone-danger text-[10.5px] font-mono whitespace-nowrap shrink-0">
-              exit {lastRun.exitCode}
-            </span>
-          ) : undefined
-        }
-        subtitle={
-          <span className="inline-flex items-center gap-1.5 truncate">
-            <span className="truncate">{titleName}</span>
-            <span className="text-(color:--text-muted)/40">·</span>
-            <span className="font-mono tabular-nums">{filteredLogs.length}</span>
-          </span>
-        }
-        actions={
-          <div className="flex items-center justify-end gap-1.5">
-            {activeSession && (
-              <button
-                type="button"
-                onClick={() => stopInstanceSession(activeSession.instanceId)}
-                className={BTN_DANGER_SM}
-              >
-                <Square className="w-2.5 h-2.5 fill-current shrink-0" />
-                <span>
-                  {activeSession.status === "preparing"
-                    ? t("cancelLaunch")
-                    : t("stop")}
-                </span>
-              </button>
-            )}
-            {currentInstance && (
-              <button
-                type="button"
-                onClick={() => riftApi.openFolder(`${currentInstance.path}/logs`)}
-                title={t("openLogsFolder")}
-                aria-label={t("openLogsFolder")}
-                className={BTN_SECONDARY_SM}
-              >
-                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden @[640px]:inline">
-                  {t("openLogsFolder")}
-                </span>
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={logs.length === 0 || uploading}
-              onClick={() => void handleUploadMclogs()}
-              title={t("uploadMclogs")}
-              aria-label={t("uploadMclogs")}
-              className={BTN_SECONDARY_SM}
-            >
-              <Share2 className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden @[580px]:inline">
-                {uploading ? t("uploading") : "mclo.gs"}
-              </span>
-            </button>
-            <button
-              type="button"
-              disabled={logs.length === 0}
-              onClick={() => void handleCopy()}
-              title={t("copy")}
-              aria-label={t("copy")}
-              className={BTN_SECONDARY_SM}
-            >
-              <Copy className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden @[480px]:inline">{t("copy")}</span>
-            </button>
-          </div>
-        }
-      />
-
-      {/* Source selector + Filter & search bar */}
-      <div className="py-2.5 flex flex-wrap items-center gap-2 border-b border-(--border-subtle) shrink-0">
-        {/* Disk / Live log source dropdown */}
-        <div ref={sourceMenuRef} className="relative shrink-0">
+      {/* Single-line borderless toolbar */}
+      <div className="pb-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        {/* Left: log source selector, optional exit badge, level filters */}
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <button
+            ref={sourceTriggerRef}
             type="button"
             onClick={() => setSourceMenuOpen((v) => !v)}
-            className={`h-8 px-2.5 rounded-xl border text-[11.5px] font-medium flex items-center gap-1.5 max-w-[230px] transition-colors cursor-pointer ${
+            aria-haspopup="menu"
+            aria-expanded={sourceMenuOpen}
+            className={`h-8 px-2.5 rounded-xl text-[12px] font-medium inline-flex items-center gap-1.5 max-w-[240px] transition-colors cursor-pointer ${
               selectedFileMeta?.kind === "crash"
-                ? "bg-red-500/12 border-red-500/25 text-tone-danger hover:bg-red-500/18"
-                : "bg-(--bg-control) border-(--border-subtle) text-(color:--text-primary) hover:bg-(--bg-selected) hover:border-(--border-default)"
+                ? "bg-red-500/12 text-tone-danger hover:bg-red-500/18"
+                : "bg-ink/[0.04] hover:bg-ink/[0.08] text-(color:--text-primary)"
             }`}
           >
             {!isViewingDisk ? (
-              <Terminal className="w-3 h-3 text-accent-text shrink-0" />
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${liveStatusDotClass}`} />
             ) : selectedFileMeta?.kind === "crash" ? (
-              <AlertTriangle className="w-3 h-3 text-tone-danger-icon shrink-0" />
+              <AlertTriangle className="w-3.5 h-3.5 text-tone-danger-icon shrink-0" />
             ) : (
-              <FileText className="w-3 h-3 text-(color:--text-muted) shrink-0" />
+              <FileText className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
             )}
             <span className="truncate font-mono">{currentSourceLabel}</span>
             {crashFiles.length > 0 && selectedFileMeta?.kind !== "crash" && (
               <span className="w-1.5 h-1.5 rounded-full bg-tone-danger-icon shrink-0" />
             )}
             <ChevronDown
-              className={`w-3 h-3 text-(color:--text-muted) shrink-0 transition-transform ${
+              className={`w-3.5 h-3.5 text-(color:--text-muted) shrink-0 transition-transform ${
                 sourceMenuOpen ? "rotate-180" : ""
               }`}
             />
           </button>
 
-          {sourceMenuOpen && (
-            <div className={`absolute left-0 top-full mt-1.5 z-30 w-[min(300px,100cqw)] ${POPOVER_SURFACE}`}>
-              <div className="max-h-[min(300px,calc(100vh-190px))] overflow-y-auto rift-scroll-viewport space-y-1">
-                {hasLiveLogs && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedSource(LIVE_SOURCE);
-                      setSourceMenuOpen(false);
-                    }}
-                    className={`w-full px-2.5 py-1.5 rounded-[7px] text-left flex items-center justify-between gap-2 text-[12px] transition-colors cursor-pointer ${
-                      !isViewingDisk
-                        ? "bg-(--bg-selected) text-(color:--text-primary)"
-                        : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          activeSession
-                            ? activeSession.status === "running"
-                              ? "bg-tone-success animate-pulse"
-                              : "bg-tone-info animate-pulse"
-                            : lastRun && lastRun.exitCode !== 0
-                              ? "bg-tone-danger-icon"
-                              : "bg-ink/40"
-                        }`}
-                      />
-                      <span className="truncate">{t("logsSourceLive")}</span>
-                    </span>
-                    <span className="text-[10.5px] font-mono text-(color:--text-muted) tabular-nums shrink-0">
-                      {liveLogs.length}
-                    </span>
-                  </button>
-                )}
-
-                {latestFile && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedSource(latestFile.relativePath);
-                      setSourceMenuOpen(false);
-                    }}
-                    className={`w-full px-2.5 py-1.5 rounded-[7px] text-left flex items-center justify-between gap-2 text-[12px] transition-colors cursor-pointer ${
-                      selectedSource === latestFile.relativePath
-                        ? "bg-(--bg-selected) text-(color:--text-primary)"
-                        : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <FileText className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
-                      <span className="truncate font-mono">
-                        {latestFile.fileName}
-                      </span>
-                    </span>
-                    <span className="text-[10.5px] text-(color:--text-muted) tabular-nums shrink-0">
-                      {formatFileSize(latestFile.sizeBytes)}
-                    </span>
-                  </button>
-                )}
-
-                {crashFiles.length > 0 && (
-                  <div className="pt-1">
-                    <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-tone-danger/85 flex items-center justify-between">
-                      <span>{t("logsSourceCrashReports")}</span>
-                      <span className="tabular-nums">{crashFiles.length}</span>
-                    </div>
-                    <div className="space-y-0.5">
-                      {crashFiles.map((f) => (
-                        <button
-                          key={f.relativePath}
-                          type="button"
-                          onClick={() => {
-                            setSelectedSource(f.relativePath);
-                            setSourceMenuOpen(false);
-                          }}
-                          className={`w-full px-2.5 py-1.5 rounded-[7px] text-left flex items-center justify-between gap-2 text-[11.5px] transition-colors cursor-pointer ${
-                            selectedSource === f.relativePath
-                              ? "bg-red-500/18 text-tone-danger-strong"
-                              : "text-tone-danger hover:bg-red-500/10 hover:text-tone-danger-strong"
-                          }`}
-                        >
-                          <span className="truncate font-mono">
-                            {f.fileName}
-                          </span>
-                          <span className="text-[10px] text-tone-danger/70 tabular-nums shrink-0">
-                            {formatRelativeDate(f.modifiedAt, lang)}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {otherDiskFiles.length > 0 && (
-                  <div className="pt-1">
-                    <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-(color:--text-muted)/80">
-                      {t("logsSourceArchived")}
-                    </div>
-                    <div className="space-y-0.5">
-                      {otherDiskFiles.map((f) => (
-                        <button
-                          key={f.relativePath}
-                          type="button"
-                          onClick={() => {
-                            setSelectedSource(f.relativePath);
-                            setSourceMenuOpen(false);
-                          }}
-                          className={`w-full px-2.5 py-1.5 rounded-[7px] text-left flex items-center justify-between gap-2 text-[11.5px] transition-colors cursor-pointer ${
-                            selectedSource === f.relativePath
-                              ? "bg-(--bg-selected) text-(color:--text-primary)"
-                              : "text-(color:--text-secondary) hover:bg-ink/[0.06] hover:text-(color:--text-primary)"
-                          }`}
-                        >
-                          <span className="truncate font-mono">
-                            {f.fileName}
-                          </span>
-                          <span className="text-[10px] text-(color:--text-muted) tabular-nums shrink-0">
-                            {formatFileSize(f.sizeBytes)}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {!hasLiveLogs && diskFiles.length === 0 && (
-                  <div className="px-2.5 py-4 text-center text-[11.5px] text-(color:--text-muted)">
-                    {t("logsNoDiskFiles")}
-                  </div>
-                )}
-              </div>
-            </div>
+          {showExitBadge && (
+            <span className="h-6 px-2 rounded-lg bg-red-500/14 text-tone-danger text-[11px] font-mono inline-flex items-center whitespace-nowrap shrink-0">
+              exit {lastRun.exitCode}
+            </span>
           )}
+
+          <div className="inline-flex items-center p-0.5 rounded-xl bg-(--bg-recessed) shrink-0">
+            {(
+              [
+                { id: "all", label: t("levelAll") },
+                { id: "info", label: t("levelInfo") },
+                { id: "warn", label: t("levelWarn") },
+                { id: "error", label: t("levelError") },
+              ] as const
+            ).map((lvl) => {
+              const active = levelFilter === lvl.id;
+              const customTone =
+                active && lvl.id === "error"
+                  ? "!bg-red-500/18 !text-tone-danger-strong !shadow-none"
+                  : active && lvl.id === "warn"
+                    ? "!bg-amber-500/18 !text-tone-warn-strong !shadow-none"
+                    : "";
+              return (
+                <button
+                  key={lvl.id}
+                  type="button"
+                  onClick={() => setLevelFilter(lvl.id)}
+                  className={`${segmentTabClass(active, "sm")} ${customTone}`}
+                >
+                  {lvl.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleRefreshLogs}
-          disabled={loadingDiskFiles || loadingDiskContent}
-          title={t("logsRefreshList")}
-          aria-label={t("logsRefreshList")}
-          className={BTN_ICON_SM}
-        >
-          <RefreshCw
-            className={`w-3.5 h-3.5 ${
-              loadingDiskFiles || loadingDiskContent ? "animate-spin" : ""
-            }`}
-          />
-        </button>
-
-        <div className="relative flex-1 min-w-[140px]">
-          <Search className="w-3.5 h-3.5 text-(color:--text-muted)/60 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
+        {/* Right: morphing search, icon actions, optional stop */}
+        <div className="flex items-center gap-1 shrink-0">
+          <InlineSearchMorph
+            open={searchOpen}
+            onOpenChange={setSearchOpen}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={setSearch}
             placeholder={t("searchLogsPlaceholder")}
-            className={`w-full ${SEARCH_INPUT_SM} pl-8 pr-7`}
+            ariaLabel={t("searchLogsPlaceholder")}
+            title={t("searchLogsPlaceholder")}
+            size="sm"
+            variant="default"
+            expandedWidth="min(200px, 42cqw)"
           />
-          {search && (
+
+          <button
+            type="button"
+            onClick={handleRefreshLogs}
+            disabled={loadingDiskFiles || loadingDiskContent}
+            title={t("logsRefreshList")}
+            aria-label={t("logsRefreshList")}
+            className={CONSOLE_ICON_BTN}
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${
+                loadingDiskFiles || loadingDiskContent ? "animate-spin" : ""
+              }`}
+            />
+          </button>
+
+          <button
+            type="button"
+            disabled={logs.length === 0}
+            onClick={() => void handleCopy()}
+            title={t("copy")}
+            aria-label={t("copy")}
+            className={CONSOLE_ICON_BTN}
+          >
+            <Copy className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            disabled={logs.length === 0 || uploading}
+            onClick={() => void handleUploadMclogs()}
+            title={uploading ? t("uploading") : t("uploadMclogs")}
+            aria-label={t("uploadMclogs")}
+            className={CONSOLE_ICON_BTN}
+          >
+            {uploading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Share2 className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          {currentInstance && (
             <button
               type="button"
-              onClick={() => setSearch("")}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-(color:--text-muted) hover:text-(color:--text-primary) cursor-pointer"
+              onClick={() => riftApi.openFolder(`${currentInstance.path}/logs`)}
+              title={t("openLogsFolder")}
+              aria-label={t("openLogsFolder")}
+              className={CONSOLE_ICON_BTN}
             >
-              <X className="w-3 h-3" />
+              <FolderOpen className="w-3.5 h-3.5" />
+            </button>
+          )}
+
+          {activeSession && (
+            <button
+              type="button"
+              onClick={() => stopInstanceSession(activeSession.instanceId)}
+              className={`ml-1 ${BTN_DANGER_SM}`}
+            >
+              <Square className="w-2.5 h-2.5 fill-current shrink-0" />
+              <span>
+                {activeSession.status === "preparing"
+                  ? t("cancelLaunch")
+                  : t("stop")}
+              </span>
             </button>
           )}
         </div>
-
-        <div className={`${SEGMENT_TRACK} shrink-0`}>
-          {(
-            [
-              { id: "all", label: t("levelAll") },
-              { id: "info", label: t("levelInfo") },
-              { id: "warn", label: t("levelWarn") },
-              { id: "error", label: t("levelError") },
-            ] as const
-          ).map((lvl) => {
-            const active = levelFilter === lvl.id;
-            const customTone =
-              active && lvl.id === "error"
-                ? "!bg-red-500/18 !text-tone-danger-strong !shadow-none"
-                : active && lvl.id === "warn"
-                  ? "!bg-amber-500/18 !text-tone-warn-strong !shadow-none"
-                  : "";
-            return (
-              <button
-                key={lvl.id}
-                type="button"
-                onClick={() => setLevelFilter(lvl.id)}
-                className={`${segmentTabClass(active, "sm")} ${customTone}`}
-              >
-                {lvl.label}
-              </button>
-            );
-          })}
-        </div>
       </div>
+
+      {/* Portaled log source menu */}
+      {sourceMenuOpen &&
+        createPortal(
+          <FixedMenu
+            ref={sourcePortalRef}
+            anchorRef={sourceTriggerRef}
+            align="left"
+            className="z-50 w-[280px] max-h-[340px]"
+            aria-label={currentSourceLabel}
+          >
+            {hasLiveLogs && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setSelectedSource(LIVE_SOURCE);
+                  setSourceMenuOpen(false);
+                }}
+                className={`${MENU_ITEM} justify-between ${
+                  !isViewingDisk ? "bg-ink/[0.06]" : ""
+                }`}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${liveStatusDotClass}`}
+                  />
+                  <span className="truncate text-[12.5px]">
+                    {t("logsSourceLive")}
+                  </span>
+                </span>
+                <span className="text-[11px] font-mono text-(color:--text-muted) tabular-nums shrink-0">
+                  {liveLogs.length}
+                </span>
+              </button>
+            )}
+
+            {latestFile && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setSelectedSource(latestFile.relativePath);
+                  setSourceMenuOpen(false);
+                }}
+                className={`${MENU_ITEM} justify-between ${
+                  selectedSource === latestFile.relativePath
+                    ? "bg-ink/[0.06]"
+                    : ""
+                }`}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <FileText className="w-3.5 h-3.5 text-(color:--text-muted) shrink-0" />
+                  <span className="truncate font-mono text-[12px]">
+                    {latestFile.fileName}
+                  </span>
+                </span>
+                <span className="text-[10.5px] text-(color:--text-muted) tabular-nums shrink-0">
+                  {formatFileSize(latestFile.sizeBytes)}
+                </span>
+              </button>
+            )}
+
+            {crashFiles.length > 0 && (
+              <div className="pt-1">
+                <div className="px-2.5 py-1 text-[10.5px] font-medium uppercase tracking-wider text-tone-danger/85 flex items-center justify-between">
+                  <span>{t("logsSourceCrashReports")}</span>
+                  <span className="tabular-nums">{crashFiles.length}</span>
+                </div>
+                {crashFiles.map((f) => (
+                  <button
+                    key={f.relativePath}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setSelectedSource(f.relativePath);
+                      setSourceMenuOpen(false);
+                    }}
+                    className={`${MENU_ITEM_DANGER} justify-between ${
+                      selectedSource === f.relativePath
+                        ? "bg-tone-danger-icon/14"
+                        : ""
+                    }`}
+                  >
+                    <span className="truncate font-mono text-[11.5px]">
+                      {f.fileName}
+                    </span>
+                    <span className="text-[10.5px] opacity-75 tabular-nums shrink-0">
+                      {formatRelativeDate(f.modifiedAt, lang)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {otherDiskFiles.length > 0 && (
+              <div className="pt-1">
+                <div className="px-2.5 py-1 text-[10.5px] font-medium uppercase tracking-wider text-(color:--text-muted)/80">
+                  {t("logsSourceArchived")}
+                </div>
+                {otherDiskFiles.map((f) => (
+                  <button
+                    key={f.relativePath}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setSelectedSource(f.relativePath);
+                      setSourceMenuOpen(false);
+                    }}
+                    className={`${MENU_ITEM} justify-between ${
+                      selectedSource === f.relativePath ? "bg-ink/[0.06]" : ""
+                    }`}
+                  >
+                    <span className="truncate font-mono text-[11.5px]">
+                      {f.fileName}
+                    </span>
+                    <span className="text-[10.5px] text-(color:--text-muted) tabular-nums shrink-0">
+                      {formatFileSize(f.sizeBytes)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {!hasLiveLogs && diskFiles.length === 0 && (
+              <div className="px-2.5 py-4 text-center text-[11.5px] text-(color:--text-muted)">
+                {t("logsNoDiskFiles")}
+              </div>
+            )}
+          </FixedMenu>,
+          document.body
+        )}
 
       {/* Automatic Crash & Error Diagnostics Card */}
       {diagnostics.length > 0 && (
-        <div className="mt-2.5 rounded-xl bg-red-500/[0.08] border border-red-500/25 overflow-hidden shrink-0 view-enter">
+        <div className="mb-2 rounded-xl bg-red-500/[0.08] overflow-hidden shrink-0 view-enter">
           <button
             type="button"
             onClick={() => setDiagExpanded((v) => !v)}
@@ -681,7 +670,7 @@ export function ConsoleView() {
           </button>
 
           {diagExpanded && (
-            <div className="px-3.5 pb-3 pt-0.5 space-y-2 border-t border-red-500/15 max-h-[min(220px,34vh)] overflow-y-auto rift-scroll-viewport">
+            <div className="px-3.5 pb-3 pt-0.5 space-y-2 border-t border-red-500/12 max-h-[min(220px,34vh)] overflow-y-auto rift-scroll-viewport">
               {diagnostics.map((diag, idx) => (
                 <div
                   key={`${diag.code}-${idx}`}
@@ -703,7 +692,7 @@ export function ConsoleView() {
                           {diag.suspects.map((s) => (
                             <span
                               key={s}
-                              className="px-1.5 py-0.5 rounded bg-ink/[0.08] border border-(--border-subtle) text-[10.5px] font-mono text-(color:--text-primary)"
+                              className="px-1.5 py-0.5 rounded bg-ink/[0.07] text-[10.5px] font-mono text-(color:--text-primary)"
                             >
                               {s}
                             </span>
@@ -715,7 +704,7 @@ export function ConsoleView() {
                       {t(getDiagnosisHintKey(diag.code))}
                     </p>
                     {diag.detail && (
-                      <div className="text-[11px] font-mono text-tone-danger bg-(--bg-recessed) border border-(--border-subtle) rounded-lg px-2.5 py-1 truncate select-text">
+                      <div className="text-[11px] font-mono text-tone-danger bg-(--bg-recessed) rounded-lg px-2.5 py-1 truncate select-text">
                         {diag.detail}
                       </div>
                     )}
@@ -742,7 +731,7 @@ export function ConsoleView() {
 
       {/* Truncation info banner for very large disk logs */}
       {isViewingDisk && diskLogContent?.truncated && (
-        <div className="mt-2 px-2.5 py-1 rounded-lg bg-ink/[0.03] border border-(--border-subtle) text-[11px] text-(color:--text-muted) flex items-center justify-between gap-2 shrink-0">
+        <div className="mb-1.5 px-2.5 py-1 rounded-lg bg-ink/[0.03] text-[11px] text-(color:--text-muted) flex items-center justify-between gap-2 shrink-0">
           <span>
             {t("logsTruncatedNotice")}{" "}
             <span className="font-mono tabular-nums text-(color:--text-secondary)">
@@ -757,12 +746,14 @@ export function ConsoleView() {
       )}
 
       {/* Flat console log viewport */}
-      <div className="relative flex-1 min-h-0 overflow-hidden flex flex-col">
+      <div className="relative flex-1 min-h-0 -mr-3 overflow-hidden flex flex-col">
         <ScrollArea
           className="flex-1 min-h-0"
           viewportRef={viewportRef}
-          viewportClassName="py-3 pl-1.5 pr-2"
-          trackInset={4}
+          viewportClassName="py-2 pl-1.5 pr-3.5"
+          trackInsetTop={6}
+          trackInsetBottom={10}
+          fadeEdges
         >
           <div className="font-mono text-[12px] leading-relaxed select-text">
             {isViewingDisk && loadingDiskContent && logs.length === 0 ? (
@@ -812,7 +803,7 @@ export function ConsoleView() {
         </ScrollArea>
 
         {!autoScroll && filteredLogs.length > 0 && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center pb-2">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center pb-2 pr-3">
             <div
               aria-hidden="true"
               className="console-bottom-blur pointer-events-none absolute bottom-0 left-0 right-0 mx-auto w-[min(210px,100%)] h-[66px]"

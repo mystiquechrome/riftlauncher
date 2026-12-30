@@ -15,31 +15,17 @@ import {
   Video,
 } from "@/shared/ui/icons";
 import type { LightboxImageItem } from "@/shared/ui/ImageLightbox";
-import type { Account, ModLoader } from "@/shared/types";
+import type { Account } from "@/shared/types";
 import { MessageReceipt } from "./MessageReceipt";
 import { PlayerAvatar } from "./PlayerAvatar";
 import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
+import { LOADER_VISUALS } from "@/shared/ui/LoaderIcon";
 import { resolveRiftMediaUrl } from "./backendApi";
+import { formatModCount } from "./socialText";
 import { useSocialStore } from "./socialStore";
 import { formatClockTime, formatDayDivider } from "./time";
 import type { DirectMessage, PlayerProfile } from "./types";
-
-const loaderNames: Record<ModLoader, string> = {
-  vanilla: "Vanilla",
-  fabric: "Fabric",
-  forge: "Forge",
-  neoforge: "NeoForge",
-  quilt: "Quilt",
-};
-const russianPlural = new Intl.PluralRules("ru");
-
-function formatModCount(count: number, lang: string) {
-  if (lang === "ru") {
-    const form = russianPlural.select(count);
-    return `${count} ${form === "one" ? "мод" : form === "few" ? "мода" : "модов"}`;
-  }
-  return `${count} ${count === 1 ? "mod" : "mods"}`;
-}
+import { VoiceMessageBubble } from "./VoiceMessageBubble";
 
 export interface MsgContextMenu {
   key: string;
@@ -339,9 +325,13 @@ export const ChatMessageList = memo(function ChatMessageList({
                     {quoted.text ||
                       (quoted.sharedPackId
                         ? packs.find((p) => p.id === quoted.sharedPackId)?.name
-                        : quoted.videoUrl
-                          ? t("playersChatVideoLabel")
-                          : t("playersWallAttachImage"))}
+                        : quoted.voiceUrl
+                          ? lang === "ru"
+                            ? "голосовое сообщение"
+                            : "voice message"
+                          : quoted.videoUrl
+                            ? t("playersChatVideoLabel")
+                            : t("playersWallAttachImage"))}
                   </div>
                 </button>
               )}
@@ -386,6 +376,11 @@ export const ChatMessageList = memo(function ChatMessageList({
                     {renderFormattedText(msg.text, searchQuery)}
                   </p>
                 )
+              )}
+
+              {/* Attached voice message */}
+              {msg.voiceUrl && (
+                <VoiceMessageBubble msg={msg} isOwn={isOwn} />
               )}
 
               {/* Attached image */}
@@ -453,7 +448,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                         <span className="text-[11px] text-(color:--text-muted) shrink-0">v{sharedPack.revision}</span>
                       </span>
                       <span className="block text-[11.5px] mt-0.5 text-(color:--text-muted) [overflow-wrap:anywhere]">
-                        {sharedPack.mcVersion} · {loaderNames[sharedPack.loader]} ·{" "}
+                        {sharedPack.mcVersion} · {LOADER_VISUALS[sharedPack.loader]?.label ?? sharedPack.loader} ·{" "}
                         {formatModCount(sharedPack.modCount, lang)}
                       </span>
                     </span>

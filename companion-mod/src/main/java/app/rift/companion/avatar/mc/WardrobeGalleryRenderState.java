@@ -2,6 +2,7 @@ package app.rift.companion.avatar.mc;
 
 import app.rift.companion.avatar.core.VanillaPartMask;
 import app.rift.companion.avatar.core.WardrobeAsset;
+import app.rift.companion.avatar.core.WardrobeStorage;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.renderer.state.gui.pip.PictureInPictureRenderState;
 import net.minecraft.world.entity.player.PlayerSkin;
@@ -42,7 +43,8 @@ public record WardrobeGalleryRenderState(
             float extraY,
             WardrobeAsset activeAvatar,
             List<WardrobeAsset> cosmetics,
-            VanillaPartMask vanillaMask
+            VanillaPartMask vanillaMask,
+            WardrobeStorage.EmoteEntry emote
     ) {
         int stableHash() {
             int h = Objects.hash(

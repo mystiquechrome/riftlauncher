@@ -58,7 +58,7 @@ export function ModpackImportProgressView({
       progress?.stage === "done");
 
   return (
-    <div className="h-full flex flex-col view-enter">
+    <div className="h-full flex flex-col">
       {canGoBack && onBack && (
         <PanelHeader
           onBack={onBack}

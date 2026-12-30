@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "@/shared/motion";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 function isTauriWebview(): boolean {
@@ -141,13 +142,6 @@ export interface ApplyUiScaleOptions {
   animate?: boolean;
   /** Shorter glide while actively dragging the zoom slider. */
   tight?: boolean;
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
-  );
 }
 
 function easeOutCubic(t: number): number {

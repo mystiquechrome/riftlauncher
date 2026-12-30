@@ -24,10 +24,6 @@ import { PanelHeader } from "@/shared/ui/PanelHeader";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import { Switch } from "@/shared/ui/Switch";
 import { BTN_PRIMARY, BTN_SECONDARY_SM, INPUT_BASE } from "@/shared/ui/ui";
-import {
-  CURSEFORGE_API_KEY_QUERY_KEY,
-  CurseForgeApiKeySetup,
-} from "@/features/panel/CurseForgeApiKeySetup";
 
 interface MrpackImportViewProps {
   initialFilePath?: string | null;
@@ -65,19 +61,6 @@ export function MrpackImportView({
 
   const inspectInfo = draft.mrpackInspectInfo;
   const isCurseForgeZip = inspectInfo?.format === "curseforge";
-
-  const { data: cfKeyStatus } = useQuery({
-    queryKey: CURSEFORGE_API_KEY_QUERY_KEY,
-    queryFn: riftApi.getCurseForgeApiKeyStatus,
-    enabled: Boolean(isCurseForgeZip),
-    staleTime: 60_000,
-  });
-  const needsCfKey = Boolean(
-    isCurseForgeZip &&
-      (inspectInfo?.fileCount ?? 0) > 0 &&
-      cfKeyStatus &&
-      !cfKeyStatus.configured
-  );
   const name = draft.mrpackName;
   const setName = (v: string) => updateDraft({ mrpackName: v });
   const description = draft.mrpackDescription;
@@ -185,7 +168,7 @@ export function MrpackImportView({
     inspectInfo?.filePath.split(/[\\/]/).pop() ?? inspectInfo?.filePath ?? "";
 
   return (
-    <div className="h-full flex flex-col gap-4 view-enter">
+    <div className="h-full flex flex-col gap-4">
       {/* Top title bar */}
       <PanelHeader
         onBack={onBack}
@@ -219,9 +202,11 @@ export function MrpackImportView({
         </div>
       ) : !inspectInfo ? (
         <ScrollArea
-          className="flex-1 min-h-0"
+          className="flex-1 min-h-0 -mr-3"
+          viewportClassName="pr-3"
           contentClassName="items-center justify-center p-2"
-          trackInset={4}
+          trackInsetTop={6}
+          trackInsetBottom={10}
           fadeEdges
         >
           <button
@@ -251,10 +236,11 @@ export function MrpackImportView({
       ) : (
         <>
           <ScrollArea
-            className="flex-1 min-h-0"
-            viewportClassName="pr-1"
+            className="flex-1 min-h-0 -mr-3"
+            viewportClassName="pr-3"
             contentClassName="gap-4 mx-auto w-full max-w-[480px]"
-            trackInset={4}
+            trackInsetTop={6}
+            trackInsetBottom={10}
             fadeEdges
           >
             {/* Identity header: icon + accent + editable name & description */}
@@ -275,6 +261,7 @@ export function MrpackImportView({
                         iconData,
                       }}
                       size="xl"
+                      framed
                     />
                     <span className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white">
                       <Upload className="w-5 h-5" />
@@ -451,14 +438,12 @@ export function MrpackImportView({
                 />
               </div>
             </div>
-            {needsCfKey && <CurseForgeApiKeySetup compact />}
           </ScrollArea>
 
           {/* Centered primary CTA */}
           <div className="shrink-0 flex items-center justify-center pt-1">
             <button
               type="button"
-              disabled={needsCfKey}
               onClick={() => void handleStartImport()}
               className={`${BTN_PRIMARY} px-8 text-[13px] disabled:opacity-45 disabled:pointer-events-none`}
             >

@@ -106,6 +106,9 @@ export function usePackSelection(
     if (start < 0) return;
 
     const initialFiles = selection.files;
+    const startItem = visible[start];
+    const dragAction: "select" | "deselect" =
+      startItem && initialFiles.has(startItem.fileName) ? "deselect" : "select";
     const startX = event.clientX;
     const startY = event.clientY;
     let x = startX;
@@ -134,9 +137,10 @@ export function usePackSelection(
 
       const files = new Set(initialFiles);
       for (const { fileName } of visible.slice(Math.min(start, end), Math.max(start, end) + 1)) {
-        files.add(fileName);
+        if (dragAction === "deselect") files.delete(fileName);
+        else files.add(fileName);
       }
-      setSelection({ files, anchor: visible[end].fileName, action: "select" });
+      setSelection({ files, anchor: visible[end].fileName, action: dragAction });
     };
 
     const scroll = () => {

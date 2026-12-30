@@ -1,3 +1,4 @@
+import { scrollBehavior } from "@/shared/motion";
 import {
   useEffect,
   useMemo,
@@ -367,7 +368,7 @@ export function ModrinthProjectDetail({
   const scrollGalleryRail = (dir: -1 | 1) => {
     const el = galleryRailRef.current;
     if (!el) return;
-    el.scrollBy({ left: dir * Math.max(260, el.clientWidth * 0.72), behavior: "smooth" });
+    el.scrollBy({ left: dir * Math.max(260, el.clientWidth * 0.72), behavior: scrollBehavior() });
   };
 
   const externalPageUrl = useMemo(() => {
@@ -414,13 +415,17 @@ export function ModrinthProjectDetail({
   ];
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden view-enter">
+    <div
+      data-view-motion="drill-in"
+      className="flex-1 min-h-0 flex flex-col -mr-3"
+    >
       <ScrollArea
         className="flex-1 min-h-0"
-        viewportClassName="pr-2.5"
+        viewportClassName="pr-3"
         contentClassName="mx-auto w-full max-w-[1040px]"
         viewportRef={scrollViewportRef}
-        trackInset={5}
+        trackInsetTop={10}
+        trackInsetBottom={10}
         fadeEdges={false}
       >
         {/* HERO BANNER + OVERLAPPING LARGE ICON */}

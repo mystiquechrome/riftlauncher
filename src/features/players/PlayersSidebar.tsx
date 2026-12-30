@@ -8,7 +8,6 @@ import * as MenuIcon from "@/shared/ui/menuIcons";
 import { FixedMenu } from "@/shared/ui/FixedMenu";
 import {
   BellOff,
-  Check,
   Gamepad2,
   Star,
   X,
@@ -68,8 +67,7 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
   const openPlayerProfile = useSocialStore((s) => s.openPlayerProfile);
   const openPlayerChat = useSocialStore((s) => s.openPlayerChat);
   const openFriends = useSocialStore((s) => s.openFriends);
-  const acceptFriendRequest = useSocialStore((s) => s.acceptFriendRequest);
-  const declineFriendRequest = useSocialStore((s) => s.declineFriendRequest);
+  const openDiscover = useSocialStore((s) => s.openDiscover);
   const toggleFavoritePlayer = useSocialStore((s) => s.toggleFavoritePlayer);
   const toggleMutePlayer = useSocialStore((s) => s.toggleMutePlayer);
   const removeFriend = useSocialStore((s) => s.removeFriend);
@@ -77,7 +75,9 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [friendsMenuPoint, setFriendsMenuPoint] = useState<{ x: number; y: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const friendsMenuRef = useRef<HTMLDivElement>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const restoreSearchFocus = useRef(false);
@@ -97,6 +97,24 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
     setSearchOpen(false);
     setSearch("");
   }
+
+  useEffect(() => {
+    if (!friendsMenuPoint) return;
+    const onDown = (e: MouseEvent) => {
+      if (!friendsMenuRef.current?.contains(e.target as Node)) {
+        setFriendsMenuPoint(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFriendsMenuPoint(null);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [friendsMenuPoint]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -180,6 +198,10 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
   const isMyProfileSelected =
     selectedPlayerId === "me" && subView === "profile";
   const isFriendsSelected = subView === "friends" || subView === "discover";
+  const friendsLabel =
+    incomingRequests.length > 0
+      ? `${t("playersFriends")} (${incomingRequests.length})`
+      : t("playersFriends");
   const searchLabel = t("playersSidebarSearch");
   const profileLabel = `${t("playersOpenProfile")} ${myUsername}`;
 
@@ -318,99 +340,37 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
         <button
           type="button"
           inert={searchOpen}
-          className="players-sidebar-friends grid place-items-center cursor-pointer transition-colors"
+          className="players-sidebar-friends relative grid place-items-center cursor-pointer transition-colors"
           onClick={openFriends}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setContextMenu(null);
+            setFriendsMenuPoint(getFixedPoint(e));
+          }}
           aria-current={isFriendsSelected ? "page" : undefined}
-          title={t("playersFriends")}
-          aria-label={t("playersFriends")}
+          title={friendsLabel}
+          aria-label={friendsLabel}
         >
           <UsersGroupRoundedIcon aria-hidden="true" strokeWidth={1.8} />
+          {incomingRequests.length > 0 && (
+            <span
+              aria-hidden="true"
+              className="min-w-[16px] h-4 px-1 rounded-full bg-tone-info text-on-info ring-2 ring-(color:--bg-panel) text-[9.5px] font-bold tabular-nums flex items-center justify-center absolute -top-1 -right-1 leading-none pointer-events-none"
+            >
+              {incomingRequests.length > 9 ? "9+" : incomingRequests.length}
+            </span>
+          )}
         </button>
       </header>
 
       <ScrollArea
         className="flex-1 min-h-0 -mr-2"
         viewportClassName="py-0.5 pr-2"
-        trackInset={4}
+        contentClassName="gap-1.5"
+        trackInsetTop={4}
+        trackInsetBottom={12}
         fadeEdges
       >
-        {/* Incoming friend requests */}
-        {incomingRequests.length > 0 && !search.trim() && (
-          <div className="mb-1 space-y-1">
-            <div className="px-1 flex items-center justify-between">
-              <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-accent-text/80">
-                {t("playersIncomingRequests")}
-              </span>
-              <span className="text-[10.5px] font-mono tabular-nums text-accent-text/75">
-                {incomingRequests.length}
-              </span>
-            </div>
-            {incomingRequests.map((req) => {
-              const isSelected =
-                selectedPlayerId === req.id &&
-                (subView === "profile" || subView === "chat");
-              return (
-                <div
-                  key={req.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => openPlayerProfile(req.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      openPlayerProfile(req.id);
-                    }
-                  }}
-                  className={`w-full rounded-xl px-2 py-1.5 flex items-center gap-2 border transition-colors cursor-pointer ${
-                    isSelected
-                      ? "bg-(--bg-selected) border-accent/35"
-                      : "bg-accent/[0.06] border-accent/20 hover:bg-accent/[0.11]"
-                  }`}
-                >
-                  <PlayerAvatar
-                    username={req.username}
-                    skinHeadData={req.skinHeadData}
-                    customAvatarData={req.customAvatarData}
-                    size="xs"
-                    presence={req.presence}
-                    showPresenceDot
-                  />
-                  <span className="text-[12px] font-medium text-(color:--text-primary) truncate flex-1">
-                    {req.username}
-                  </span>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        acceptFriendRequest(req.id);
-                        pushToast(`${t("playersFriendAddedToast")} ${req.username}`);
-                      }}
-                      title={t("playersAcceptRequest")}
-                      aria-label={t("playersAcceptRequest")}
-                      className="w-5.5 h-5.5 rounded-md bg-accent text-on-accent flex items-center justify-center hover:bg-accent-hover transition-colors cursor-pointer"
-                    >
-                      <Check className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        declineFriendRequest(req.id);
-                      }}
-                      title={t("playersDeclineRequest")}
-                      aria-label={t("playersDeclineRequest")}
-                      className="w-5.5 h-5.5 rounded-md bg-ink/[0.07] text-(color:--text-secondary) hover:text-(color:--text-primary) hover:bg-ink/[0.14] flex items-center justify-center transition-colors cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
         {/* Friends and recent chats */}
         {visibleFriends.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center px-3 py-8">
@@ -463,7 +423,7 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
                   const { x, y } = getFixedPoint(e);
                   setContextMenu({ player: friend, x, y });
                 }}
-                className={`players-sidebar-chat relative w-full flex items-center gap-2.5 rounded-xl pl-1.5 pr-2 py-2.5 cursor-pointer transition-colors ${
+                className={`players-sidebar-chat relative w-full flex items-center gap-2.5 rounded-xl pl-1.5 pr-2 py-1.5 cursor-pointer transition-colors ${
                   isInstanceDropHovered
                     ? "ring-inset ring-[1.5px] ring-accent/75"
                     : ""
@@ -536,6 +496,45 @@ export function PlayersSidebar({ activeAccount }: PlayersSidebarProps) {
           })
         )}
       </ScrollArea>
+
+      {/* Right-click context menu for Friends button */}
+      {friendsMenuPoint &&
+        createPortal(
+          <FixedMenu ref={friendsMenuRef} point={friendsMenuPoint} aria-label={t("playersFriends")}>
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                setFriendsMenuPoint(null);
+                openFriends();
+              }}
+              className={`${MENU_ITEM} justify-between gap-3`}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <MenuIcon.Users className="text-(color:--text-muted)" />
+                <span>{t("playersFriendsAll")}</span>
+              </span>
+              {incomingRequests.length > 0 && (
+                <span className="min-w-[17px] h-[17px] px-1 rounded-[6px] bg-tone-info text-on-info text-[10px] font-semibold tabular-nums flex items-center justify-center shrink-0 leading-none">
+                  {incomingRequests.length > 9 ? "9+" : incomingRequests.length}
+                </span>
+              )}
+            </button>
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                setFriendsMenuPoint(null);
+                openDiscover();
+              }}
+              className={MENU_ITEM}
+            >
+              <MenuIcon.UserPlus className="text-(color:--text-muted)" />
+              <span>{t("playersAddFriend")}</span>
+            </button>
+          </FixedMenu>,
+          document.body
+        )}
 
       {/* Right-click context menu */}
       {contextMenu &&

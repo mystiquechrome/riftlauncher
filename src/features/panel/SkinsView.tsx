@@ -28,17 +28,22 @@ import { SkinViewer3D, type SkinViewerCamera, type SkinViewerPose } from "@/shar
 import { ConfirmMorphMenuItem } from "@/shared/ui/ConfirmMorphButton";
 import { getSkinDisplayName, useSkinProfile } from "./skinProfile";
 import {
-  BTN_ICON,
-  BTN_ICON_SM,
   BTN_PRIMARY,
-  BTN_SECONDARY,
   MENU_ITEM,
   MENU_ITEM_DANGER,
   MENU_SURFACE,
   POPOVER_SURFACE,
-  SEGMENT_TRACK,
   segmentTabClass,
 } from "@/shared/ui/ui";
+
+const SKIN_CONTROL_BTN =
+  "h-9 px-3 rounded-xl bg-ink/[0.06] hover:bg-ink/[0.11] text-(color:--text-secondary) hover:text-(color:--text-primary) text-[12.5px] leading-none font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none";
+
+const SKIN_ICON_BTN =
+  "w-9 h-9 rounded-xl bg-ink/[0.06] hover:bg-ink/[0.11] text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45 disabled:pointer-events-none";
+
+const SKIN_ICON_BTN_SM =
+  "w-8 h-8 rounded-xl bg-ink/[0.06] hover:bg-ink/[0.11] text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45 disabled:pointer-events-none";
 
 interface SkinsViewProps {
   activeAccount: Account | null;
@@ -87,7 +92,7 @@ function CapeThumbnail({ cape }: { cape: MinecraftCape }) {
 
   if (!thumb) {
     return (
-      <div className="w-5 h-8 rounded-[3px] bg-ink/[0.06] border border-(--border-subtle) shrink-0" />
+      <div className="w-5 h-8 rounded-[3px] bg-ink/[0.06] shrink-0" />
     );
   }
   return (
@@ -95,7 +100,7 @@ function CapeThumbnail({ cape }: { cape: MinecraftCape }) {
       src={thumb}
       alt={cape.alias}
       style={{ imageRendering: "pixelated" }}
-      className="w-5 h-8 rounded-[3px] object-cover border border-(--border-default) shrink-0"
+      className="w-5 h-8 rounded-[3px] object-cover shrink-0"
     />
   );
 }
@@ -459,7 +464,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
 
   return (
     <div
-      className="relative h-full min-h-0 rounded-2xl bg-(--bg-recessed) border border-(--border-subtle) overflow-hidden flex flex-col [container-type:size]"
+      className="relative h-full min-h-0 rounded-2xl bg-(--bg-recessed) overflow-hidden flex flex-col [container-type:size]"
       onDragOver={(e) => {
         if (!isTauriRuntime()) {
           e.preventDefault();
@@ -541,8 +546,8 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
               onClick={() => togglePopover("cape")}
               title={t("skinsCapesHeading")}
               aria-expanded={openPopover === "cape"}
-              className={`${BTN_SECONDARY} ${
-                openPopover === "cape" ? "bg-(--bg-selected) border-(--border-default) text-(color:--text-primary)" : ""
+              className={`${SKIN_CONTROL_BTN} ${
+                openPopover === "cape" ? "bg-(--bg-selected) text-(color:--text-primary)" : ""
               }`}
             >
               <Shield className="w-3.5 h-3.5 shrink-0" />
@@ -564,13 +569,13 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                       if (activeCape) capeMutation.mutate(null);
                       else setOpenPopover(null);
                     }}
-                    className={`rounded-[7px] py-2 px-1 flex flex-col items-center gap-1.5 text-[11px] border transition-colors cursor-pointer ${
+                    className={`rounded-lg py-2 px-1 flex flex-col items-center gap-1.5 text-[11px] transition-colors cursor-pointer ${
                       !activeCape
-                        ? "border-accent/45 bg-ink/[0.05] text-(color:--text-primary)"
-                        : "border-transparent text-(color:--text-secondary) hover:bg-ink/[0.05]"
+                        ? "bg-ink/[0.09] text-(color:--text-primary)"
+                        : "text-(color:--text-secondary) hover:bg-ink/[0.05]"
                     }`}
                   >
-                    <span className="w-5 h-8 rounded-[3px] border border-dashed border-(--border-strong) shrink-0" />
+                    <span className="w-5 h-8 rounded-[3px] bg-ink/[0.06] shrink-0" />
                     <span className="truncate max-w-full">
                       {t("skinsCapeNoneShort")}
                     </span>
@@ -586,10 +591,10 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                         else setOpenPopover(null);
                       }}
                       title={cape.alias}
-                      className={`rounded-[7px] py-2 px-1 flex flex-col items-center gap-1.5 text-[11px] border transition-colors cursor-pointer ${
+                      className={`rounded-lg py-2 px-1 flex flex-col items-center gap-1.5 text-[11px] transition-colors cursor-pointer ${
                         cape.isActive
-                          ? "border-accent/45 bg-ink/[0.05] text-(color:--text-primary)"
-                          : "border-transparent text-(color:--text-secondary) hover:bg-ink/[0.05]"
+                          ? "bg-ink/[0.09] text-(color:--text-primary)"
+                          : "text-(color:--text-secondary) hover:bg-ink/[0.05]"
                       }`}
                     >
                       <CapeThumbnail cape={cape} />
@@ -609,7 +614,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
             onClick={() => syncMutation.mutate()}
             title={t("skinsSyncMojang")}
             aria-label={t("skinsSyncMojang")}
-            className={`${BTN_ICON} hidden @[560px]:inline-flex`}
+            className={`${SKIN_ICON_BTN} hidden @[560px]:inline-flex`}
           >
             <RefreshCw
               className={`w-4 h-4 ${isSyncing ? "animate-spin text-tone-info" : ""}`}
@@ -624,8 +629,8 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
             title={t("skinsMore")}
             aria-label={t("skinsMore")}
             aria-expanded={openPopover === "more"}
-            className={`${BTN_ICON} ${
-              openPopover === "more" ? "bg-(--bg-selected) border-(--border-default) text-(color:--text-primary)" : ""
+            className={`${SKIN_ICON_BTN} ${
+              openPopover === "more" ? "bg-(--bg-selected) text-(color:--text-primary)" : ""
             }`}
           >
             <MoreHorizontal className="w-4 h-4" />
@@ -651,14 +656,14 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
                         maxLength={48}
                         spellCheck={false}
                         onChange={(event) => setDraftName(event.target.value)}
-                        className="flex-1 min-w-0 h-8 px-2.5 rounded-[7px] bg-(--bg-recessed) border border-(--border-subtle) hover:border-(--border-default) focus:border-(--border-strong) text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors"
+                        className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-(--bg-recessed) hover:bg-ink/[0.05] focus:bg-ink/[0.06] text-[12.5px] text-(color:--text-primary) placeholder:text-(color:--text-muted)/60 outline-none transition-colors"
                       />
                       <button
                         type="submit"
                         disabled={!draftName.trim()}
                         aria-label={t("save")}
                         title={t("save")}
-                        className="w-8 h-8 rounded-[7px] bg-(--bg-control) hover:bg-(--bg-selected) border border-(--border-subtle) hover:border-(--border-default) text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45 disabled:pointer-events-none"
+                        className="w-8 h-8 rounded-lg bg-ink/[0.06] hover:bg-ink/[0.11] text-(color:--text-muted) hover:text-(color:--text-primary) inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-45 disabled:pointer-events-none"
                       >
                         <Check className="w-4 h-4" />
                       </button>
@@ -734,7 +739,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
               </div>
 
               <div className="pb-1">
-                <div className="w-full grid grid-cols-3 items-center p-0.5 rounded-[7px] bg-(--bg-recessed) border border-(--border-subtle)">
+                <div className="w-full grid grid-cols-3 items-center p-0.5 rounded-lg bg-(--bg-recessed)">
                   {(
                     [
                       { id: "idle", label: t("skinsPoseIdle") },
@@ -876,7 +881,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
             {profileError && !isSyncing && (
               <button
                 type="button"
-                className={BTN_SECONDARY}
+                className={SKIN_CONTROL_BTN}
                 onClick={() => void refetchProfile()}
               >
                 {t("skinsRetry")}
@@ -888,7 +893,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
 
       {canPreview && (
         <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-20 flex items-center justify-between gap-2">
-          <div role="group" aria-label={t("skinsModelLabel")} className={`pointer-events-auto ${SEGMENT_TRACK}`}>
+          <div role="group" aria-label={t("skinsModelLabel")} className="pointer-events-auto inline-flex items-center p-0.5 rounded-xl bg-(--bg-recessed)">
             {(["classic", "slim"] as const).map((v) => {
               const active = draftVariant === v;
               return (
@@ -917,7 +922,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
           <div className="pointer-events-auto flex items-center gap-1" role="group" aria-label={t("skinsViewSection")}>
             <button
               type="button"
-              className={BTN_ICON_SM}
+              className={SKIN_ICON_BTN_SM}
               title={t("skinsZoomOut")}
               aria-label={t("skinsZoomOut")}
               onClick={() => cameraRef.current?.zoomBy(1 / 1.1)}
@@ -926,7 +931,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
             </button>
             <button
               type="button"
-              className={BTN_ICON_SM}
+              className={SKIN_ICON_BTN_SM}
               title={t("skinsZoomIn")}
               aria-label={t("skinsZoomIn")}
               onClick={() => cameraRef.current?.zoomBy(1.1)}
@@ -935,7 +940,7 @@ export function SkinsView({ activeAccount }: SkinsViewProps) {
             </button>
             <button
               type="button"
-              className={BTN_ICON_SM}
+              className={SKIN_ICON_BTN_SM}
               title={t("skinsResetCamera")}
               aria-label={t("skinsResetCamera")}
               onClick={() => cameraRef.current?.reset()}

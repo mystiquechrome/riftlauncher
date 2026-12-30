@@ -49,10 +49,20 @@ import { SkinsSidebar } from "@/features/panel/SkinsSidebar";
 import { ScreenshotsView } from "@/features/panel/ScreenshotsView";
 import { ScreenshotsSidebar } from "@/features/panel/ScreenshotsSidebar";
 import { PlayersView } from "@/features/panel/PlayersView";
+import { FeedView } from "@/features/panel/FeedView";
 import { PlayersSidebar } from "@/features/players/PlayersSidebar";
 import { useCompanionBridge } from "@/features/players/companionBridge";
 import { useCompanionUpdateNotifier } from "@/features/panel/useCompanionStatus";
 import { useSocialStore } from "@/features/players/socialStore";
+import {
+  computeNavMotion,
+  getModeDepth,
+  getNavSection,
+  getPendingNavMotion,
+  getSidebarKind,
+  type NavSnapshot,
+  type ViewMotion,
+} from "@/shared/viewTransition";
 import {
   startAutoUpdateLoop,
   useUpdaterStore,
@@ -444,7 +454,9 @@ export function App() {
             ? "screenshots"
             : panelMode === "players"
               ? "players"
-              : panelMode === "console"
+              : panelMode === "feed"
+                ? "feed"
+                : panelMode === "console"
                 ? "console"
                 : panelMode === "game_settings"
                   ? "game_settings"
@@ -482,6 +494,65 @@ export function App() {
     showSkinsSidebar ||
     showScreenshotsSidebar ||
     showPlayersSidebar;
+
+  const sidebarKind = getSidebarKind(effectiveMode);
+  const lastVisibleSidebarKindRef = useRef(sidebarKind);
+  if (showSidebar) {
+    lastVisibleSidebarKindRef.current = sidebarKind;
+  }
+  const renderedSidebarKind = lastVisibleSidebarKindRef.current;
+
+  const sortedInstanceIds = useMemo(
+    () => sortedInstances.map((inst) => inst.id),
+    [sortedInstances]
+  );
+  const pendingNav = getPendingNavMotion();
+  const nextNavSnapshot: NavSnapshot = {
+    viewKey,
+    section: getNavSection(effectiveMode),
+    depth: getModeDepth(effectiveMode),
+    instanceId: selectedInstance?.id ?? null,
+    navSeq: pendingNav.seq,
+  };
+
+  const prevNavSnapshotRef = useRef<NavSnapshot | null>(null);
+  const panelMotionRef = useRef<{ key: string; motion: ViewMotion }>({
+    key: viewKey,
+    motion: "fade",
+  });
+  const instanceMotionRef = useRef<{ key: string | null; motion: ViewMotion }>({
+    key: nextNavSnapshot.instanceId,
+    motion: "none",
+  });
+
+  const computedMotion = computeNavMotion(
+    prevNavSnapshotRef.current,
+    nextNavSnapshot,
+    sortedInstanceIds,
+    pendingNav
+  );
+
+  // Latch each surface's motion until its own key changes so unrelated re-renders
+  // (query updates, session ticks, toasts) never strip an in-flight animation.
+  if (panelMotionRef.current.key !== viewKey) {
+    panelMotionRef.current = { key: viewKey, motion: computedMotion.panelMotion };
+    instanceMotionRef.current = {
+      key: nextNavSnapshot.instanceId,
+      motion: "none",
+    };
+  } else if (instanceMotionRef.current.key !== nextNavSnapshot.instanceId) {
+    instanceMotionRef.current = {
+      key: nextNavSnapshot.instanceId,
+      motion: computedMotion.instanceMotion,
+    };
+  }
+
+  const panelMotion = panelMotionRef.current.motion;
+  const instanceMotion = instanceMotionRef.current.motion;
+
+  useLayoutEffect(() => {
+    prevNavSnapshotRef.current = nextNavSnapshot;
+  });
 
   // Account popover open state (shared with NavRail & global keyboard shortcuts)
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -569,10 +640,17 @@ export function App() {
         }
         if (effectiveMode === "console") {
           closeConsole();
+        } else if (effectiveMode === "feed") {
+          const launcher = useLauncherStore.getState();
+          if (launcher.feedPostId) {
+            launcher.setFeedPostId(null);
+          }
         } else if (effectiveMode === "players") {
           const social = useSocialStore.getState();
           if (social.subView === "pack_detail") {
             social.closePackDetail();
+          } else if (social.subView === "post_detail") {
+            social.closePostDetail();
           }
         } else if (
           effectiveMode === "add_account" ||
@@ -814,16 +892,8 @@ export function App() {
       </div>
 
       {/* Main layout: Left NavRail + Context Panel + Main Workspace */}
-      <div className="flex-1 min-h-0 px-3 pb-3 flex">
-        <div
-          aria-hidden={!showRail}
-          inert={!showRail}
-          className={`h-full shrink-0 transition-[width,margin,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            showRail
-              ? "w-[50px] mr-2.5 opacity-100"
-              : "w-0 mr-0 overflow-hidden opacity-0 pointer-events-none"
-          }`}
-        >
+      <div className="workspace flex-1 min-h-0 px-3 pb-3 flex">
+        <div className={showRail ? "h-full w-[50px] mr-2.5 shrink-0" : "hidden"}>
           <NavRail
             effectiveMode={effectiveMode}
             accounts={accounts}
@@ -836,37 +906,42 @@ export function App() {
           />
         </div>
 
+        {/* Keep the last sidebar mounted to preserve its scroll position in settings. */}
         <div
           aria-hidden={!showSidebar}
           inert={!showSidebar}
-          className={`h-full shrink-0 transition-[width,margin,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            showSidebar
-              ? "w-[212px] mr-2.5 opacity-100"
-              : "w-0 mr-0 overflow-hidden opacity-0 pointer-events-none"
-          }`}
+          className={`h-full shrink-0 ${showSidebar ? "mr-2.5" : "invisible w-0 overflow-hidden"}`}
         >
-          {showSkinsSidebar ? (
-            <SkinsSidebar activeAccount={activeAccount} />
-          ) : showScreenshotsSidebar ? (
-            <ScreenshotsSidebar instances={instances} />
-          ) : showPlayersSidebar ? (
-            <PlayersSidebar activeAccount={activeAccount} />
-          ) : (
-            <VersionSidebar
-              instances={instances}
-              isLoading={isLoading}
-              effectiveMode={effectiveMode}
-              activeAccount={activeAccount}
-            />
-          )}
+          <div className="w-[212px] h-full rounded-2xl bg-(--bg-panel) panel-surface overflow-hidden">
+            {renderedSidebarKind === "skins" ? (
+              <SkinsSidebar activeAccount={activeAccount} />
+            ) : renderedSidebarKind === "screenshots" ? (
+              <ScreenshotsSidebar instances={instances} />
+            ) : renderedSidebarKind === "players" ? (
+              <PlayersSidebar activeAccount={activeAccount} />
+            ) : (
+              <VersionSidebar
+                instances={instances}
+                isLoading={isLoading}
+                effectiveMode={effectiveMode}
+                activeAccount={activeAccount}
+              />
+            )}
+          </div>
         </div>
 
         {/* Right panel */}
         <section
           ref={workspaceSectionRef}
-          className="@container flex-1 min-w-0 h-full rounded-2xl bg-(--bg-panel) panel-surface overflow-hidden p-4"
+          className={`@container flex-1 min-w-0 h-full rounded-2xl bg-(--bg-panel) panel-surface overflow-hidden ${
+            effectiveMode === "players" || effectiveMode === "feed" ? "" : "p-4"
+          }`}
         >
-          <div key={viewKey} className="h-full view-enter">
+          <div
+            key={viewKey}
+            data-view-motion={panelMotion === "none" ? undefined : panelMotion}
+            className="h-full"
+          >
             {isLoadingAccounts ? (
               <div className="h-full flex flex-col gap-3 animate-pulse">
                 <div className="pb-3.5 border-b border-(--border-subtle) flex items-center justify-between gap-4">
@@ -917,13 +992,15 @@ export function App() {
                     instances={instances}
                   />
                 )}
+                {effectiveMode === "feed" && (
+                  <FeedView activeAccount={activeAccount} />
+                )}
                 {effectiveMode === "console" && <ConsoleView />}
                 {effectiveMode === "create_instance" && (
                   <CreateInstanceView
                     versions={versions}
                     isLoadingVersions={isLoadingVersions}
                     onRefreshVersions={handleRefreshVersions}
-                    canGoBack={instances.length > 0}
                   />
                 )}
                 {effectiveMode === "modpack_import" &&
@@ -946,16 +1023,22 @@ export function App() {
                   <GlobalMcSettingsView instances={instances} />
                 )}
                 {effectiveMode === "instance_settings" && selectedInstance && (
-                  <InstanceSettingsView
+                  <div
                     key={selectedInstance.id}
-                    instance={selectedInstance}
-                  />
+                    data-view-motion={instanceMotion === "none" ? undefined : instanceMotion}
+                    className="h-full"
+                  >
+                    <InstanceSettingsView instance={selectedInstance} />
+                  </div>
                 )}
                 {effectiveMode === "add_mods" && selectedInstance && (
                   <ModCatalogView instance={selectedInstance} />
                 )}
                 {effectiveMode === "overview" && selectedInstance && (
-                  <InstanceOverview instance={selectedInstance} />
+                  <InstanceOverview
+                    instance={selectedInstance}
+                    instanceMotion={instanceMotion}
+                  />
                 )}
               </>
             )}

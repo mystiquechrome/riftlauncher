@@ -1,8 +1,10 @@
 package app.rift.companion.avatar.mc;
 
 import app.rift.companion.RiftCompanionClient;
+import app.rift.companion.avatar.core.AvatarAnimator;
 import app.rift.companion.avatar.core.PlayerSnapshot;
 import app.rift.companion.avatar.core.VanillaPartMask;
+import app.rift.companion.avatar.core.VanillaPoseOverrides;
 import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
@@ -108,7 +110,14 @@ public final class WardrobeGalleryPipRenderer extends PictureInPictureRenderer<W
             poseStack.translate(0.0F, -entry.pivotY(), 0.0F);
 
             poseStack.rotateDegrees(Axis.YP, -entry.yawDeg());
-            poseStack.translate(0.0F, -1.6010001F + entry.extraY(), 0.0F);
+            if (entry.vanillaMask() != null && entry.vanillaMask().hidesAllBody() && entry.activeAvatar() == null
+                    && entry.cosmetics().size() == 1 && entry.cosmetics().getFirst().isPet()) {
+                // Undo the in-world hover offset for the isolated pet portrait.
+                var pet = entry.cosmetics().getFirst().manifest();
+                poseStack.translate(-pet.offsetX() / 16F, -1.54F + pet.offsetY() / 16F, -pet.offsetZ() / 16F);
+            } else {
+                poseStack.translate(0.0F, -1.6010001F + entry.extraY(), 0.0F);
+            }
 
             VanillaPartMask mask = entry.vanillaMask() != null ? entry.vanillaMask() : VanillaPartMask.NONE;
 
@@ -134,6 +143,8 @@ public final class WardrobeGalleryPipRenderer extends PictureInPictureRenderer<W
                     entry.cosmetics(),
                     mask,
                     staticSnap,
+                    null,
+                    entry.emote() == null ? VanillaPoseOverrides.EMPTY : AvatarAnimator.previewPose(entry.emote(), staticSnap),
                     null,
                     0.0,
                     skinTex
@@ -165,6 +176,7 @@ public final class WardrobeGalleryPipRenderer extends PictureInPictureRenderer<W
                         entry.activeAvatar(),
                         entry.cosmetics(),
                         staticSnap,
+                        null,
                         null,
                         0.0,
                         skinTex,

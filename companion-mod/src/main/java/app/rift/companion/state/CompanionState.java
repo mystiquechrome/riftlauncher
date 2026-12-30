@@ -7,7 +7,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -227,9 +229,37 @@ public final class CompanionState {
         }
     }
 
+    public record SocialNotificationInfo(
+            String id,
+            String actorId,
+            String actorName,
+            String actorUuid,
+            String actorAvatarUrl,
+            String kind,
+            String postId,
+            String excerpt,
+            boolean read,
+            String createdAt
+    ) {
+        public UUID parsedActorUuid() {
+            return tryParseUuid(actorUuid, actorName);
+        }
+    }
+
+    public record ActivityNotification(
+            String id,
+            String kind,
+            String title,
+            String body,
+            String peerId,
+            String createdAt
+    ) {}
+
     public record Snapshot(
             int accentColorRgb,
             String language,
+            String theme,
+            boolean windowTransparency,
             boolean socialConnected,
             MeInfo me,
             InstanceInfo instance,
@@ -238,12 +268,15 @@ public final class CompanionState {
             List<ChatMessage> messages,
             Map<String, String> pinnedMessages,
             List<PackInfo> packs,
-            List<WallPostInfo> posts
+            List<WallPostInfo> posts,
+            List<SocialNotificationInfo> socialNotifications
     ) {
         public static Snapshot empty() {
             return new Snapshot(
-                    0xCFE391,
+                    0xE6E6E6,
                     "ru",
+                    "dark",
+                    true,
                     false,
                     MeInfo.empty("Player", ""),
                     null,
@@ -251,6 +284,7 @@ public final class CompanionState {
                     List.of(),
                     List.of(),
                     Map.of(),
+                    List.of(),
                     List.of(),
                     List.of()
             );
@@ -263,6 +297,8 @@ public final class CompanionState {
     private volatile String instanceName = "";
     private volatile Snapshot snapshot = Snapshot.empty();
 
+    private final Set<String> locallyReadSocialNotifIds = ConcurrentHashMap.newKeySet();
+    private final CopyOnWriteArrayList<ActivityNotification> activityLog = new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
 
     public void addListener(Runnable listener) {
@@ -357,6 +393,8 @@ public final class CompanionState {
         this.snapshot = new Snapshot(
                 current.accentColorRgb(),
                 current.language(),
+                current.theme(),
+                current.windowTransparency(),
                 current.socialConnected(),
                 current.me(),
                 current.instance(),
@@ -365,7 +403,8 @@ public final class CompanionState {
                 Collections.unmodifiableList(nextMessages),
                 current.pinnedMessages(),
                 current.packs(),
-                current.posts()
+                current.posts(),
+                current.socialNotifications()
         );
         notifyListeners();
     }
@@ -525,6 +564,21 @@ public final class CompanionState {
         return null;
     }
 
+    /** Fast lookup checking whether the given Minecraft UUID belongs to an accepted Rift friend. */
+    public boolean isFriendUuid(String rawUuid) {
+        if (rawUuid == null || rawUuid.isBlank()) return false;
+        String target = app.rift.companion.avatar.core.RemoteAvatarRegistry.normalizeUuid(rawUuid);
+        if (target.isEmpty()) return false;
+        for (FriendInfo f : snapshot.friends()) {
+            if (f.isFriend() && target.equals(
+                    app.rift.companion.avatar.core.RemoteAvatarRegistry.normalizeUuid(f.uuid())
+            )) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public List<ChatMessage> getMessagesForPeer(String peerId) {
         if (peerId == null) return List.of();
         List<ChatMessage> result = new ArrayList<>();
@@ -538,6 +592,71 @@ public final class CompanionState {
 
     public int getAccentArgb() {
         return 0xFF000000 | (snapshot.accentColorRgb() & 0xFFFFFF);
+    }
+
+    public boolean isLauncherLightTheme() {
+        return "light".equalsIgnoreCase(snapshot.theme());
+    }
+
+    public boolean isLauncherWindowTransparency() {
+        return snapshot.windowTransparency();
+    }
+
+    public boolean isSocialNotificationRead(SocialNotificationInfo n) {
+        return n == null || n.read() || locallyReadSocialNotifIds.contains(n.id());
+    }
+
+    public int getUnreadSocialNotificationsCount() {
+        int count = 0;
+        for (SocialNotificationInfo n : snapshot.socialNotifications()) {
+            if (!isSocialNotificationRead(n)) count++;
+        }
+        return count;
+    }
+
+    public void markSocialNotificationReadLocally(String id) {
+        if (id != null && !id.isBlank()) {
+            locallyReadSocialNotifIds.add(id);
+        }
+    }
+
+    public void markAllSocialNotificationsReadLocally() {
+        for (SocialNotificationInfo n : snapshot.socialNotifications()) {
+            if (n.id() != null && !n.id().isBlank()) {
+                locallyReadSocialNotifIds.add(n.id());
+            }
+        }
+    }
+
+    public void recordActivity(String kind, String title, String body, String peerId) {
+        String cleanTitle = title == null ? "" : title.trim();
+        String cleanBody = body == null ? "" : body.trim();
+        if (cleanTitle.isEmpty() && cleanBody.isEmpty()) return;
+        ActivityNotification item = new ActivityNotification(
+                "act-" + System.currentTimeMillis() + "-" + activityLog.size(),
+                kind == null ? "info" : kind,
+                cleanTitle,
+                cleanBody,
+                peerId == null ? "" : peerId,
+                java.time.Instant.now().toString()
+        );
+        activityLog.add(0, item);
+        while (activityLog.size() > 24) {
+            activityLog.remove(activityLog.size() - 1);
+        }
+    }
+
+    public List<ActivityNotification> getActivityLog() {
+        return List.copyOf(activityLog);
+    }
+
+    public void removeActivity(String id) {
+        if (id == null) return;
+        activityLog.removeIf(a -> id.equals(a.id()));
+    }
+
+    public void clearActivityLog() {
+        activityLog.clear();
     }
 
     private static int presenceRank(String presence) {

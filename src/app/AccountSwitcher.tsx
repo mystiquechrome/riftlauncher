@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "@/shared/motion";
 import {
   useEffect,
   useId,
@@ -37,7 +38,7 @@ interface ClosingSnapshot {
 }
 
 const CARD_WIDTH = 284;
-const CLOSE_DURATION_MS = 215;
+const CLOSE_DURATION_MS = 160;
 const MORPH_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
 
 export function AccountSwitcher({
@@ -187,7 +188,7 @@ export function AccountSwitcher({
     const trigger = triggerRef.current;
     if (!glide || !trigger) return;
     pendingGlideRef.current = null;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (prefersReducedMotion()) return;
 
     triggerAnimRef.current?.cancel();
     const anim = trigger.animate(
@@ -300,6 +301,7 @@ export function AccountSwitcher({
     <div
       ref={anchorRef}
       className="account-switcher"
+      style={{ "--account-close-duration": `${CLOSE_DURATION_MS}ms` } as React.CSSProperties}
       data-open={open}
       data-adding={addingAccount}
       data-has-active={Boolean(activeAccount)}

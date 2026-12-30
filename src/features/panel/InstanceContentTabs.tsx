@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
@@ -6,18 +7,16 @@ import {
   Check,
   Copy,
   ExternalLink,
-  Flame,
   FolderOpen,
   Globe,
-  HardDrive,
   Image as ImageIcon,
   Layers,
   Loader2,
   Minus,
+  MoreHorizontal,
   Play,
   SlidersHorizontal,
   Sparkles,
-  Terminal,
   Trash2,
   Upload,
   X,
@@ -51,9 +50,17 @@ import { Switch } from "@/shared/ui/Switch";
 import {
   ConfirmMorphButton,
   ConfirmMorphIconButton,
+  ConfirmMorphMenuItem,
 } from "@/shared/ui/ConfirmMorphButton";
+import { FixedMenu } from "@/shared/ui/FixedMenu";
 import { PanelHeader } from "@/shared/ui/PanelHeader";
+import { MENU_ITEM, MENU_ITEM_DANGER } from "@/shared/ui/ui";
 import { usePackSelection } from "@/features/panel/contentSelection";
+
+export type ModsViewMode = "list" | "compact" | "grid";
+export type PacksViewMode = "list" | "compact" | "grid";
+export type ShadersViewMode = "list" | "grid";
+export type WorldsViewMode = "list" | "tiles" | "hero";
 
 // Fallback banner palettes for installed packs.
 const PACK_THEMES = [
@@ -91,6 +98,7 @@ type InstalledPack = InstalledResourcePack | InstalledShaderPack;
 type PackKind = "resourcepack" | "shader";
 
 const emptyPacks: InstalledPack[] = [];
+const emptyWorlds: WorldSummary[] = [];
 
 const PACK_ACTIONS = {
   resourcepack: {
@@ -223,14 +231,14 @@ function PackThumbnail({ pack, sizeClass }: { pack: InstalledPack; sizeClass: st
         alt=""
         draggable={false}
         onError={() => setFailedSrc(src)}
-        className={`${sizeClass} rounded-xl object-cover border border-(--border-default) bg-(--bg-recessed) shadow-(--shadow-floating) shrink-0`}
+        className={`${sizeClass} rounded-xl object-cover bg-(--bg-recessed) shrink-0`}
         style={resource && pack.iconData ? { imageRendering: "pixelated" } : undefined}
       />
     );
   }
 
   return (
-    <div className={`${sizeClass} rounded-xl bg-ink/[0.045] border border-(--border-subtle) flex items-center justify-center shrink-0`}>
+    <div className={`${sizeClass} rounded-xl bg-ink/[0.045] flex items-center justify-center shrink-0`}>
       <FallbackIcon className={`w-4.5 h-4.5 ${theme.icon}`} />
     </div>
   );
@@ -240,13 +248,17 @@ type PackOperation =
   | { type: "install"; paths: string[] }
   | { type: "toggle" | "delete"; packs: InstalledPack[] };
 
+export type ContentFilter = "all" | "enabled" | "disabled";
+
 interface InstalledPacksTabProps {
   instance: Instance;
   kind: PackKind;
   mods: InstalledMod[];
   sectionActions: ContentSectionActions;
   search: string;
-  onClearSearch: () => void;
+  filter: ContentFilter;
+  viewMode: PacksViewMode;
+  onResetFilter: () => void;
 }
 
 export function InstalledPacksTab({
@@ -255,7 +267,9 @@ export function InstalledPacksTab({
   mods,
   sectionActions,
   search,
-  onClearSearch,
+  filter,
+  viewMode,
+  onResetFilter,
 }: InstalledPacksTabProps) {
   const { t } = useT();
   const openContentCatalog = useLauncherStore((s) => s.openContentCatalog);
@@ -274,18 +288,26 @@ export function InstalledPacksTab({
   const [detailFile, setDetailFile] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  const { data: packs = emptyPacks, refetch } = useQuery<InstalledPack[]>({
+  const {
+    data: packsData,
+    isPending: isLoadingPacksQuery,
+    refetch,
+  } = useQuery<InstalledPack[]>({
     queryKey,
     queryFn: () => actions.list(instance.id),
   });
+  const packs = packsData ?? emptyPacks;
+  const isLoadingPacks = isLoadingPacksQuery && packsData === undefined;
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
-    if (!query) return packs;
-    return packs.filter((pack) =>
-      [pack.displayName, pack.fileName, "description" in pack ? pack.description : null]
-        .some((value) => value?.toLowerCase().includes(query))
-    );
-  }, [packs, search]);
+    return packs.filter((pack) => {
+      if (filter === "enabled" && !pack.enabled) return false;
+      if (filter === "disabled" && pack.enabled) return false;
+      if (!query) return true;
+      return [pack.displayName, pack.fileName, "description" in pack ? pack.description : null]
+        .some((value) => value?.toLowerCase().includes(query));
+    });
+  }, [packs, search, filter]);
 
   const packBaseKeyCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -471,7 +493,7 @@ export function InstalledPacksTab({
             backTitle={t("back")}
             actions={togglePack(detail)}
           />
-          <ScrollArea className="flex-1 min-h-0 -mr-3" viewportClassName="pr-3 pt-3 pb-2" trackInset={4} fadeEdges>
+          <ScrollArea className="flex-1 min-h-0 -mr-3" viewportClassName="pr-3 pt-3 pb-2" trackInsetTop={6} trackInsetBottom={10} fadeEdges>
             <div className="rounded-2xl overflow-hidden border border-(--border-subtle) bg-ink/[0.03]">
               <PackBanner pack={detail} className="min-h-28 flex items-end px-4 py-3">
                 <div className="relative">
@@ -510,10 +532,11 @@ export function InstalledPacksTab({
             className="flex-1 min-h-0 -mr-3"
             viewportClassName="pr-3 pb-2"
             viewportRef={selection.viewportRef}
-            trackInset={4}
+            trackInsetTop={6}
+            trackInsetBottom={10}
             fadeEdges
           >
-            {packs.length === 0 ? (
+            {isLoadingPacks ? null : packs.length === 0 ? (
               <ContentEmptyState
                 icon={<ListIcon active size={28} />}
                 title={t(actions.empty)}
@@ -529,16 +552,22 @@ export function InstalledPacksTab({
             ) : filtered.length === 0 ? (
               <div className="min-h-[160px] flex flex-col items-center justify-center gap-2 text-[12px] text-(color:--text-muted) py-6">
                 <span>{t("nothingFound")}</span>
-                <button type="button" onClick={onClearSearch} className={PACK_BUTTON}>
+                <button type="button" onClick={onResetFilter} className={PACK_BUTTON}>
                   {t("resetFilter")}
                 </button>
               </div>
             ) : (
               <div
-                data-smooth-reflow="grid"
+                data-smooth-reflow={viewMode === "grid" ? "grid" : undefined}
                 onMouseDown={selection.handleMouseDown}
                 onClickCapture={selection.handleClickCapture}
-                className="grid grid-cols-1 @[560px]:grid-cols-2 @[920px]:grid-cols-3 @[1280px]:grid-cols-4 gap-2.5 select-none"
+                className={
+                  viewMode === "grid"
+                    ? shader
+                      ? "grid grid-cols-1 @[520px]:grid-cols-2 @[920px]:grid-cols-3 gap-2.5 select-none pb-2"
+                      : "grid grid-cols-2 @[640px]:grid-cols-3 @[980px]:grid-cols-4 gap-2.5 select-none pb-2"
+                    : "flex flex-col gap-0.5 select-none pb-2"
+                }
               >
                 {filtered.map((pack) => {
                   const baseFileName = pack.fileName.replace(/\.disabled$/i, "");
@@ -547,97 +576,144 @@ export function InstalledPacksTab({
                       ? pack.fileName
                       : baseFileName;
                   const isSelected = selection.files.has(pack.fileName);
-                  const thumbnail = (
-                    <button
-                      type="button"
-                      data-pack-details
-                      onClick={() => openDetails(pack)}
-                      aria-label={`${pack.displayName} — ${t("catalogTabOverview")}`}
-                      className={`rounded-xl shrink-0 cursor-pointer hover:opacity-85 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-(--focus-ring) ${
-                        pack.enabled ? "" : "opacity-55"
-                      }`}
-                    >
-                      <PackThumbnail pack={pack} sizeClass="w-11 h-11" />
-                    </button>
-                  );
-                  const checkbox = (
-                    <button
-                      type="button"
-                      onClick={(event) => selection.toggle(pack.fileName, event.shiftKey)}
-                      aria-label={`${t(isSelected ? "deselectMod" : "selectMod")} ${pack.displayName}`}
-                      aria-pressed={isSelected}
-                      className={`w-4 h-4 rounded-[5px] border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                        isSelected
-                          ? "bg-accent border-accent text-on-accent"
-                          : "border-(--border-strong) bg-(--bg-recessed)/80 text-transparent hover:border-ink/60"
-                      }`}
-                    >
-                      <Check className="w-2.5 h-2.5 stroke-[3]" />
-                    </button>
+                  const description =
+                    "description" in pack && pack.description
+                      ? pack.description
+                      : null;
+                  const isConfiguredShader =
+                    "hasConfig" in pack && pack.hasConfig;
+
+                  const rowActions = (
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {pack.projectId && (
+                        <button
+                          type="button"
+                          onClick={() => void riftApi.openUrl(`https://modrinth.com/${kind}/${pack.projectId}`)}
+                          title={t("catalogOpenModrinth")}
+                          aria-label={t("catalogOpenModrinth")}
+                          className="w-6 h-6 rounded-md text-(color:--text-muted)/65 hover:text-(color:--text-primary) hover:bg-ink/[0.08] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center transition-all cursor-pointer"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                      )}
+                      <ConfirmMorphIconButton
+                        onConfirm={() => run({ type: "delete", packs: [pack] })}
+                        disabled={busy}
+                        title={t(actions.delete)}
+                        confirmTitle={t("delete")}
+                        icon={<Trash2 className="w-3.5 h-3.5" />}
+                        sizeClass="w-6 h-6 rounded-md"
+                        className="text-(color:--text-muted)/65 hover:text-tone-danger-icon hover:bg-red-500/12 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                        confirmClassName="bg-red-500/20 border border-red-500/45 text-tone-danger-strong hover:bg-red-500/30 opacity-100 scale-[1.04]"
+                      />
+                    </div>
                   );
 
-                  return (
-                    <article
-                      key={cardKey}
-                      data-pack-card={pack.fileName}
-                      className={`group relative overflow-hidden rounded-2xl border flex flex-col transition-colors cursor-pointer ${
-                        isSelected
-                          ? "bg-accent/8 border-accent-text/50"
-                          : pack.enabled
-                            ? "bg-ink/[0.032] border-(--border-subtle) hover:border-(--border-default)"
-                            : "bg-ink/[0.018] border-(--border-subtle) hover:border-(--border-default)"
-                      }`}
-                    >
-                      <PackBanner pack={pack} className="h-[68px] px-3.5 pt-3">
-                        <div className="relative flex items-center gap-2.5">
-                          {thumbnail}
-                          {pack.enabled && (
-                            <span
-                              title={t("modsFilterEnabled")}
-                              className="w-2 h-2 rounded-full bg-tone-success ring-2 ring-(color:--bg-panel)/60"
-                            />
-                          )}
-                        </div>
-                        <div className="absolute top-3 right-3.5 flex items-center gap-2">
-                          {togglePack(pack)}
-                          {checkbox}
-                        </div>
-                      </PackBanner>
+                  if (viewMode === "compact" && !shader) {
+                    return (
+                      <article
+                        key={cardKey}
+                        data-pack-card={pack.fileName}
+                        title={pack.fileName}
+                        className={`group px-2 h-10 rounded-lg flex items-center gap-2.5 transition-colors cursor-pointer ${
+                          isSelected
+                            ? "bg-ink/[0.09] hover:bg-ink/[0.11]"
+                            : "hover:bg-ink/[0.04]"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          data-pack-details
+                          onClick={() => openDetails(pack)}
+                          aria-label={`${pack.displayName} — ${t("catalogTabOverview")}`}
+                          className={`rounded-md shrink-0 cursor-pointer hover:opacity-85 ${
+                            pack.enabled ? "" : "opacity-50"
+                          }`}
+                        >
+                          <PackThumbnail pack={pack} sizeClass="w-7 h-7" />
+                        </button>
 
-                      <div className="px-3.5 pt-1.5 pb-3 flex flex-col gap-2.5 flex-1 justify-between">
-                        <div className="min-w-0">
+                        <button
+                          type="button"
+                          data-pack-details
+                          onClick={() => openDetails(pack)}
+                          className={`text-left text-[12.5px] font-medium truncate shrink-0 max-w-[46%] cursor-pointer hover:underline decoration-ink/30 underline-offset-2 ${
+                            pack.enabled
+                              ? "text-(color:--text-primary)"
+                              : "text-(color:--text-muted) line-through"
+                          }`}
+                        >
+                          {pack.displayName}
+                        </button>
+
+                        {description ? (
+                          <span className="hidden @[540px]:inline text-[11.5px] text-(color:--text-muted) truncate flex-1 min-w-0">
+                            {description}
+                          </span>
+                        ) : (
+                          <span className="flex-1" />
+                        )}
+                        <span className="flex-1 @[540px]:hidden" />
+
+                        {rowActions}
+                        {togglePack(pack)}
+                      </article>
+                    );
+                  }
+
+                  if (viewMode === "grid") {
+                    if (shader) {
+                      return (
+                        <article
+                          key={cardKey}
+                          data-pack-card={pack.fileName}
+                          title={pack.fileName}
+                          className={`group relative rounded-2xl p-3 flex items-center gap-3 transition-colors cursor-pointer ${
+                            isSelected
+                              ? "bg-ink/[0.09] hover:bg-ink/[0.11]"
+                              : pack.enabled
+                                ? "bg-ink/[0.036] hover:bg-ink/[0.06]"
+                                : "bg-ink/[0.02] hover:bg-ink/[0.045]"
+                          }`}
+                        >
                           <button
                             type="button"
                             data-pack-details
                             onClick={() => openDetails(pack)}
-                            title={pack.displayName}
-                            className={`block max-w-full text-left text-[13.5px] font-semibold hover:underline decoration-ink/30 underline-offset-2 truncate cursor-pointer focus-visible:outline-none focus-visible:underline ${
-                              pack.enabled ? "text-(color:--text-primary)" : "text-(color:--text-muted) line-through"
+                            aria-label={`${pack.displayName} — ${t("catalogTabOverview")}`}
+                            className={`rounded-xl shrink-0 cursor-pointer hover:opacity-85 ${
+                              pack.enabled ? "" : "opacity-55"
                             }`}
                           >
-                            {pack.displayName}
+                            <PackThumbnail pack={pack} sizeClass="w-11 h-11" />
                           </button>
-                          {"description" in pack && pack.description ? (
-                            <p className="text-[11.5px] leading-[1.45] text-(color:--text-muted) line-clamp-2 mt-1">{pack.description}</p>
-                          ) : (
-                            <p className="text-[11px] font-mono text-(color:--text-muted) truncate mt-0.5">{pack.fileName}</p>
-                          )}
-                        </div>
 
-                        <div className="pt-2 border-t border-(--border-subtle) flex items-center justify-between gap-2">
-                          <PackMetadata pack={pack} />
-                          <div className="flex items-center gap-1 shrink-0">
-                            {pack.projectId && (
-                              <button
-                                type="button"
-                                onClick={() => void riftApi.openUrl(`https://modrinth.com/${kind}/${pack.projectId}`)}
-                                title={t("catalogOpenModrinth")}
-                                aria-label={t("catalogOpenModrinth")}
-                                className="w-6 h-6 rounded-md text-(color:--text-muted)/70 hover:text-(color:--text-primary) hover:bg-ink/[0.07] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center transition-all cursor-pointer"
-                              >
-                                <ExternalLink className="w-3 h-3" />
-                              </button>
+                          <div className="min-w-0 flex-1">
+                            <button
+                              type="button"
+                              data-pack-details
+                              onClick={() => openDetails(pack)}
+                              className={`block max-w-full text-left text-[13px] font-semibold truncate cursor-pointer hover:underline decoration-ink/30 underline-offset-2 ${
+                                pack.enabled
+                                  ? "text-(color:--text-primary)"
+                                  : "text-(color:--text-muted)"
+                              }`}
+                            >
+                              {pack.displayName}
+                            </button>
+                            {isConfiguredShader ? (
+                              <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-(color:--text-muted)">
+                                <SlidersHorizontal className="w-2.5 h-2.5" />
+                                <span>{t("shadersConfiguredBadge")}</span>
+                              </div>
+                            ) : (
+                              <div className="mt-0.5 text-[11px] text-(color:--text-muted)/60 truncate">
+                                {t("worldsDefaultMode")}
+                              </div>
                             )}
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
                             <ConfirmMorphIconButton
                               onConfirm={() => run({ type: "delete", packs: [pack] })}
                               disabled={busy}
@@ -645,12 +721,138 @@ export function InstalledPacksTab({
                               confirmTitle={t("delete")}
                               icon={<Trash2 className="w-3.5 h-3.5" />}
                               sizeClass="w-6 h-6 rounded-md"
-                              className="text-(color:--text-muted)/70 hover:text-tone-danger-icon hover:bg-red-500/12 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                              className="text-(color:--text-muted)/60 hover:text-tone-danger-icon hover:bg-red-500/12 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                               confirmClassName="bg-red-500/20 border border-red-500/45 text-tone-danger-strong hover:bg-red-500/30 opacity-100 scale-[1.04]"
                             />
+                            {togglePack(pack)}
+                          </div>
+                        </article>
+                      );
+                    }
+
+                    return (
+                      <article
+                        key={cardKey}
+                        data-pack-card={pack.fileName}
+                        title={pack.fileName}
+                        className={`group relative rounded-2xl p-3 flex flex-col gap-2.5 transition-colors cursor-pointer ${
+                          isSelected
+                            ? "bg-ink/[0.09] hover:bg-ink/[0.11]"
+                            : pack.enabled
+                              ? "bg-ink/[0.036] hover:bg-ink/[0.06]"
+                              : "bg-ink/[0.02] hover:bg-ink/[0.045]"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            data-pack-details
+                            onClick={() => openDetails(pack)}
+                            aria-label={`${pack.displayName} — ${t("catalogTabOverview")}`}
+                            className={`rounded-xl shrink-0 cursor-pointer hover:opacity-85 ${
+                              pack.enabled ? "" : "opacity-55"
+                            }`}
+                          >
+                            <PackThumbnail pack={pack} sizeClass="w-11 h-11" />
+                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <ConfirmMorphIconButton
+                              onConfirm={() => run({ type: "delete", packs: [pack] })}
+                              disabled={busy}
+                              title={t(actions.delete)}
+                              confirmTitle={t("delete")}
+                              icon={<Trash2 className="w-3.5 h-3.5" />}
+                              sizeClass="w-6 h-6 rounded-md"
+                              className="text-(color:--text-muted)/60 hover:text-tone-danger-icon hover:bg-red-500/12 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                              confirmClassName="bg-red-500/20 border border-red-500/45 text-tone-danger-strong hover:bg-red-500/30 opacity-100 scale-[1.04]"
+                            />
+                            {togglePack(pack)}
                           </div>
                         </div>
+
+                        <div className="min-w-0">
+                          <button
+                            type="button"
+                            data-pack-details
+                            onClick={() => openDetails(pack)}
+                            className={`block max-w-full text-left text-[13px] font-semibold truncate cursor-pointer hover:underline decoration-ink/30 underline-offset-2 ${
+                              pack.enabled
+                                ? "text-(color:--text-primary)"
+                                : "text-(color:--text-muted) line-through"
+                            }`}
+                          >
+                            {pack.displayName}
+                          </button>
+                          {description ? (
+                            <p className="text-[11.5px] leading-[1.4] text-(color:--text-muted) line-clamp-2 mt-0.5">
+                              {description}
+                            </p>
+                          ) : (
+                            <p className="text-[11px] font-mono text-(color:--text-muted)/70 truncate mt-0.5">
+                              {pack.fileName}
+                            </p>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  }
+
+                  // Default flat list (borderless, no banner, no metadata footer)
+                  return (
+                    <article
+                      key={cardKey}
+                      data-pack-card={pack.fileName}
+                      title={pack.fileName}
+                      className={`group px-2 py-2 rounded-lg flex items-center gap-3 transition-colors cursor-pointer ${
+                        isSelected
+                          ? "bg-ink/[0.08] hover:bg-ink/[0.1]"
+                          : "hover:bg-ink/[0.035]"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        data-pack-details
+                        onClick={() => openDetails(pack)}
+                        aria-label={`${pack.displayName} — ${t("catalogTabOverview")}`}
+                        className={`rounded-xl shrink-0 cursor-pointer hover:opacity-85 ${
+                          pack.enabled ? "" : "opacity-55"
+                        }`}
+                      >
+                        <PackThumbnail pack={pack} sizeClass={shader ? "w-9 h-9" : "w-10 h-10"} />
+                      </button>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <button
+                            type="button"
+                            data-pack-details
+                            onClick={() => openDetails(pack)}
+                            className={`text-left text-[13.5px] font-medium truncate cursor-pointer hover:underline decoration-ink/30 underline-offset-2 ${
+                              pack.enabled
+                                ? "text-(color:--text-primary)"
+                                : shader
+                                  ? "text-(color:--text-muted)"
+                                  : "text-(color:--text-muted) line-through"
+                            }`}
+                          >
+                            {pack.displayName}
+                          </button>
+                          {isConfiguredShader && (
+                            <span className="h-5 px-2 rounded-md bg-ink/[0.06] text-(color:--text-muted) text-[11px] font-medium inline-flex items-center gap-1 shrink-0">
+                              <SlidersHorizontal className="w-2.5 h-2.5" />
+                              <span>{t("shadersConfiguredBadge")}</span>
+                            </span>
+                          )}
+                        </div>
+                        {description && (
+                          <p className="text-[11.5px] text-(color:--text-muted) truncate mt-0.5">
+                            {description}
+                          </p>
+                        )}
                       </div>
+
+                      {rowActions}
+                      {togglePack(pack)}
                     </article>
                   );
                 })}
@@ -722,46 +924,84 @@ interface WorldsTabProps {
   mods: InstalledMod[];
   sectionActions: ContentSectionActions;
   search: string;
+  viewMode: WorldsViewMode;
   onClearSearch: () => void;
 }
 
-function getWorldModeBadge(
+function getWorldModeMeta(
   world: WorldSummary,
   t: ReturnType<typeof useT>["t"]
-): { label: string; className: string; isHardcore: boolean } {
+): { label: string; textClass: string; dotClass: string; isHardcore: boolean } {
   const mode = world.hardcore ? "hardcore" : world.gameType.toLowerCase();
   switch (mode) {
     case "hardcore":
       return {
         label: t("worldsModeHardcore"),
-        className: "bg-red-500/12 border-red-500/25 text-tone-danger",
+        textClass: "text-tone-danger",
+        dotClass: "bg-tone-danger",
         isHardcore: true,
       };
     case "creative":
       return {
         label: t("worldsModeCreative"),
-        className: "bg-sky-500/12 border-sky-500/25 text-tone-info",
+        textClass: "text-tone-info",
+        dotClass: "bg-tone-info",
         isHardcore: false,
       };
     case "adventure":
       return {
         label: t("worldsModeAdventure"),
-        className: "bg-violet-500/12 border-violet-500/25 text-violet-300 light:text-violet-700",
+        textClass: "text-violet-300 light:text-violet-700",
+        dotClass: "bg-violet-400 light:bg-violet-600",
         isHardcore: false,
       };
     case "spectator":
       return {
         label: t("worldsModeSpectator"),
-        className: "bg-ink/[0.08] border-(--border-default) text-(color:--text-secondary)",
+        textClass: "text-(color:--text-secondary)",
+        dotClass: "bg-(color:--text-muted)",
         isHardcore: false,
       };
     default:
       return {
         label: t("worldsModeSurvival"),
-        className: "bg-tone-success/14 border-tone-success/22 text-tone-success",
+        textClass: "text-tone-success",
+        dotClass: "bg-tone-success",
         isHardcore: false,
       };
   }
+}
+
+function WorldThumb({
+  world,
+  sizeClass,
+  isHardcore,
+}: {
+  world: WorldSummary;
+  sizeClass: string;
+  isHardcore: boolean;
+}) {
+  if (world.iconData) {
+    return (
+      <img
+        src={world.iconData}
+        alt={world.displayName}
+        className={`${sizeClass} rounded-xl object-cover shrink-0 bg-(--bg-recessed)`}
+      />
+    );
+  }
+  return (
+    <div
+      className={`${sizeClass} rounded-xl shrink-0 flex items-center justify-center`}
+      style={{
+        background: isHardcore
+          ? "linear-gradient(145deg, rgba(239,68,68,0.22) 0%, color-mix(in srgb, var(--bg-recessed) 90%, transparent) 100%)"
+          : "linear-gradient(145deg, rgba(70,201,127,0.18) 0%, color-mix(in srgb, var(--bg-recessed) 92%, transparent) 100%)",
+      }}
+    >
+      <Globe className="w-5 h-5 text-(color:--text-muted)/60" />
+    </div>
+  );
 }
 
 export function WorldsTab({
@@ -770,6 +1010,7 @@ export function WorldsTab({
   mods,
   sectionActions,
   search,
+  viewMode,
   onClearSearch,
 }: WorldsTabProps) {
   const { t, lang } = useT();
@@ -779,11 +1020,43 @@ export function WorldsTab({
 
   const [backingUpFolder, setBackingUpFolder] = useState<string | null>(null);
   const [copiedSeedFolder, setCopiedSeedFolder] = useState<string | null>(null);
+  const [menuFolder, setMenuFolder] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuAnchorRef = useRef<HTMLButtonElement | null>(null);
 
-  const { data: worlds = [], refetch } = useQuery({
+  useEffect(() => {
+    if (!menuFolder) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (menuRef.current?.contains(target) || menuAnchorRef.current?.contains(target)) {
+        return;
+      }
+      setMenuFolder(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMenuFolder(null);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [menuFolder]);
+
+  const {
+    data: worldsData,
+    isPending: isLoadingWorldsQuery,
+    refetch,
+  } = useQuery({
     queryKey: ["instance-worlds", instance.id],
     queryFn: () => riftApi.listInstanceWorlds(instance.id),
   });
+  const worlds = worldsData ?? emptyWorlds;
+  const isLoadingWorlds = isLoadingWorldsQuery && worldsData === undefined;
 
   useEffect(() => {
     const onFocus = () => void refetch();
@@ -859,10 +1132,11 @@ export function WorldsTab({
       <ScrollArea
         className="flex-1 min-h-0 -mr-3"
         viewportClassName="pr-3 pb-2"
-        trackInset={4}
+        trackInsetTop={6}
+        trackInsetBottom={10}
         fadeEdges
       >
-        {worlds.length === 0 ? (
+        {isLoadingWorlds ? null : worlds.length === 0 ? (
           <ContentEmptyState
             icon={<SolarWorldsIcon active size={28} />}
             title={t("worldsEmpty")}
@@ -887,188 +1161,392 @@ export function WorldsTab({
             </button>
           </div>
         ) : (
-          <div
-            data-smooth-reflow="grid"
-            className="grid grid-cols-1 @[600px]:grid-cols-2 @[1040px]:grid-cols-3 gap-3"
-          >
-            {filtered.map((world) => {
-              const modeBadge = getWorldModeBadge(world, t);
+          (() => {
+            const renderWorldMetaText = (world: WorldSummary, includeDatapacks = true) => {
               const lastPlayedIso = world.lastPlayedMs
                 ? new Date(world.lastPlayedMs).toISOString()
                 : null;
-              const isBackingUp = backingUpFolder === world.folderName;
-              const seedCopied = copiedSeedFolder === world.folderName;
+              const parts: string[] = [];
+              if (world.versionName) parts.push(world.versionName);
+              if (lastPlayedIso) parts.push(formatRelativeDate(lastPlayedIso, lang));
+              parts.push(formatFileSize(world.sizeBytes));
+              if (includeDatapacks && world.datapackCount > 0) {
+                parts.push(`${t("worldsDatapacks")}: ${world.datapackCount}`);
+              }
+              return parts.join(" · ");
+            };
 
-              return (
-                <div
-                  key={world.folderName}
-                  className="@container group relative overflow-hidden rounded-2xl bg-ink/[0.03] border border-(--border-subtle) hover:border-(--border-default) hover:bg-ink/[0.045] p-3.5 flex flex-col justify-between gap-3 transition-all duration-150"
-                >
-                  {/* Soft ambient world icon glow */}
-                  {world.iconData && (
-                    <img
-                      src={world.iconData}
-                      alt=""
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -top-10 -left-10 w-44 h-44 object-cover opacity-[0.14] blur-3xl scale-125"
-                    />
-                  )}
+            const openWorldMenu = (e: React.MouseEvent<HTMLButtonElement>, folderName: string) => {
+              menuAnchorRef.current = e.currentTarget;
+              setMenuFolder((prev) => (prev === folderName ? null : folderName));
+            };
 
-                  {/* Top identity block */}
-                  <div className="relative flex items-start gap-3.5 min-w-0">
-                    {/* World icon */}
-                    {world.iconData ? (
-                      <img
-                        src={world.iconData}
-                        alt={world.displayName}
-                        className="w-[74px] h-[74px] rounded-xl object-cover border border-(--border-default) shadow-(--shadow-floating) shrink-0 bg-(--bg-recessed)"
-                      />
-                    ) : (
-                      <div
-                        className="w-[74px] h-[74px] rounded-xl border border-(--border-subtle) shrink-0 flex flex-col items-center justify-center relative overflow-hidden"
-                        style={{
-                          background: modeBadge.isHardcore
-                            ? "linear-gradient(155deg, rgba(239,68,68,0.22) 0%, color-mix(in srgb, var(--bg-recessed) 90%, transparent) 100%)"
-                            : "linear-gradient(155deg, rgba(70,201,127,0.16) 0%, color-mix(in srgb, var(--bg-recessed) 92%, transparent) 100%)",
-                        }}
-                      >
-                        <Globe className="w-6 h-6 text-(color:--text-muted)/60" />
-                      </div>
-                    )}
+            const menuWorld = menuFolder
+              ? filtered.find((w) => w.folderName === menuFolder) ?? null
+              : null;
 
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="text-[14.5px] font-semibold tracking-tight text-(color:--text-primary) truncate leading-snug">
-                          {world.displayName}
-                        </h3>
-                      </div>
+            const renderWorldMenuButton = (world: WorldSummary) => (
+              <button
+                type="button"
+                onClick={(e) => openWorldMenu(e, world.folderName)}
+                title={t("contentMoreActions")}
+                aria-label={t("contentMoreActions")}
+                aria-expanded={menuFolder === world.folderName}
+                aria-haspopup="menu"
+                className="w-8 h-8 rounded-lg bg-ink/[0.045] hover:bg-ink/[0.09] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+            );
 
-                      {/* Badges strip */}
-                      <div className="mt-1.5 flex items-center flex-wrap gap-1.5">
-                        <span
-                          className={`h-5 px-2 rounded-md border text-[10.5px] font-medium inline-flex items-center gap-1 leading-none ${modeBadge.className}`}
-                        >
-                          {modeBadge.isHardcore && (
-                            <Flame className="w-2.5 h-2.5" />
-                          )}
-                          <span>{modeBadge.label}</span>
-                        </span>
-
-                        {world.versionName && (
-                          <span className="h-5 px-1.5 rounded-md bg-ink/[0.05] border border-(--border-subtle) text-[10.5px] font-mono tabular-nums text-(color:--text-secondary) inline-flex items-center leading-none">
-                            {world.versionName}
-                          </span>
-                        )}
-
-                        {world.cheatsEnabled && (
-                          <span className="h-5 px-1.5 rounded-md bg-ink/[0.045] border border-(--border-subtle) text-[10.5px] text-(color:--text-muted) inline-flex items-center gap-1 leading-none">
-                            <Terminal className="w-2.5 h-2.5 opacity-70" />
-                            <span>{t("worldsCheats")}</span>
-                          </span>
-                        )}
-
-                        {world.datapackCount > 0 && (
-                          <span className="h-5 px-1.5 rounded-md bg-ink/[0.045] border border-(--border-subtle) text-[10.5px] text-(color:--text-muted) inline-flex items-center gap-1 leading-none font-mono tabular-nums">
-                            <Layers className="w-2.5 h-2.5 opacity-70" />
-                            <span>{world.datapackCount}</span>
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Secondary metadata line */}
-                      <div className="mt-2 flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-(color:--text-muted)/80 tabular-nums">
-                        <span className="inline-flex items-center gap-1 font-mono">
-                          <HardDrive className="w-2.5 h-2.5 opacity-70" />
-                          {formatFileSize(world.sizeBytes)}
-                        </span>
-                        {lastPlayedIso && (
-                          <>
-                            <span className="text-(color:--text-subtle)">·</span>
-                            <span>{formatRelativeDate(lastPlayedIso, lang)}</span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Bottom action bar */}
-                  <div className="relative pt-2.5 border-t border-(--border-subtle) flex items-center justify-between gap-2">
+            const menuPortal =
+              menuWorld &&
+              createPortal(
+                <FixedMenu ref={menuRef} anchorRef={menuAnchorRef} align="right">
+                  {menuWorld.seed && (
                     <button
                       type="button"
-                      disabled={Boolean(activeSession)}
-                      onClick={() => handleQuickPlay(world)}
-                      className="h-7.5 px-3 rounded-lg btn-play text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
+                      role="menuitem"
+                      onClick={() => {
+                        void handleCopySeed(menuWorld);
+                        setMenuFolder(null);
+                      }}
+                      className={MENU_ITEM}
                     >
-                      <Play className="w-3 h-3 fill-current" />
-                      <span>{t("worldsQuickPlay")}</span>
+                      <Copy className="w-3.5 h-3.5 text-(color:--text-muted)" />
+                      <span>{t("worldsCopySeed")}</span>
                     </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      void riftApi.openFolder(`${instance.path}/saves/${menuWorld.folderName}`);
+                      setMenuFolder(null);
+                    }}
+                    className={MENU_ITEM}
+                  >
+                    <FolderOpen className="w-3.5 h-3.5 text-(color:--text-muted)" />
+                    <span>{t("worldsOpenFolder")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={Boolean(backingUpFolder)}
+                    onClick={() => {
+                      void handleBackupWorld(menuWorld);
+                      setMenuFolder(null);
+                    }}
+                    className={MENU_ITEM}
+                  >
+                    <Archive className="w-3.5 h-3.5 text-(color:--text-muted)" />
+                    <span>{t("worldsBackup")}</span>
+                  </button>
+                  <ConfirmMorphMenuItem
+                    onConfirm={() => {
+                      deleteMutation.mutate(menuWorld.folderName);
+                      setMenuFolder(null);
+                    }}
+                    disabled={deleteMutation.isPending}
+                    label={t("worldsDeleteTitle")}
+                    confirmLabel={t("delete")}
+                    icon={<Trash2 className="w-3.5 h-3.5" />}
+                    className={MENU_ITEM_DANGER}
+                  />
+                </FixedMenu>,
+                document.body
+              );
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        disabled={Boolean(backingUpFolder)}
-                        onClick={() => void handleBackupWorld(world)}
-                        title={t("worldsBackup")}
-                        className="h-7.5 px-2.5 rounded-lg bg-ink/[0.05] hover:bg-ink/[0.1] border border-(--border-subtle) text-[11.5px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45"
-                      >
-                        {isBackingUp ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <Archive className="w-3 h-3 text-(color:--text-muted)" />
-                        )}
-                        <span className="hidden @[340px]:inline">
-                          {isBackingUp
-                            ? t("worldsBackingUp")
-                            : t("worldsBackup")}
-                        </span>
-                      </button>
+            if (viewMode === "list") {
+              return (
+                <>
+                  <div className="flex flex-col gap-0.5 pb-2">
+                    {filtered.map((world) => {
+                      const mode = getWorldModeMeta(world, t);
+                      const isBackingUp = backingUpFolder === world.folderName;
+                      return (
+                        <div
+                          key={world.folderName}
+                          className="group px-2 py-2 rounded-xl hover:bg-ink/[0.038] flex items-center gap-3 transition-colors"
+                        >
+                          <WorldThumb world={world} sizeClass="w-12 h-12" isHardcore={mode.isHardcore} />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <h3 className="text-[13.5px] font-semibold tracking-tight text-(color:--text-primary) truncate">
+                                {world.displayName}
+                              </h3>
+                              <span className={`inline-flex items-center gap-1.5 text-[11.5px] font-medium shrink-0 ${mode.textClass}`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${mode.dotClass}`} />
+                                <span>{mode.label}</span>
+                              </span>
+                            </div>
+                            <p className="text-[11.5px] text-(color:--text-muted) tabular-nums truncate mt-0.5">
+                              {renderWorldMetaText(world)}
+                            </p>
+                          </div>
 
-                      {world.seed && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={Boolean(activeSession)}
+                              onClick={() => handleQuickPlay(world)}
+                              className="h-8 px-3 rounded-lg btn-play text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
+                            >
+                              <Play className="w-3 h-3 fill-current" />
+                              <span className="hidden @[540px]:inline">{t("worldsQuickPlay")}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(backingUpFolder)}
+                              onClick={() => void handleBackupWorld(world)}
+                              title={t("worldsBackup")}
+                              aria-label={t("worldsBackup")}
+                              className="w-8 h-8 rounded-lg bg-ink/[0.045] hover:bg-ink/[0.09] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45"
+                            >
+                              {isBackingUp ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Archive className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            {renderWorldMenuButton(world)}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {menuPortal}
+                </>
+              );
+            }
+
+            if (viewMode === "hero") {
+              const [featured, ...rest] = filtered;
+              const featuredMode = getWorldModeMeta(featured, t);
+              const featuredBackingUp = backingUpFolder === featured.folderName;
+              return (
+                <>
+                  <div className="flex flex-col gap-3 pb-2">
+                    <div className="rounded-2xl bg-ink/[0.036] hover:bg-ink/[0.05] p-4 flex flex-col @[560px]:flex-row @[560px]:items-center gap-4 transition-colors">
+                      <WorldThumb
+                        world={featured}
+                        sizeClass="w-20 h-20"
+                        isHardcore={featuredMode.isHardcore}
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <h3 className="text-[16px] font-semibold tracking-tight text-(color:--text-primary) truncate">
+                            {featured.displayName}
+                          </h3>
+                          <span className={`inline-flex items-center gap-1.5 text-[12px] font-medium shrink-0 ${featuredMode.textClass}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${featuredMode.dotClass}`} />
+                            <span>{featuredMode.label}</span>
+                          </span>
+                        </div>
+                        <p className="text-[12px] text-(color:--text-muted) tabular-nums">
+                          {renderWorldMetaText(featured)}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => void handleCopySeed(world)}
-                          title={`${t("worldsCopySeed")}: ${world.seed}`}
-                          aria-label={t("worldsCopySeed")}
-                          className="w-7.5 h-7.5 rounded-lg bg-ink/[0.04] hover:bg-ink/[0.1] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
+                          disabled={Boolean(activeSession)}
+                          onClick={() => handleQuickPlay(featured)}
+                          className="h-9 px-4 rounded-xl btn-play text-[12.5px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
                         >
-                          {seedCopied ? (
-                            <Check className="w-3.5 h-3.5 text-tone-success" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>{t("worldsQuickPlay")}</span>
                         </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void riftApi.openFolder(
-                            `${instance.path}/saves/${world.folderName}`
-                          )
-                        }
-                        title={t("worldsOpenFolder")}
-                        aria-label={t("worldsOpenFolder")}
-                        className="w-7.5 h-7.5 rounded-lg bg-ink/[0.04] hover:bg-ink/[0.1] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
-                      >
-                        <FolderOpen className="w-3.5 h-3.5" />
-                      </button>
-
-                      <ConfirmMorphIconButton
-                        onConfirm={() => deleteMutation.mutate(world.folderName)}
-                        disabled={deleteMutation.isPending}
-                        title={t("worldsDeleteTitle")}
-                        confirmTitle={t("worldsDeleteConfirm")}
-                        icon={<Trash2 className="w-3.5 h-3.5" />}
-                        sizeClass="w-7.5 h-7.5 rounded-lg"
-                        className="bg-ink/[0.04] hover:bg-red-500/12 text-(color:--text-muted)/75 hover:text-tone-danger-icon"
-                        confirmClassName="bg-red-500/20 border border-red-500/45 text-tone-danger-strong hover:bg-red-500/30 scale-[1.04]"
-                      />
+                        <button
+                          type="button"
+                          disabled={Boolean(backingUpFolder)}
+                          onClick={() => void handleBackupWorld(featured)}
+                          title={t("worldsBackup")}
+                          className="h-9 px-3 rounded-xl bg-ink/[0.055] hover:bg-ink/[0.1] text-[12px] text-(color:--text-secondary) hover:text-(color:--text-primary) flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45"
+                        >
+                          {featuredBackingUp ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Archive className="w-3.5 h-3.5" />
+                          )}
+                          <span className="hidden @[720px]:inline">
+                            {featuredBackingUp ? t("worldsBackingUp") : t("worldsBackup")}
+                          </span>
+                        </button>
+                        {renderWorldMenuButton(featured)}
+                      </div>
                     </div>
+
+                    {rest.length > 0 && (
+                      <div
+                        data-smooth-reflow="grid"
+                        className="grid grid-cols-1 @[560px]:grid-cols-2 @[980px]:grid-cols-3 gap-2.5"
+                      >
+                        {rest.map((world) => {
+                          const mode = getWorldModeMeta(world, t);
+                          return (
+                            <div
+                              key={world.folderName}
+                              className="group rounded-2xl bg-ink/[0.032] hover:bg-ink/[0.055] p-3 flex items-center gap-3 transition-colors"
+                            >
+                              <WorldThumb world={world} sizeClass="w-12 h-12" isHardcore={mode.isHardcore} />
+                              <div className="min-w-0 flex-1">
+                                <h3 className="text-[13px] font-semibold text-(color:--text-primary) truncate">
+                                  {world.displayName}
+                                </h3>
+                                <p className="text-[11.5px] text-(color:--text-muted) truncate mt-0.5 tabular-nums">
+                                  <span className={mode.textClass}>{mode.label}</span>
+                                  {world.lastPlayedMs
+                                    ? ` · ${formatRelativeDate(new Date(world.lastPlayedMs).toISOString(), lang)}`
+                                    : ""}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={Boolean(activeSession)}
+                                  onClick={() => handleQuickPlay(world)}
+                                  title={t("worldsQuickPlay")}
+                                  aria-label={t("worldsQuickPlay")}
+                                  className="w-8 h-8 rounded-lg btn-play flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
+                                >
+                                  <Play className="w-3.5 h-3.5 fill-current" />
+                                </button>
+                                {renderWorldMenuButton(world)}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                </div>
+                  {menuPortal}
+                </>
               );
-            })}
-          </div>
+            }
+
+            // Redesigned borderless soft tiles
+            return (
+              <div
+                data-smooth-reflow="grid"
+                className="grid grid-cols-1 @[580px]:grid-cols-2 @[1040px]:grid-cols-3 gap-2.5 pb-2"
+              >
+                {filtered.map((world) => {
+                  const mode = getWorldModeMeta(world, t);
+                  const isBackingUp = backingUpFolder === world.folderName;
+                  const seedCopied = copiedSeedFolder === world.folderName;
+
+                  return (
+                    <div
+                      key={world.folderName}
+                      className="@container group rounded-2xl bg-ink/[0.032] hover:bg-ink/[0.055] p-3.5 flex flex-col justify-between gap-3 transition-colors"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <WorldThumb world={world} sizeClass="w-14 h-14" isHardcore={mode.isHardcore} />
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-[14px] font-semibold tracking-tight text-(color:--text-primary) truncate leading-snug">
+                            {world.displayName}
+                          </h3>
+                          <div className="mt-1 flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11.5px] text-(color:--text-muted) tabular-nums">
+                            <span className={`inline-flex items-center gap-1.5 font-medium ${mode.textClass}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${mode.dotClass}`} />
+                              <span>{mode.label}</span>
+                            </span>
+                            {world.versionName && <span>{world.versionName}</span>}
+                            <span>{formatFileSize(world.sizeBytes)}</span>
+                          </div>
+                          {(world.lastPlayedMs || world.datapackCount > 0) && (
+                            <div className="mt-0.5 flex items-center flex-wrap gap-x-2 text-[11px] text-(color:--text-muted)/75 tabular-nums">
+                              {world.lastPlayedMs && (
+                                <span>{formatRelativeDate(new Date(world.lastPlayedMs).toISOString(), lang)}</span>
+                              )}
+                              {world.datapackCount > 0 && (
+                                <span className="inline-flex items-center gap-1">
+                                  <Layers className="w-2.5 h-2.5 opacity-70" />
+                                  {world.datapackCount}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          disabled={Boolean(activeSession)}
+                          onClick={() => handleQuickPlay(world)}
+                          className="h-8 px-3 rounded-lg btn-play text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                          <span>{t("worldsQuickPlay")}</span>
+                        </button>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={Boolean(backingUpFolder)}
+                            onClick={() => void handleBackupWorld(world)}
+                            title={t("worldsBackup")}
+                            aria-label={t("worldsBackup")}
+                            className="w-8 h-8 rounded-lg bg-ink/[0.045] hover:bg-ink/[0.09] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45"
+                          >
+                            {isBackingUp ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Archive className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+
+                          {world.seed && (
+                            <button
+                              type="button"
+                              onClick={() => void handleCopySeed(world)}
+                              title={`${t("worldsCopySeed")}: ${world.seed}`}
+                              aria-label={t("worldsCopySeed")}
+                              className="w-8 h-8 rounded-lg bg-ink/[0.045] hover:bg-ink/[0.09] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
+                            >
+                              {seedCopied ? (
+                                <Check className="w-3.5 h-3.5 text-tone-success" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void riftApi.openFolder(
+                                `${instance.path}/saves/${world.folderName}`
+                              )
+                            }
+                            title={t("worldsOpenFolder")}
+                            aria-label={t("worldsOpenFolder")}
+                            className="w-8 h-8 rounded-lg bg-ink/[0.045] hover:bg-ink/[0.09] text-(color:--text-muted) hover:text-(color:--text-primary) flex items-center justify-center transition-colors cursor-pointer"
+                          >
+                            <FolderOpen className="w-3.5 h-3.5" />
+                          </button>
+
+                          <ConfirmMorphIconButton
+                            onConfirm={() => deleteMutation.mutate(world.folderName)}
+                            disabled={deleteMutation.isPending}
+                            title={t("worldsDeleteTitle")}
+                            confirmTitle={t("worldsDeleteConfirm")}
+                            icon={<Trash2 className="w-3.5 h-3.5" />}
+                            sizeClass="w-8 h-8 rounded-lg"
+                            className="bg-ink/[0.045] hover:bg-red-500/12 text-(color:--text-muted)/75 hover:text-tone-danger-icon"
+                            confirmClassName="bg-red-500/20 border border-red-500/45 text-tone-danger-strong hover:bg-red-500/30 scale-[1.04]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()
         )}
       </ScrollArea>
     </div>

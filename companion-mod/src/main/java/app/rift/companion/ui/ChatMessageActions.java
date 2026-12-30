@@ -105,26 +105,28 @@ final class ChatMessageActions {
 
     private static void renderTrigger(HubContext ctx, GuiGraphicsExtractor g, Target target, Box trigger,
                                       boolean expanded, int mx, int my) {
+        RiftTheme t = ctx.theme();
         ctx.chatMessageHover = new Hover(target.message().id(), expanded);
         boolean hovered = trigger.contains(mx, my);
-        RiftUiTextures.drawPanel(g, trigger.x(), trigger.y(), BUTTON_SIZE, BUTTON_SIZE,
-                expanded || hovered ? RiftUiTextures.BG_SELECTED : RiftUiTextures.BG_ELEVATED,
-                RiftUiTextures.BORDER_DEFAULT);
+        RiftUiTextures.drawRoundedPanel(g, trigger.x(), trigger.y(), BUTTON_SIZE, BUTTON_SIZE, 1,
+                expanded || hovered ? t.bgSelected() : t.bgElevated(),
+                t.borderMenu());
         RiftIcons.drawCentered(g, RiftIcons.Icon.MORE, trigger.x(), trigger.y(), BUTTON_SIZE, BUTTON_SIZE, ICON_SIZE,
-                expanded || hovered ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_MUTED);
+                expanded || hovered ? t.textPrimary() : t.textMuted());
         ctx.dynamicHitRects.add(new HubContext.HitRect(trigger.x(), trigger.y(), BUTTON_SIZE, BUTTON_SIZE,
                 () -> ctx.chatMessageHover = new Hover(target.message().id(), true)));
     }
 
     private static void renderToolbar(HubContext ctx, GuiGraphicsExtractor g, Box toolbar,
                                       List<Action> actions, int mx, int my) {
-        RiftUiTextures.drawPanel(g, toolbar.x(), toolbar.y(), toolbar.width(), toolbar.height(),
-                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
+        RiftTheme t = ctx.theme();
+        RiftUiTextures.drawRoundedPanel(g, toolbar.x(), toolbar.y(), toolbar.width(), toolbar.height(), 1,
+                t.bgElevated(), t.borderMenu());
 
         int x = toolbar.x();
         for (Action action : actions) {
             boolean hovered = ctx.isInRect(mx, my, x, toolbar.y(), BUTTON_SIZE, BUTTON_SIZE);
-            drawItemBackground(g, action, x, toolbar.y(), BUTTON_SIZE, BUTTON_SIZE, hovered);
+            drawItemBackground(ctx, g, action, x, toolbar.y(), BUTTON_SIZE, BUTTON_SIZE, hovered);
             RiftIcons.drawCentered(g, action.icon(), x, toolbar.y(), BUTTON_SIZE, BUTTON_SIZE, ICON_SIZE,
                     actionColor(ctx, action, hovered));
             if (hovered) ctx.pendingTooltip = Component.translatable(action.labelKey());
@@ -176,16 +178,14 @@ final class ChatMessageActions {
         int y = menu.y() + ctx.popoverH <= bottom ? menu.y() : menu.y() - ctx.popoverH;
         ctx.popoverY = Math.clamp(y, ctx.islandY + MENU_PADDING, bottom - ctx.popoverH);
 
-        RiftUiTextures.drawWindowShadow(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
-        RiftUiTextures.drawPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH,
-                RiftUiTextures.BG_ELEVATED, RiftUiTextures.BORDER_DEFAULT);
+        RiftUiTextures.drawMenuPanel(g, ctx.popoverX, ctx.popoverY, ctx.popoverW, ctx.popoverH);
 
         int rowX = ctx.popoverX + MENU_PADDING;
         int rowY = ctx.popoverY + MENU_PADDING;
         int rowWidth = ctx.popoverW - 2 * MENU_PADDING;
         for (Action action : actions) {
             boolean hovered = ctx.isInRect(mx, my, rowX, rowY, rowWidth, MENU_ROW_HEIGHT);
-            drawItemBackground(g, action, rowX, rowY, rowWidth, MENU_ROW_HEIGHT, hovered);
+            drawItemBackground(ctx, g, action, rowX, rowY, rowWidth, MENU_ROW_HEIGHT, hovered);
             int color = actionColor(ctx, action, hovered);
             RiftIcons.drawCentered(g, action.icon(), rowX + 3, rowY, MENU_ROW_HEIGHT, MENU_ROW_HEIGHT, ICON_SIZE, color);
             String label = Component.translatable(action.labelKey()).getString();
@@ -197,19 +197,23 @@ final class ChatMessageActions {
         }
     }
 
-    private static void drawItemBackground(GuiGraphicsExtractor g, Action action,
+    private static void drawItemBackground(HubContext ctx, GuiGraphicsExtractor g, Action action,
                                            int x, int y, int width, int height, boolean hovered) {
-        if (action.danger() && hovered) {
-            RiftUiTextures.drawRect(g, x, y, width, height, RiftUiTextures.withAlpha(RiftUiTextures.COLOR_DANGER, 0x55));
+        RiftTheme t = ctx.theme();
+        if (action.danger() && action.active()) {
+            RiftUiTextures.drawRoundedRect(g, x, y, width, height, 1, t.danger());
+        } else if (action.danger() && hovered) {
+            RiftUiTextures.drawRoundedRect(g, x, y, width, height, 1, RiftUiTextures.withAlpha(t.toneDangerIcon(), 0x24));
         } else if (hovered || action.active()) {
-            RiftUiTextures.drawRect(g, x, y, width, height, RiftUiTextures.BG_SELECTED);
+            RiftUiTextures.drawRoundedRect(g, x, y, width, height, 1, t.inkHover());
         }
     }
 
     private static int actionColor(HubContext ctx, Action action, boolean hovered) {
-        if (action.danger()) return RiftUiTextures.COLOR_DND;
-        if (action.active()) return ctx.state.getAccentArgb();
-        return hovered ? RiftUiTextures.TEXT_PRIMARY : RiftUiTextures.TEXT_SECONDARY;
+        RiftTheme t = ctx.theme();
+        if (action.danger()) return action.active() ? t.onDanger() : t.toneDangerIcon();
+        if (action.active()) return t.textPrimary();
+        return hovered ? t.textPrimary() : t.textSecondary();
     }
 
     private static List<Action> actionsFor(HubContext ctx, Target target, int anchorX, int anchorY) {
@@ -241,7 +245,7 @@ final class ChatMessageActions {
             String key = "del_msg:" + id;
             boolean armed = ctx.isMorphArmed(key);
             actions.add(new Action(armed ? RiftIcons.Icon.CHECK : RiftIcons.Icon.TRASH,
-                    armed ? CONFIRM_DELETE : "riftcompanion.chats.delete", false, true, () -> {
+                    armed ? CONFIRM_DELETE : "riftcompanion.chats.delete", armed, true, () -> {
                 if (ctx.requireConnected()) {
                     ctx.triggerMorphOrRun(key, () -> {
                         ctx.closePopovers();

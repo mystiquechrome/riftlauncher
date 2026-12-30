@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Camera, RefreshCw, Star } from "@/shared/ui/icons";
+import { Camera, Star } from "@/shared/ui/icons";
 import { riftApi } from "@/shared/api/rift";
 import { formatFileSize } from "@/shared/i18n";
 import type { Instance } from "@/shared/types";
@@ -9,8 +9,6 @@ import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
 import { ScrollArea } from "@/shared/ui/ScrollArea";
 import {
   SidebarFooter,
-  SidebarHeader,
-  SidebarIconButton,
   SidebarSectionLabel,
   SidebarShell,
 } from "@/shared/ui/SidebarPrimitives";
@@ -25,11 +23,7 @@ export function ScreenshotsSidebar({ instances }: ScreenshotsSidebarProps) {
   const screenshotsFilter = useLauncherStore((s) => s.screenshotsFilter);
   const setScreenshotsFilter = useLauncherStore((s) => s.setScreenshotsFilter);
 
-  const {
-    data: screenshots = [],
-    isFetching,
-    refetch,
-  } = useQuery({
+  const { data: screenshots = [] } = useQuery({
     queryKey: ["all-screenshots"],
     queryFn: riftApi.listAllScreenshots,
     staleTime: 1000 * 30,
@@ -94,24 +88,6 @@ export function ScreenshotsSidebar({ instances }: ScreenshotsSidebarProps) {
 
   return (
     <SidebarShell>
-      {/* Header */}
-      <SidebarHeader
-        title={t("screenshotsHeading")}
-        count={screenshots.length > 0 ? screenshots.length : undefined}
-        actions={
-          <SidebarIconButton
-            onClick={() => void refetch()}
-            disabled={isFetching}
-            title={t("refresh")}
-            aria-label={t("refresh")}
-          >
-            <RefreshCw
-              className={`w-3 h-3 ${isFetching ? "animate-spin" : ""}`}
-            />
-          </SidebarIconButton>
-        }
-      />
-
       {/* Primary filters */}
       <div className="space-y-1 shrink-0">
         <button
@@ -174,10 +150,11 @@ export function ScreenshotsSidebar({ instances }: ScreenshotsSidebarProps) {
           />
 
           <ScrollArea
-            className="flex-1 min-h-0"
-            viewportClassName="pr-0.5"
+            className="flex-1 min-h-0 -mr-1.5"
+            viewportClassName="pr-1.5"
             contentClassName="gap-1 pb-1"
-            trackInset={4}
+            trackInsetTop={4}
+            trackInsetBottom={10}
             fadeEdges
           >
             {instanceGroups.map((group) => {

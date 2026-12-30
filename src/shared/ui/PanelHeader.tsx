@@ -10,6 +10,9 @@ interface PanelHeaderProps {
   title: ReactNode;
   titleBadge?: ReactNode;
   subtitle?: ReactNode;
+  /** Optional key + motion direction applied only to the identity slot (leading/title/subtitle). */
+  identityKey?: string | number;
+  identityMotion?: string;
   center?: ReactNode;
   actions?: ReactNode;
   bottom?: ReactNode;
@@ -28,6 +31,8 @@ export function PanelHeader({
   title,
   titleBadge,
   subtitle,
+  identityKey,
+  identityMotion,
   center,
   actions,
   bottom,
@@ -57,6 +62,19 @@ export function PanelHeader({
     </>
   );
 
+  const identityInner =
+    identityKey !== undefined ? (
+      <div
+        key={identityKey}
+        data-view-motion={identityMotion}
+        className="flex items-center gap-3 min-w-0 flex-1"
+      >
+        {identityContent}
+      </div>
+    ) : (
+      identityContent
+    );
+
   const smoothXlSlot = Boolean(center && bottom && bottomClassName.trim() === "@xl:hidden");
 
   return (
@@ -83,10 +101,10 @@ export function PanelHeader({
               aria-label={identityTitle}
               className="group flex items-center gap-3 min-w-0 flex-1 text-left transition-opacity active:opacity-75 cursor-pointer"
             >
-              {identityContent}
+              {identityInner}
             </button>
           ) : (
-            identityContent
+            identityInner
           )}
         </div>
 

@@ -1,11 +1,13 @@
+import { prefersReducedMotion } from "@/shared/motion";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { MagnifierIcon } from "@solar-icons/react/linear/magnifier";
 import { useSocialStore } from "@/features/players/socialStore";
+import { parseRiftPostLink } from "@/features/players/socialText";
 import { isTauriRuntime, riftApi } from "@/shared/api/rift";
 import { MC_KEYBINDS_CATALOG, MC_OPTIONS_CATALOG } from "@/shared/mcOptionsCatalog";
 import type { Account, InstalledMod, Instance } from "@/shared/types";
-import { Box, Camera, FolderOpen, MessageCircle, Minus, Play, Plus, Settings, Shirt, SlidersHorizontal, User, Users } from "@/shared/ui/icons";
+import { Box, Camera, Feed, FolderOpen, MessageCircle, Minus, Play, Plus, Settings, Shirt, SlidersHorizontal, User, Users } from "@/shared/ui/icons";
 import { InstanceAvatar } from "@/shared/ui/InstanceAvatar";
 import {
   clampUiScale,
@@ -22,7 +24,7 @@ import { launchInstanceSession } from "./launch";
 import { useLauncherStore, useT } from "./store";
 
 const HOVER_OPEN_MS = 40;
-const HOVER_CLOSE_MS = 120;
+const HOVER_CLOSE_MS = 85;
 const ZOOM_TICKS = (() => {
   const stops: number[] = [];
   const count = Math.round((MAX_UI_SCALE - MIN_UI_SCALE) / UI_SCALE_STEP);
@@ -32,11 +34,6 @@ const ZOOM_TICKS = (() => {
   }
   return stops;
 })();
-
-function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" &&
-    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-}
 
 function ScaleOdometer({ value, label }: { value: number; label: string }) {
   const prevScaleRef = useRef(value);
@@ -64,21 +61,21 @@ function ScaleOdometer({ value, label }: { value: number; label: string }) {
     const exitTo = roll.dir > 0 ? -8 : 8;
     const outAnim = outEl?.animate(
       [
-        { transform: "translate3d(0, 0, 0)", opacity: 1, filter: "blur(0px)" },
-        { transform: `translate3d(0, ${exitTo}px, 0)`, opacity: 0, filter: "blur(1.5px)" },
+        { transform: "translate3d(0, 0, 0)", opacity: 1 },
+        { transform: `translate3d(0, ${exitTo}px, 0)`, opacity: 0 },
       ],
-      { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
+      { duration: 120, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
     );
     const inAnim = inEl?.animate(
       [
-        { transform: `translate3d(0, ${enterFrom}px, 0)`, opacity: 0, filter: "blur(1.5px)" },
-        { transform: "translate3d(0, 0, 0)", opacity: 1, filter: "blur(0px)" },
+        { transform: `translate3d(0, ${enterFrom}px, 0)`, opacity: 0 },
+        { transform: "translate3d(0, 0, 0)", opacity: 1 },
       ],
-      { duration: 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+      { duration: 155, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
     );
-    if (outAnim) {
+    if (inAnim) {
       const seq = roll.seq;
-      outAnim.onfinish = () => {
+      inAnim.onfinish = () => {
         setRoll((curr) => (curr && curr.seq === seq ? null : curr));
       };
     }
@@ -105,7 +102,7 @@ function ScaleOdometer({ value, label }: { value: number; label: string }) {
 const settings = [
   "defaultMemory", "concurrentDownloads", "hideOnLaunch", "languageLabel",
   "themeLabel", "windowTransparencyLabel", "uiScaleLabel", "javaManagerTitle",
-  "javaPathGlobal", "storageTitle", "cfApiKeySettingsTitle",
+  "javaPathGlobal", "storageTitle",
 ] as const;
 const gameSettings = [...MC_OPTIONS_CATALOG, ...MC_KEYBINDS_CATALOG];
 const loaders = { fabric: "Fabric", forge: "Forge", neoforge: "NeoForge", quilt: "Quilt", vanilla: "Vanilla" };
@@ -521,10 +518,25 @@ export function TitlebarSearch({
     }
     action("game", t("mcSettingsTitle"), <SlidersHorizontal />, store.openGameSettings);
     if (query) {
+      const deepPostId = parseRiftPostLink(value);
+      if (deepPostId) {
+        results.push({
+          id: "deeplink/post/" + deepPostId,
+          group: t("navFeed"),
+          icon: <Feed />,
+          title: t("feedTitle"),
+          hint: deepPostId,
+          run: () => {
+            store.setPanelMode("feed");
+            store.setFeedPostId(deepPostId);
+          },
+        });
+      }
       action("settings", t("settings"), <Settings />, () => store.setPanelMode("profile_settings"));
       action("skins", t("navSkins"), <Shirt />, () => store.setPanelMode("skins"));
       action("screenshots", t("navScreenshots"), <Camera />, () => store.setPanelMode("screenshots"));
       action("players", t("navPlayers"), <Users />, () => store.setPanelMode("players"));
+      action("feed", t("navFeed"), <Feed />, () => store.setPanelMode("feed"));
       for (const player of players) {
         if (!matches(player.username)) continue;
         const show = (chat: boolean) => {
@@ -716,7 +728,6 @@ export function TitlebarSearch({
       className="titlebar-search"
       data-titlebar-tool="search"
       data-open={open}
-      data-hovered={hovered}
       data-expanded={expanded}
       data-zoom={showZoom}
       data-dragging={dragging}
@@ -787,7 +798,6 @@ export function TitlebarSearch({
           <span className="titlebar-glow" aria-hidden="true" />
           <div className="titlebar-shell">
             <span className="titlebar-zoom-rail" aria-hidden="true" />
-            <span className="titlebar-hairline" aria-hidden="true" />
             <span className="titlebar-rainbow" aria-hidden="true" />
             <span className="titlebar-surface" aria-hidden="true" />
             <label className="titlebar-field">

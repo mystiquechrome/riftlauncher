@@ -177,7 +177,7 @@ class BlockbenchCoreTest {
     @Test
     void allBuiltInPresetsCompileWithValidPngsAndGeometry() {
         List<WardrobeAsset> presets = BuiltInPresets.loadAll();
-        assertEquals(6, presets.size());
+        assertEquals(7, presets.size());
 
         PlayerSnapshot snap = PlayerSnapshot.preview(1.25, "idle", false);
         for (WardrobeAsset asset : presets) {
@@ -206,7 +206,7 @@ class BlockbenchCoreTest {
         assertTrue(Files.isDirectory(storage.modelsDir()));
         assertTrue(Files.isDirectory(storage.cosmeticsDir()));
         assertEquals(2, storage.getModels().size());
-        assertEquals(4, storage.getCosmetics().size());
+        assertEquals(5, storage.getCosmetics().size());
 
         // Drop a custom cosmetic .bbmodel + sidecar meta into cosmetics/
         String customHat = """
@@ -225,7 +225,7 @@ class BlockbenchCoreTest {
         Files.writeString(hatFile, customHat, StandardCharsets.UTF_8);
 
         storage.reloadNow();
-        assertEquals(5, storage.getCosmetics().size());
+        assertEquals(6, storage.getCosmetics().size());
         WardrobeAsset loadedHat = storage.getCosmetics().stream()
                 .filter(a -> "Top Hat".equals(a.displayName()))
                 .findFirst()

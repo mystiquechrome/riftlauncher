@@ -25,7 +25,7 @@ export function ContentEmptyState({
   secondaryAction,
 }: ContentEmptyStateProps) {
   return (
-    <div className="flex-1 min-h-[180px] flex flex-col items-center justify-center text-center px-6 py-8 view-enter">
+    <div className="flex-1 min-h-[180px] flex flex-col items-center justify-center text-center px-6 py-8">
       <div className="text-(color:--text-muted)/55 mb-2.5 flex items-center justify-center">
         {icon}
       </div>

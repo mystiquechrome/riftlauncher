@@ -1,10 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent,
 } from "react";
+import { DIALOG_EXIT_MS, prefersReducedMotion } from "@/shared/motion";
 import { createPortal } from "react-dom";
 import { useT } from "@/app/store";
 import { getCssZoomFactor } from "@/shared/zoom";
@@ -22,7 +24,6 @@ import {
   type WallPostText,
 } from "@/features/players/wallPostText";
 
-const EXIT_DURATION_MS = 215;
 
 const EMOJI_PICKER_LIST = [
   "😀", "😂", "😅", "😍", "😎", "🤔", "😢", "😡",
@@ -30,7 +31,7 @@ const EMOJI_PICKER_LIST = [
   "⚔️", "⛏️", "💎", "🛡️", "🏹", "🧱", "🌲", "📦",
 ];
 
-type ComposerPhase = "closed" | "entering" | "open" | "closing" | "publishing";
+type ComposerPhase = "closed" | "open" | "closing" | "publishing";
 
 interface InstanceDescriptionComposerProps {
   open: boolean;
@@ -38,13 +39,6 @@ interface InstanceDescriptionComposerProps {
   instanceName: string;
   onClose: () => void;
   onSave: (next: WallPostText) => void;
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
 }
 
 function ListBulletsIcon() {
@@ -173,22 +167,12 @@ export function InstanceDescriptionComposer({
   const caretScrollRafRef = useRef<number | null>(null);
   const closingReasonRef = useRef<"cancel" | "save">("cancel");
   const exitTimerRef = useRef<number | null>(null);
-  const enterRaf1Ref = useRef<number | null>(null);
-  const enterRaf2Ref = useRef<number | null>(null);
   const initialSnapshotRef = useRef<WallPostText>(normalizeDescriptionValue(value));
 
   const cancelTimers = useCallback(() => {
     if (exitTimerRef.current !== null) {
       window.clearTimeout(exitTimerRef.current);
       exitTimerRef.current = null;
-    }
-    if (enterRaf1Ref.current !== null) {
-      window.cancelAnimationFrame(enterRaf1Ref.current);
-      enterRaf1Ref.current = null;
-    }
-    if (enterRaf2Ref.current !== null) {
-      window.cancelAnimationFrame(enterRaf2Ref.current);
-      enterRaf2Ref.current = null;
     }
     if (caretScrollRafRef.current !== null) {
       window.cancelAnimationFrame(caretScrollRafRef.current);
@@ -198,8 +182,7 @@ export function InstanceDescriptionComposer({
 
   useEffect(() => () => cancelTimers(), [cancelTimers]);
 
-  // Drive silky mount / open / exit transitions matching WallPostComposer
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open) {
       cancelTimers();
       const snapshot = normalizeDescriptionValue(value);
@@ -210,24 +193,7 @@ export function InstanceDescriptionComposer({
       setFormatState(EMPTY_WALL_FORMAT_STATE);
       closingReasonRef.current = "cancel";
 
-      if (prefersReducedMotion()) {
-        setPhase("open");
-        enterRaf1Ref.current = window.requestAnimationFrame(() => {
-          enterRaf1Ref.current = null;
-          editorRef.current?.focusEnd();
-        });
-        return;
-      }
-
-      setPhase("entering");
-      enterRaf1Ref.current = window.requestAnimationFrame(() => {
-        enterRaf1Ref.current = null;
-        editorRef.current?.focusEnd();
-        enterRaf2Ref.current = window.requestAnimationFrame(() => {
-          enterRaf2Ref.current = null;
-          setPhase("open");
-        });
-      });
+      setPhase("open");
       return;
     }
 
@@ -238,12 +204,16 @@ export function InstanceDescriptionComposer({
     });
   }, [open, cancelTimers]);
 
+  useLayoutEffect(() => {
+    if (phase === "open") editorRef.current?.focusEnd();
+  }, [phase]);
+
   useEffect(() => {
     if (phase !== "closing" && phase !== "publishing") return;
     if (exitTimerRef.current !== null) {
       window.clearTimeout(exitTimerRef.current);
     }
-    const delay = prefersReducedMotion() ? 0 : EXIT_DURATION_MS;
+    const delay = prefersReducedMotion() ? 0 : DIALOG_EXIT_MS;
     exitTimerRef.current = window.setTimeout(() => {
       exitTimerRef.current = null;
       closingReasonRef.current = "cancel";

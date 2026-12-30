@@ -1,4 +1,9 @@
-import type { ComponentProps, DragEventHandler, ReactNode } from "react";
+import type {
+  ComponentProps,
+  DragEventHandler,
+  PointerEventHandler,
+  ReactNode,
+} from "react";
 import { Search, X } from "@/shared/ui/icons";
 
 interface SidebarShellProps {
@@ -7,22 +12,31 @@ interface SidebarShellProps {
   onDragOver?: DragEventHandler<HTMLElement>;
   onDragLeave?: DragEventHandler<HTMLElement>;
   onDrop?: DragEventHandler<HTMLElement>;
+  onPointerEnter?: PointerEventHandler<HTMLElement>;
+  onPointerMove?: PointerEventHandler<HTMLElement>;
+  onPointerLeave?: PointerEventHandler<HTMLElement>;
 }
 
-/** Outer floating island wrapper shared by every navigation sidebar. */
+/** Inner layout container shared by every navigation sidebar (surface lives on the persistent island in App.tsx). */
 export function SidebarShell({
   children,
   className = "",
   onDragOver,
   onDragLeave,
   onDrop,
+  onPointerEnter,
+  onPointerMove,
+  onPointerLeave,
 }: SidebarShellProps) {
   return (
     <aside
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
-      className={`w-full h-full rounded-2xl bg-(--bg-panel) panel-surface flex flex-col p-2.5 select-none overflow-hidden ${className}`}
+      onPointerEnter={onPointerEnter}
+      onPointerMove={onPointerMove}
+      onPointerLeave={onPointerLeave}
+      className={`w-full h-full flex flex-col p-2.5 select-none overflow-hidden ${className}`}
     >
       {children}
     </aside>
@@ -71,13 +85,13 @@ interface SidebarIconButtonProps extends ComponentProps<"button"> {
 }
 
 const TONE_CLASS: Record<SidebarIconTone, string> = {
-  none: "bg-(--bg-control) border-(--border-subtle) text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-(--bg-selected) hover:border-(--border-default)",
-  selected: "bg-(--bg-selected) border-(--border-default) text-(color:--text-primary)",
-  accent: "bg-accent/15 border-accent/35 text-accent-text",
-  amber: "bg-amber-500/15 border-amber-500/30 text-tone-warn",
+  none: "bg-transparent text-(color:--text-muted) hover:text-(color:--text-primary) hover:bg-ink/[0.06]",
+  selected: "bg-(--bg-selected) text-(color:--text-primary)",
+  accent: "bg-accent/15 text-accent-text",
+  amber: "bg-amber-500/15 text-tone-warn",
 };
 
-/** Compact 24x24 bordered icon button used in sidebar headers. */
+/** Compact 24x24 borderless icon button used in sidebar headers. */
 export function SidebarIconButton({
   activeTone = "none",
   className = "",
@@ -88,7 +102,7 @@ export function SidebarIconButton({
     <button
       type={type}
       {...props}
-      className={`w-6 h-6 rounded-lg border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none ${TONE_CLASS[activeTone]} ${className}`}
+      className={`w-6 h-6 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none ${TONE_CLASS[activeTone]} ${className}`}
     />
   );
 }
@@ -165,10 +179,10 @@ interface SidebarFooterProps {
   className?: string;
 }
 
-/** Bottom divider-separated footer area inside sidebars. */
+/** Bottom footer area inside sidebars. */
 export function SidebarFooter({ children, className = "" }: SidebarFooterProps) {
   return (
-    <div className={`mt-2 pt-2 border-t border-(--border-subtle) shrink-0 ${className}`}>
+    <div className={`mt-2 pt-2 shrink-0 ${className}`}>
       {children}
     </div>
   );

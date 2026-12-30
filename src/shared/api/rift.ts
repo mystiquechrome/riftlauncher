@@ -26,7 +26,6 @@ import type {
   ContentPackKind,
   CrashDiagnosis,
   CreateInstanceInput,
-  CurseForgeApiKeyStatus,
   DataDirChangeResult,
   DataDirInfo,
   ExportMrpackInput,
@@ -2329,39 +2328,6 @@ export const riftApi = {
     });
   },
 
-  async getCurseForgeApiKeyStatus(): Promise<CurseForgeApiKeyStatus> {
-    if (!isTauriRuntime()) {
-      const saved = window.localStorage.getItem("rift_preview_cf_key")?.trim();
-      return {
-        configured: Boolean(saved),
-        source: saved ? "saved" : "none",
-        hasSavedKey: Boolean(saved),
-      };
-    }
-    return invoke<CurseForgeApiKeyStatus>("curseforge_get_api_key_status");
-  },
-
-  async saveCurseForgeApiKey(
-    apiKey: string | null
-  ): Promise<CurseForgeApiKeyStatus> {
-    if (!isTauriRuntime()) {
-      const trimmed = apiKey?.trim() || "";
-      if (trimmed) {
-        window.localStorage.setItem("rift_preview_cf_key", trimmed);
-      } else {
-        window.localStorage.removeItem("rift_preview_cf_key");
-      }
-      return {
-        configured: Boolean(trimmed),
-        source: trimmed ? "saved" : "none",
-        hasSavedKey: Boolean(trimmed),
-      };
-    }
-    return invoke<CurseForgeApiKeyStatus>("curseforge_save_api_key", {
-      apiKey: apiKey?.trim() || null,
-    });
-  },
-
   async searchCurseForgeMods(
     params: ModrinthSearchParams
   ): Promise<ModrinthSearchResult> {
@@ -3428,4 +3394,116 @@ export const riftApi = {
       Array<{ dataUrl: string; fileName: string; mimeType: string }>
     >("read_clipboard_images");
   },
+
+  async asrGetStatus(): Promise<AsrStatus> {
+    if (!isTauriRuntime()) {
+      return {
+        installed: false,
+        downloading: false,
+        downloadSizeBytes: 39_215_792,
+        installedSizeBytes: 0,
+        languages: ["ru", "en", "uk"],
+        modelDir: "",
+      };
+    }
+    return invoke<AsrStatus>("asr_get_status");
+  },
+
+  async asrDownloadModels(): Promise<AsrStatus> {
+    if (!isTauriRuntime()) {
+      throw new Error("TinyASR доступен только в приложении Rift");
+    }
+    return invoke<AsrStatus>("asr_download_models");
+  },
+
+  async asrDeleteModels(): Promise<AsrStatus> {
+    if (!isTauriRuntime()) {
+      return this.asrGetStatus();
+    }
+    return invoke<AsrStatus>("asr_delete_models");
+  },
+
+  async asrTranscribePcm(
+    samples: Float32Array,
+    lang?: string | null,
+    fallbackLang?: string | null
+  ): Promise<AsrTranscriptionResult> {
+    if (!isTauriRuntime()) {
+      throw new Error("TinyASR доступен только в приложении Rift");
+    }
+    const bytes = new Uint8Array(
+      samples.buffer,
+      samples.byteOffset,
+      samples.byteLength
+    );
+    const headers: Record<string, string> = {};
+    if (lang) headers["x-asr-lang"] = lang;
+    if (fallbackLang) headers["x-asr-fallback-lang"] = fallbackLang;
+    return invoke<AsrTranscriptionResult>("asr_transcribe_pcm_raw", bytes, {
+      headers,
+    });
+  },
+
+  async asrStreamStart(
+    lang?: string | null,
+    fallbackLang?: string | null,
+    contextTexts?: string[]
+  ): Promise<string> {
+    if (!isTauriRuntime()) {
+      throw new Error("TinyASR доступен только в приложении Rift");
+    }
+    return invoke<string>("asr_stream_start", {
+      lang: lang ?? null,
+      fallbackLang: fallbackLang ?? null,
+      contextTexts: contextTexts && contextTexts.length > 0 ? contextTexts : null,
+    });
+  },
+
+  async asrStreamPush(samples: Float32Array): Promise<AsrStreamUpdate> {
+    const bytes = new Uint8Array(
+      samples.buffer,
+      samples.byteOffset,
+      samples.byteLength
+    );
+    return invoke<AsrStreamUpdate>("asr_stream_push_raw", bytes);
+  },
+
+  async asrStreamFinish(): Promise<AsrTranscriptionResult> {
+    return invoke<AsrTranscriptionResult>("asr_stream_finish");
+  },
+
+  async asrStreamCancel(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke<void>("asr_stream_cancel").catch(() => {});
+  },
 };
+
+export interface AsrStatus {
+  installed: boolean;
+  downloading: boolean;
+  downloadSizeBytes: number;
+  installedSizeBytes: number;
+  languages: string[];
+  modelDir: string;
+}
+
+export interface AsrDownloadProgress {
+  phase: "downloading" | "extracting" | "done" | "error";
+  fileName: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+}
+
+export interface AsrTranscriptionResult {
+  text: string;
+  language: string;
+  durationSec: number;
+}
+
+export interface AsrStreamUpdate {
+  committed: string;
+  partial: string;
+  text: string;
+  language: string;
+}

@@ -18,7 +18,7 @@ public record AvatarManifest(
         String author,
         String description,
         String kind,            // "avatar" | "cosmetic" | "" (auto)
-        String slot,            // "hat" | "ears" | "face" | "back" | "wings" | "tail" | "shoulder" | "aura" | "other"
+        String slot,            // "hat" | "ears" | "face" | "back" | "wings" | "tail" | "shoulder" | "pet" | "aura" | "other"
         String attachBone,      // optional explicit VanillaBone override
         boolean localOrigin,    // false = standard Blockbench player coords (feet=0, neck=24); true = local bone coords (0,0,0)
         float scale,
@@ -28,13 +28,46 @@ public record AvatarManifest(
         int tintArgb,
         VanillaPartMask hideVanilla,
         boolean hasExplicitHideVanilla,
-        boolean firstPersonArm
+        boolean firstPersonArm,
+        AnimationGraph animationGraph,
+        String wasmScriptPath
 ) {
+    /** Backward-compatible constructor without animationGraph / wasmScriptPath. */
+    public AvatarManifest(
+            String name,
+            String author,
+            String description,
+            String kind,
+            String slot,
+            String attachBone,
+            boolean localOrigin,
+            float scale,
+            float offsetX,
+            float offsetY,
+            float offsetZ,
+            int tintArgb,
+            VanillaPartMask hideVanilla,
+            boolean hasExplicitHideVanilla,
+            boolean firstPersonArm
+    ) {
+        this(
+                name, author, description, kind, slot, attachBone, localOrigin,
+                scale, offsetX, offsetY, offsetZ, tintArgb,
+                hideVanilla, hasExplicitHideVanilla, firstPersonArm,
+                AnimationGraph.EMPTY, ""
+        );
+    }
+
     public static final AvatarManifest EMPTY = new AvatarManifest(
             "", "", "", "", "other", "", false,
             1.0F, 0.0F, 0.0F, 0.0F, 0xFFFFFFFF,
-            VanillaPartMask.NONE, false, true
+            VanillaPartMask.NONE, false, true,
+            AnimationGraph.EMPTY, ""
     );
+
+    public boolean hasWasmScript() {
+        return wasmScriptPath != null && !wasmScriptPath.isBlank();
+    }
 
     public VanillaBone resolveDefaultBone(WardrobeAsset.Kind resolvedKind) {
         if (attachBone != null && !attachBone.isBlank()) {
@@ -81,9 +114,13 @@ public record AvatarManifest(
                 }
             }
 
+            AnimationGraph graph = AnimationGraph.parseJson(obj);
+            String wasmScript = str(obj, "script", str(obj, "wasm_script", str(obj, "wasmScript", ""))).trim();
+
             return new AvatarManifest(
                     name, author, description, kind, slot, attachBone, localOrigin,
-                    scale, off[0], off[1], off[2], tint, mask, hasHide, fpArm
+                    scale, off[0], off[1], off[2], tint, mask, hasHide, fpArm,
+                    graph, wasmScript
             );
         } catch (Throwable ignored) {
             return EMPTY;

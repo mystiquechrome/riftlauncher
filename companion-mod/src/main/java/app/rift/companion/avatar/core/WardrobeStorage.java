@@ -9,8 +9,10 @@ import com.google.gson.JsonParser;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -76,6 +78,7 @@ public final class WardrobeStorage {
     private final List<SavedLook> savedLooks = Collections.synchronizedList(new ArrayList<>());
 
     private final CopyOnWriteArrayList<Consumer<String>> reloadListeners = new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<Runnable> loadoutListeners = new CopyOnWriteArrayList<>();
 
     public WardrobeStorage(Path rootDir) {
         this.rootDir = rootDir;
@@ -96,6 +99,23 @@ public final class WardrobeStorage {
 
     public void removeReloadListener(Consumer<String> listener) {
         reloadListeners.remove(listener);
+    }
+
+    public void addLoadoutListener(Runnable listener) {
+        if (listener != null) loadoutListeners.addIfAbsent(listener);
+    }
+
+    public void removeLoadoutListener(Runnable listener) {
+        loadoutListeners.remove(listener);
+    }
+
+    private void notifyLoadoutListeners() {
+        for (Runnable r : loadoutListeners) {
+            try {
+                r.run();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     /** Creates folder layout + helpful README and performs initial load of assets & saved loadout. */
@@ -119,6 +139,13 @@ public final class WardrobeStorage {
                           - models/     -> Full custom player models (replaces vanilla body parts)
                           - cosmetics/  -> Stackable 3D accessories (hats, ears, wings, tails, pets)
 
+                        Floating pets:
+                          Put all parts in a single PetRoot group with feet at (0, 0, 0).
+                          Save the .bbmodel in cosmetics/ without a sidecar to use the default movement.
+                          Use PetHead and PetBody instead of vanilla bindings like Head and Body.
+                          Optional groups: PetEyes, PetEarL/R, PetAntennaL/R, PetPawL/R, PetTail.
+                          Use the + card in Cosmetics > Pets to get an editable example with avatar.json.
+
                         Figura-compatible bone names:
                           Head, Body, RightArm, LeftArm, RightLeg, LeftLeg, Cape, LeftElytra, RightElytra, World
 
@@ -133,6 +160,26 @@ public final class WardrobeStorage {
                 Files.writeString(readme, guide, StandardCharsets.UTF_8);
             }
         } catch (IOException ignored) {
+        }
+    }
+
+    /** Extract an independent editable project. Never overwrite an author's work. */
+    public synchronized Path createPetTemplate() throws IOException {
+        Files.createDirectories(cosmeticsDir);
+        String model = BuiltInPresets.resource("zip/zip.bbmodel");
+        JsonObject manifest = JsonParser.parseString(BuiltInPresets.resource("zip/avatar.json")).getAsJsonObject();
+        for (int i = 1; ; i++) {
+            Path folder = cosmeticsDir.resolve("zip-" + i);
+            try {
+                Files.createDirectory(folder);
+            } catch (FileAlreadyExistsException exists) {
+                continue;
+            }
+            manifest.addProperty("name", "Zip " + i);
+            Files.writeString(folder.resolve("avatar.json"), GSON.toJson(manifest), StandardOpenOption.CREATE_NEW);
+            Files.writeString(folder.resolve("zip.bbmodel"), model, StandardOpenOption.CREATE_NEW);
+            reloadNow();
+            return folder;
         }
     }
 
@@ -488,13 +535,20 @@ public final class WardrobeStorage {
     }
 
     public boolean toggleCosmetic(String id) {
-        if (id == null || !assetsById.containsKey(id)) return false;
+        WardrobeAsset selected = findById(id);
+        if (selected == null || selected.kind() != WardrobeAsset.Kind.COSMETIC) return false;
         boolean added;
         synchronized (equippedCosmeticIds) {
             if (equippedCosmeticIds.contains(id)) {
                 equippedCosmeticIds.remove(id);
                 added = false;
             } else {
+                if (selected.isPet()) {
+                    equippedCosmeticIds.removeIf(previous -> {
+                        WardrobeAsset asset = findById(previous);
+                        return asset != null && asset.isPet();
+                    });
+                }
                 equippedCosmeticIds.add(id);
                 added = true;
             }
@@ -668,6 +722,67 @@ public final class WardrobeStorage {
         this.manualAnimStartSec = currentLifeTimeSec;
     }
 
+    /** Emote entry available to the player (built-in or authored on active avatar/cosmetics). */
+    public record EmoteEntry(
+            AnimationGraph.EmoteDef def,
+            BbModel.BbAnimation clip,
+            String translationKey,
+            boolean builtIn
+    ) {}
+
+    /** Collects all playable emotes: custom emotes from active avatar/cosmetics followed by built-in emotes. */
+    public List<EmoteEntry> getAvailableEmotes() {
+        List<EmoteEntry> out = new ArrayList<>();
+        Set<String> seenIds = new LinkedHashSet<>();
+
+        WardrobeAsset avatar = getActiveAvatar();
+        collectAssetEmotes(avatar, seenIds, out);
+        for (WardrobeAsset cos : getEquippedCosmetics()) {
+            collectAssetEmotes(cos, seenIds, out);
+        }
+        for (BuiltInEmotes.BuiltInEmote b : BuiltInEmotes.all()) {
+            if (seenIds.add(b.def().id())) {
+                out.add(new EmoteEntry(b.def(), b.clip(), b.translationKey(), true));
+            }
+        }
+        return out;
+    }
+
+    private static void collectAssetEmotes(WardrobeAsset asset, Set<String> seenIds, List<EmoteEntry> out) {
+        if (asset == null || asset.model() == null) return;
+        for (AnimationGraph.EmoteDef ed : asset.resolvedGraph().emotes()) {
+            BbModel.BbAnimation clip = asset.model().findAnimation(ed.animationName());
+            if (clip != null && seenIds.add(ed.id())) {
+                out.add(new EmoteEntry(ed, clip, null, false));
+            }
+        }
+        // Also auto-expose Blockbench animations prefixed with "emote." or "emote_" if not explicitly declared
+        for (BbModel.BbAnimation anim : asset.model().animations()) {
+            String lower = anim.name().toLowerCase(Locale.ROOT);
+            if (lower.startsWith("emote.") || lower.startsWith("emote_")) {
+                String cleanName = anim.name().substring(6).replace('_', ' ');
+                String id = "model:" + asset.id() + ":" + lower;
+                if (seenIds.add(id)) {
+                    AnimationGraph.EmoteDef autoDef = new AnimationGraph.EmoteDef(
+                            id,
+                            cleanName.isBlank() ? anim.name() : cleanName,
+                            anim.name(),
+                            anim.loopMode() == BbModel.LoopMode.LOOP,
+                            false,
+                            true,
+                            anim.overrideVanilla(),
+                            0.14F,
+                            0.18F,
+                            BoneMask.ALL,
+                            List.of(),
+                            null
+                    );
+                    out.add(new EmoteEntry(autoDef, anim, null, false));
+                }
+            }
+        }
+    }
+
     /** Collects all distinct animation names across active avatar + equipped cosmetics. */
     public List<String> getAvailableAnimations() {
         Set<String> names = new LinkedHashSet<>();
@@ -798,5 +913,6 @@ public final class WardrobeStorage {
             Files.writeString(loadoutFile, GSON.toJson(obj), StandardCharsets.UTF_8);
         } catch (IOException ignored) {
         }
+        notifyLoadoutListeners();
     }
 }
